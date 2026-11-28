@@ -1,8 +1,21 @@
 import AVFoundation
 import Foundation
+import Speech
 
 protocol MicrophonePermissionProviding: Sendable {
     func requestPermission() async throws
+}
+
+enum SpeechRecognitionAuthorizationHelper {
+    /// Requests `SFSpeechRecognizer` authorization once from the containing app so the keyboard
+    /// extension can fall back to `SFSpeechRecognizer` when iOS 26 `SpeechAnalyzer` assets are
+    /// unavailable in the keyboard sandbox.
+    static func requestIfNotDetermined() {
+        guard SFSpeechRecognizer.authorizationStatus() == .notDetermined else { return }
+        SFSpeechRecognizer.requestAuthorization { status in
+            KeyboardDiagnosticLog.record("app_sf_speech_auth_result status=\(status.rawValue)")
+        }
+    }
 }
 
 enum MicrophonePermissionError: LocalizedError {

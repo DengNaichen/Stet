@@ -365,11 +365,13 @@ nonisolated final class WebAudioCapture: NSObject, ASRAudioCapturing, @unchecked
         case "ready":
             isPageReady = true
             Self.logger.debug("event=web_audio_page_ready")
+            KeyboardDiagnosticLog.record("web_audio_page_ready")
             resolveAllReadyWaiters()
 
         case "started":
             let rate = (message["sampleRate"] as? NSNumber)?.doubleValue ?? 0
             Self.logger.info("event=web_audio_capture_started native_sample_rate=\(rate, privacy: .public)")
+            KeyboardDiagnosticLog.record("web_audio_started native_rate=\(Int(rate))")
             resolveAllStartWaiters()
 
         case "audio":
@@ -386,6 +388,7 @@ nonisolated final class WebAudioCapture: NSObject, ASRAudioCapturing, @unchecked
             Self.logger.error(
                 "event=web_audio_capture_\(type, privacy: .public) reason=\(reason, privacy: .public)"
             )
+            KeyboardDiagnosticLog.record("web_audio_\(type) reason=\(reason)")
             handleStartFailureOnMain(reason: reason)
 
         default:
@@ -522,6 +525,7 @@ extension WebAudioCapture: WKUIDelegate, WKNavigationDelegate {
     @MainActor
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         Self.logger.error("event=web_content_process_terminated")
+        KeyboardDiagnosticLog.record("web_audio_process_terminated")
         isPageReady = false
         handleStartFailureOnMain(reason: "web content process terminated")
         loadCapturePage(in: webView)

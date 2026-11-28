@@ -67,6 +67,7 @@ struct StetMobileApp: App {
                 activityRecorder.drainPendingKeyboardRecords()
                 DictationTimingStore.shared.reloadFromDisk()
                 _ = sharedDictionaryModel.loadEntries()
+                SpeechRecognitionAuthorizationHelper.requestIfNotDetermined()
                 viewModel.ensureMicAlive()
                 rewriteSettingsViewModel.refreshSyncedAPIKey()
                 Task {

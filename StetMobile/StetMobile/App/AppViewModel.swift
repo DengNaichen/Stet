@@ -14,9 +14,14 @@ final class AppViewModel: ObservableObject {
     @Published var selectedTab: Tab = .dictation
 
     private let dictationViewModel: SenseVoiceViewModel
+    private let requestSpeechAuthorization: () -> Void
 
-    init(dictationViewModel: SenseVoiceViewModel) {
+    init(
+        dictationViewModel: SenseVoiceViewModel,
+        requestSpeechAuthorization: @escaping () -> Void = SpeechRecognitionAuthorizationHelper.requestIfNotDetermined
+    ) {
         self.dictationViewModel = dictationViewModel
+        self.requestSpeechAuthorization = requestSpeechAuthorization
     }
 
     @discardableResult
@@ -28,6 +33,7 @@ final class AppViewModel: ObservableObject {
             return true
         case "setup", "dictate":
             selectedTab = .dictation
+            requestSpeechAuthorization()
             dictationViewModel.ensureMicAlive()
             return true
         default:

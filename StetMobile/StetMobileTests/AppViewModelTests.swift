@@ -9,21 +9,28 @@ struct AppViewModelTests {
     func incomingURLsRouteToSettingsAndSetup() async {
         let coordinator = RoutingDictationCoordinator()
         let dictationViewModel = SenseVoiceViewModel(coordinator: coordinator)
-        let subject = AppViewModel(dictationViewModel: dictationViewModel)
+        var speechAuthRequests = 0
+        let subject = AppViewModel(
+            dictationViewModel: dictationViewModel,
+            requestSpeechAuthorization: { speechAuthRequests += 1 }
+        )
         dictationViewModel.start()
 
         subject.selectedTab = .dictionary
         #expect(subject.handleIncomingURL(URL(string: "stetmobile://other")!) == false)
         #expect(subject.selectedTab == .dictionary)
         #expect(coordinator.recoverCallCount == 0)
+        #expect(speechAuthRequests == 0)
 
         #expect(subject.handleIncomingURL(URL(string: "stetmobile://settings")!))
         #expect(subject.selectedTab == .settings)
         #expect(coordinator.recoverCallCount == 0)
+        #expect(speechAuthRequests == 0)
 
         #expect(subject.handleIncomingURL(URL(string: "stetmobile://setup")!))
         #expect(subject.selectedTab == .dictation)
         #expect(coordinator.recoverCallCount == 1)
+        #expect(speechAuthRequests == 1)
 
         await coordinator.shutdown()
     }

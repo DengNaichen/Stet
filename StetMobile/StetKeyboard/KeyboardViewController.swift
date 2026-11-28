@@ -49,12 +49,11 @@ final class KeyboardViewController: UIInputViewController {
     private let webAudioCapture = WebAudioCapture()
     private let speechSettingsStore = SpeechRecognitionSettingsStore()
     private let rewriteSettingsStore = RewriteSettingsStore()
-    private lazy var engine: AppleSpeechDictationEngine = {
-        let engine = AppleSpeechDictationEngine(
+    private lazy var engine: KeyboardHybridSpeechEngine = {
+        let engine = KeyboardHybridSpeechEngine(
             settingsStore: speechSettingsStore,
             dictionary: AppGroupDictionaryReader(),
-            audioCapture: webAudioCapture,
-            allowsAssetDownload: false
+            audioCapture: webAudioCapture
         )
         engine.onVolumeUpdate = { [weak self] level in
             Task { @MainActor [weak self] in
@@ -401,6 +400,7 @@ final class KeyboardViewController: UIInputViewController {
             activeSessionId = nil
             latestVolume = 0
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            KeyboardDiagnosticLog.record("kbd_completed session=\(sessionId.prefix(8)) chars=\(trimmed.count)")
             if !trimmed.isEmpty {
                 textDocumentProxy.insertText(trimmed)
                 notificationFeedback.notificationOccurred(.success)
@@ -410,6 +410,9 @@ final class KeyboardViewController: UIInputViewController {
             }
 
         case .failed(let sessionId, let message):
+            KeyboardDiagnosticLog.record(
+                "kbd_failed session=\(sessionId?.prefix(8) ?? "none") message=\(message)"
+            )
             if let sessionId, sessionId != activeSessionId {
                 return
             }
@@ -503,6 +506,9 @@ final class KeyboardViewController: UIInputViewController {
     // MARK: - Direct In-Keyboard Dictation Flow
 
     private func beginDirectDictation() {
+        KeyboardDiagnosticLog.record(
+            "kbd_tap_start full_access=\(hasFullAccess) mic_perm=\(AVAudioApplication.shared.recordPermission.rawValue)"
+        )
         guard hasFullAccess else {
             showErrorBanner(message: "Enable Allow Full Access in iOS Settings", action: nil)
             return
@@ -526,25 +532,6 @@ final class KeyboardViewController: UIInputViewController {
             guard let self else { return }
             defer { self.preflightTask = nil }
 
-            do {
-                guard try await self.speechSettingsStore.installedTargetIfAvailable() != nil else {
-                    guard self.activeSessionId == sessionId else { return }
-                    self.activeSessionId = nil
-                    self.showErrorBanner(
-                        message: "Tap to download Speech Model in Stet",
-                        action: .openStetSettings
-                    )
-                    return
-                }
-            } catch {
-                guard self.activeSessionId == sessionId else { return }
-                self.activeSessionId = nil
-                self.showErrorBanner(message: error.localizedDescription, action: .openStetSettings)
-                return
-            }
-
-            guard !Task.isCancelled, self.activeSessionId == sessionId else { return }
-
             if case .failed = self.coordinator.phase {
                 self.coordinator.recoverAudioSession()
             }
@@ -559,6 +546,7 @@ final class KeyboardViewController: UIInputViewController {
                 } else {
                     message = "Speech recognition is not ready. Try again."
                 }
+                KeyboardDiagnosticLog.record("kbd_preflight_not_ready message=\(message)")
                 self.showErrorBanner(message: message, action: self.inferredAction(for: message))
                 return
             }
@@ -726,7 +714,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private func inferredAction(for message: String) -> KeyboardSetupAction? {
         let lower = message.lowercased()
-        if lower.contains("microphone") || lower.contains("permission") {
+        if lower.contains("microphone") || lower.contains("permission") || lower.contains("allow speech") {
             return .openStetSetup
         }
         if lower.contains("model") || lower.contains("language") {
