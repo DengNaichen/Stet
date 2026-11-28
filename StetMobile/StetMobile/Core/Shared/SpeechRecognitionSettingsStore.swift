@@ -102,7 +102,7 @@ final class SpeechRecognitionSettingsStore: ObservableObject {
     private var statusCheckID = UUID()
     private var installations: [AssetKey: Task<Locale, any Error>] = [:]
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = StetMobileAppGroup.defaults) {
         self.defaults = defaults
         selectedLanguage =
             defaults.string(forKey: Self.languageKey).flatMap(SpeechRecognitionLanguage.init(rawValue:))
@@ -110,6 +110,21 @@ final class SpeechRecognitionSettingsStore: ObservableObject {
         selectedBackend =
             defaults.string(forKey: Self.backendKey).flatMap(SpeechTranscriberBackend.init(rawValue:))
             ?? .speechTranscriber
+    }
+
+    func reloadFromDefaults() {
+        let loadedLanguage =
+            defaults.string(forKey: Self.languageKey).flatMap(SpeechRecognitionLanguage.init(rawValue:))
+            ?? Self.preferredLanguage
+        let loadedBackend =
+            defaults.string(forKey: Self.backendKey).flatMap(SpeechTranscriberBackend.init(rawValue:))
+            ?? .speechTranscriber
+        if selectedLanguage != loadedLanguage {
+            selectedLanguage = loadedLanguage
+        }
+        if selectedBackend != loadedBackend {
+            selectedBackend = loadedBackend
+        }
     }
 
     func refreshAssetStatus() async {
@@ -132,20 +147,38 @@ final class SpeechRecognitionSettingsStore: ObservableObject {
     }
 
     func downloadAssetIfNeeded() async throws {
-        _ = try await prepareTarget()
+        _ = try await prepareTarget(allowsDownload: true)
     }
 
     func resolvedLocale() async throws -> Locale {
         try await Self.resolve(selectedLanguage, backend: selectedBackend)
     }
 
-    func prepareLocale() async throws -> Locale {
-        try await prepareTarget().locale
+    func prepareLocale(allowsDownload: Bool = true) async throws -> Locale {
+        try await prepareTarget(allowsDownload: allowsDownload).locale
     }
 
-    func prepareTarget() async throws -> PreparedSpeechTarget {
+    func installedTargetIfAvailable() async throws -> PreparedSpeechTarget? {
         try Task.checkCancellation()
         let key = AssetKey(language: selectedLanguage, backend: selectedBackend)
+        let locale = try await Self.resolve(key.language, backend: key.backend)
+        let modules = Self.makeModules(locale: locale, backend: key.backend)
+        let status = await AssetInventory.status(forModules: modules)
+        publish(Self.assetStatus(for: status), for: key)
+        guard status == .installed else { return nil }
+        return PreparedSpeechTarget(locale: locale, backend: key.backend)
+    }
+
+    func prepareTarget(allowsDownload: Bool = true) async throws -> PreparedSpeechTarget {
+        try Task.checkCancellation()
+        let key = AssetKey(language: selectedLanguage, backend: selectedBackend)
+        if !allowsDownload {
+            guard let installed = try await installedTargetIfAvailable() else {
+                throw AssetError.notInstalled(key.language)
+            }
+            return installed
+        }
+
         if let installation = installations[key] {
             let locale = try await installation.value
             try Task.checkCancellation()
@@ -179,6 +212,7 @@ final class SpeechRecognitionSettingsStore: ObservableObject {
             } catch let error as AssetError {
                 switch error {
                 case .unsupported: publish(.unsupported, for: key)
+                case .notInstalled: publish(.available, for: key)
                 case .installationIncomplete: publish(.failed(error.localizedDescription), for: key)
                 }
                 throw error
@@ -245,14 +279,17 @@ final class SpeechRecognitionSettingsStore: ObservableObject {
         }
     }
 
-    private enum AssetError: LocalizedError {
+    enum AssetError: LocalizedError {
         case unsupported(SpeechRecognitionLanguage)
+        case notInstalled(SpeechRecognitionLanguage)
         case installationIncomplete(SpeechRecognitionLanguage)
 
         var errorDescription: String? {
             switch self {
             case .unsupported(let language):
                 "Apple Speech does not support \(language.displayName) on this device."
+            case .notInstalled(let language):
+                "Download the \(language.shortLabel) speech model in Stet Settings."
             case .installationIncomplete(let language):
                 "The Apple Speech model for \(language.displayName) could not be installed."
             }

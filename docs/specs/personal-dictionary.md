@@ -173,6 +173,6 @@
 - 冲突处理是整份覆盖：[DictionaryModel](../../Packages/StetEngine/Sources/StetCore/DictionaryModel.swift) 的 `updateRecords` 每次写整份数组，外部变更通知时整份替换本机缓存。
 - 手动添加（`addEntries`）不检查 `maximumStoredUTF8ByteCount`，只有 `importEntries` 检查。
 - Parakeet 收到全部词条的 prompt，但 [FluidAudioTranscriptionService](../../StetMac/Core/FluidAudio/FluidAudioTranscriptionService.swift) 的 `transcribe` 没有使用 prompt 参数；Apple Speech 同样忽略 prompt。词条选择见 [DictationPipelineFactory](../../StetMac/Core/DictationPipeline/DictationPipelineFactory.swift) 的 `makeTranscriptionPrompt` 和 [FunASRNanoHotwordPrompt](../../Packages/StetEngine/Sources/StetCore/FunASRNanoHotwordPrompt.swift)。
-- iOS 的词条分别由 [AppleSpeechDictationEngine](../../StetMobile/StetMobile/Core/Dictation/AppleSpeechDictationEngine.swift) 和 [TranscriptPostProcessor](../../StetMobile/StetMobile/Core/Dictation/TranscriptPostProcessor.swift) 用于转写提示和改写。iOS 词典页支持添加、删除、CSV/文本导入和 CSV 导出，默认开启词典。
+- iOS 的词条分别由 [AppleSpeechDictationEngine](../../StetMobile/StetMobile/Core/Shared/AppleSpeechDictationEngine.swift) 和 [TranscriptPostProcessor](../../StetMobile/StetMobile/Core/Shared/TranscriptPostProcessor.swift) 用于转写提示和改写。iOS 词典页支持添加、删除、CSV/文本导入和 CSV 导出，默认开启词典。
 - macOS 编辑词条（[DictionaryViewModel](../../StetMac/Features/MacShell/Dictionary/DictionaryViewModel.swift) 的 `saveEntries`）先替换再按手动重新添加，因此编辑后的自动词条变为手动来源。
 - 旧版本词典的一次性迁移见 [LegacyDictionaryMigration](../../StetMac/Shared/Models/LegacyDictionaryMigration.swift)：只在新词典为空时导入。

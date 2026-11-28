@@ -3,6 +3,16 @@ import Foundation
 import Speech
 import StetCore
 
+nonisolated struct MobileASREngineFailure: Sendable {
+    let sessionId: String?
+    let message: String
+}
+
+@MainActor
+protocol MobileASREngineFailureReporting: AnyObject {
+    var failureStream: AsyncStream<MobileASREngineFailure> { get }
+}
+
 @MainActor
 final class AppleSpeechDictationEngine: @MainActor ASREngine, MobileASREngineFailureReporting {
     let name = "Apple Speech"
@@ -11,8 +21,9 @@ final class AppleSpeechDictationEngine: @MainActor ASREngine, MobileASREngineFai
     var onVolumeUpdate: ((Float) -> Void)?
 
     private let settingsStore: SpeechRecognitionSettingsStore
-    private let dictionaryModel: DictionaryModel
+    private let dictionary: any DictionaryTermsProviding
     private let audioCapture: any ASRAudioCapturing
+    private let allowsAssetDownload: Bool
     private let resultContinuation: AsyncStream<ASRResult>.Continuation
     private let failureContinuation: AsyncStream<MobileASREngineFailure>.Continuation
 
@@ -23,19 +34,21 @@ final class AppleSpeechDictationEngine: @MainActor ASREngine, MobileASREngineFai
 
     init(
         settingsStore: SpeechRecognitionSettingsStore,
-        dictionaryModel: DictionaryModel = DictionaryModel(),
-        audioCapture: (any ASRAudioCapturing)? = nil
+        dictionary: any DictionaryTermsProviding = AppGroupDictionaryReader(),
+        audioCapture: (any ASRAudioCapturing)? = nil,
+        allowsAssetDownload: Bool = true
     ) {
         self.settingsStore = settingsStore
-        self.dictionaryModel = dictionaryModel
+        self.dictionary = dictionary
         self.audioCapture = audioCapture ?? PersistentASRAudioCapture(strategy: .builtInPreferred)
+        self.allowsAssetDownload = allowsAssetDownload
         (resultStream, resultContinuation) = AsyncStream.makeStream()
         (failureStream, failureContinuation) = AsyncStream.makeStream()
     }
 
     func prepare() async throws {
         try checkOpen()
-        _ = try await settingsStore.prepareLocale()
+        _ = try await settingsStore.prepareLocale(allowsDownload: allowsAssetDownload)
         try checkOpen()
         try await audioCapture.prepare()
     }
@@ -51,7 +64,7 @@ final class AppleSpeechDictationEngine: @MainActor ASREngine, MobileASREngineFai
         startupCancelled = false
         defer { isStarting = false }
 
-        let target = try await settingsStore.prepareTarget()
+        let target = try await settingsStore.prepareTarget(allowsDownload: allowsAssetDownload)
         let activeTranscriber: ActiveTranscriber
         let modules: [any SpeechModule]
         switch target.backend {
@@ -74,8 +87,8 @@ final class AppleSpeechDictationEngine: @MainActor ASREngine, MobileASREngineFai
         let frames = AsyncThrowingStream<ASRAudioFrame, any Error>.makeStream(bufferingPolicy: .bufferingOldest(128))
 
         do {
-            if case .dictation = activeTranscriber, dictionaryModel.loadIsEnabled() {
-                let hotwords = Array(dictionaryModel.loadEntries().prefix(100))
+            if case .dictation = activeTranscriber, dictionary.loadIsEnabled() {
+                let hotwords = Array(dictionary.loadEntries().prefix(100))
                 if !hotwords.isEmpty {
                     let context = AnalysisContext()
                     context.contextualStrings[.general] = hotwords

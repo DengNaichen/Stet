@@ -151,4 +151,4 @@
 - 两种 audience 的云端改写提示词差别很小，都写有“适合粘贴到 AI 或编程工具”，主要区别在换行规则（[TextRewriteService](../../Packages/StetEngine/Sources/StetRewrite/TextRewriteService.swift) 的 `baseSystemPrompt`）。提示词内容归[改写执行](rewrite-execution.md) spec。
 - 听写面板的视图模型会发布当前检测到的目标应用（[MacDictationPanelViewModel](../../StetMac/Features/MacShell/DictationPanel/MacDictationPanelViewModel.swift)），但没有任何视图显示它。
 - audience 名单写死在 [AppAudienceResolver](../../StetMac/Core/AppBranch/AppAudience.swift)，与远程分发的应用兼容名单互不相关。
-- iOS 主 App 改写固定传 human、不传应用名称（[TranscriptPostProcessor](../../StetMobile/StetMobile/Core/Dictation/TranscriptPostProcessor.swift)）。
+- iOS 改写固定传 human、不传应用名称（[TranscriptPostProcessor](../../StetMobile/StetMobile/Core/Shared/TranscriptPostProcessor.swift)）。

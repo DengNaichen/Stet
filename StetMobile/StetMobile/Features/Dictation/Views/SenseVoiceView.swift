@@ -438,7 +438,7 @@ struct SenseVoiceView: View {
         case .loading:
             return "Preparing Apple Speech…"
         case .idle:
-            return "On-Device Ready · Mic Standby"
+            return "On-Device Ready"
         case .starting:
             return "Starting Microphone…"
         case .recording:
@@ -462,7 +462,7 @@ struct SenseVoiceView: View {
     private var dockHintText: String {
         switch viewModel.state {
         case .loading:
-            return "Warming up audio session…"
+            return "Preparing speech recognition…"
         case .idle:
             return "Tap to speak"
         case .starting:

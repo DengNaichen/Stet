@@ -29,3 +29,13 @@ struct SystemMicrophonePermissionProvider: MicrophonePermissionProviding {
         guard granted else { throw MicrophonePermissionError.denied }
     }
 }
+
+/// Checks whether microphone permission has already been granted by the containing app without
+/// attempting to trigger a system permission prompt from inside a keyboard extension.
+struct ExistingMicrophonePermissionProvider: MicrophonePermissionProviding {
+    func requestPermission() async throws {
+        guard AVAudioApplication.shared.recordPermission == .granted else {
+            throw MicrophonePermissionError.denied
+        }
+    }
+}

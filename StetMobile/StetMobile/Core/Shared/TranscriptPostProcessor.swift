@@ -26,11 +26,11 @@ extension TranscriptPostProcessing {
 @MainActor
 final class SettingsTranscriptPostProcessor: TranscriptPostProcessing {
     private let settingsStore: RewriteSettingsStore
-    private let dictionary: DictionaryModel
+    private let dictionary: any DictionaryTermsProviding
 
     init(
         settingsStore: RewriteSettingsStore,
-        dictionary: DictionaryModel = DictionaryModel()
+        dictionary: any DictionaryTermsProviding = AppGroupDictionaryReader()
     ) {
         self.settingsStore = settingsStore
         self.dictionary = dictionary

@@ -17,11 +17,10 @@
 ├── StetMacTests/ / StetMacUITests/
 ├── StetVisuals/              # 共享视觉与 Metal shader
 ├── Packages/StetEngine/      # 共享 Swift 包（StetCore、StetASR 等）
-└── StetMobile/               # iOS app and extensions
+└── StetMobile/               # iOS app and keyboard extension
     ├── StetMobile.xcodeproj
     ├── StetMobile/           # iOS app
-    ├── StetKeyboard/         # 键盘扩展
-    ├── StetLiveActivity/     # Live Activity
+    ├── StetKeyboard/         # 键盘扩展（内置 WebKit 采集 + Apple Speech + AI 改写）
     ├── StetMobileTests/ / StetMobileUITests/
     └── scripts/              # iOS runtime bootstrap 等
 ```

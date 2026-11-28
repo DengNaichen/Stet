@@ -26,119 +26,6 @@ final class NoOpDictationActivityRecorder: DictationActivityRecording {
     ) {}
 }
 
-@MainActor
-final class SyncedDictationActivityRecorder: DictationActivityRecording {
-    typealias HistoryRecorder =
-        @MainActor (
-            _ rawText: String,
-            _ llmText: String?,
-            _ finalText: String,
-            _ targetBundleID: String?,
-            _ targetAppName: String?,
-            _ timestamp: Date
-        ) -> Void
-
-    private let recordHistory: HistoryRecorder
-    private let statsModel: DictationStatsModel
-    private let bundleIdentifier: String?
-    private let appName: String
-    private let asyncStatsRecording: Bool
-
-    init(
-        historyService: DictationHistoryService? = nil,
-        statsModel: DictationStatsModel = .shared,
-        bundleIdentifier: String? = Bundle.main.bundleIdentifier,
-        appName: String = "Stet iOS",
-        asyncStatsRecording: Bool = true
-    ) {
-        let resolvedHistoryService = historyService ?? .shared
-        self.recordHistory = { rawText, llmText, finalText, bundleID, targetAppName, timestamp in
-            _ = resolvedHistoryService.recordCompleted(
-                rawText: rawText,
-                llmText: llmText,
-                finalText: finalText,
-                targetBundleID: bundleID,
-                targetAppName: targetAppName,
-                timestamp: timestamp,
-                status: .completed
-            )
-        }
-        self.statsModel = statsModel
-        self.bundleIdentifier = bundleIdentifier
-        self.appName = appName
-        self.asyncStatsRecording = asyncStatsRecording
-    }
-
-    init(
-        recordHistory: @escaping HistoryRecorder,
-        statsModel: DictationStatsModel,
-        bundleIdentifier: String? = Bundle.main.bundleIdentifier,
-        appName: String = "Stet iOS",
-        asyncStatsRecording: Bool = false
-    ) {
-        self.recordHistory = recordHistory
-        self.statsModel = statsModel
-        self.bundleIdentifier = bundleIdentifier
-        self.appName = appName
-        self.asyncStatsRecording = asyncStatsRecording
-    }
-
-    func recordCompletedSession(
-        rawText: String,
-        llmText: String?,
-        finalText: String,
-        startedAt: Date,
-        completedAt: Date,
-        durationSeconds: Double
-    ) {
-        let trimmedRaw = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedFinal = finalText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedRaw.isEmpty, !trimmedFinal.isEmpty else { return }
-
-        let trimmedLLM = llmText?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let recordedLLM = trimmedLLM?.isEmpty == false ? trimmedLLM : nil
-
-        recordHistory(trimmedRaw, recordedLLM, trimmedFinal, bundleIdentifier, appName, completedAt)
-
-        let wordCount = DictationWordCounter.displayUnits(in: trimmedFinal)
-        let normalizedDuration = max(0, durationSeconds)
-        let statsModel = self.statsModel
-        let bundleIdentifier = self.bundleIdentifier
-        let appName = self.appName
-        if asyncStatsRecording {
-            Task.detached(priority: .utility) {
-                statsModel.record(
-                    startedAt: startedAt,
-                    durationSeconds: normalizedDuration,
-                    wordCount: wordCount,
-                    targetBundleID: bundleIdentifier,
-                    targetAppName: appName,
-                    sourcePlatform: "iOS"
-                )
-            }
-        } else {
-            statsModel.record(
-                startedAt: startedAt,
-                durationSeconds: normalizedDuration,
-                wordCount: wordCount,
-                targetBundleID: bundleIdentifier,
-                targetAppName: appName,
-                sourcePlatform: "iOS"
-            )
-        }
-    }
-}
-
-nonisolated struct MobileASREngineFailure: Sendable {
-    let sessionId: String?
-    let message: String
-}
-
-@MainActor
-protocol MobileASREngineFailureReporting: AnyObject {
-    var failureStream: AsyncStream<MobileASREngineFailure> { get }
-}
-
 enum DictationCoordinatorPhase: Equatable, Sendable {
     case inactive
     case loading
@@ -169,7 +56,6 @@ protocol DictationSessionCoordinating: AnyObject {
 
     func start()
     func recoverAudioSession()
-    func synchronizeKeyboardCommands()
     func startRecording(sessionId: String)
     func stopRecording(sessionId: String?)
     func cancelRecording(sessionId: String)
@@ -187,11 +73,9 @@ final class DictationSessionCoordinator: DictationSessionCoordinating {
     private let engine: any ASREngine
     private let prepareResources: ResourcePreparation
     private let permissionProvider: any MicrophonePermissionProviding
-    private let sessionStore: any DictationSessionPersisting
     private let postProcessor: any TranscriptPostProcessing
-    private let commandMonitor: any KeyboardCommandMonitoring
     private let notificationCenter: NotificationCenter
-    private let rewriteHeartbeatInterval: Duration
+    private let observesAudioSessionNotifications: Bool
     private let timingStore: DictationTimingStore
     private let activityRecorder: any DictationActivityRecording
 
@@ -207,6 +91,7 @@ final class DictationSessionCoordinator: DictationSessionCoordinating {
     }
 
     private var activeSessionId: String?
+    private var pendingStopAfterStart = false
     private var timingDraft: SessionTimingDraft?
     private var isStarted = false
     private var lifecycleGeneration = UUID()
@@ -222,31 +107,26 @@ final class DictationSessionCoordinator: DictationSessionCoordinating {
     private var rewriteTask: Task<Void, Never>?
     private var resultsTask: Task<Void, Never>?
     private var failuresTask: Task<Void, Never>?
-    private var commandsTask: Task<Void, Never>?
     private var audioSessionObservers: [NSObjectProtocol] = []
 
     init(
         engine: any ASREngine,
         prepareResources: @escaping ResourcePreparation = {},
         permissionProvider: any MicrophonePermissionProviding,
-        sessionStore: any DictationSessionPersisting,
         postProcessor: any TranscriptPostProcessing,
-        commandMonitor: any KeyboardCommandMonitoring,
         notificationCenter: NotificationCenter = .default,
-        rewriteHeartbeatInterval: Duration = .seconds(2),
+        observesAudioSessionNotifications: Bool = true,
         timingStore: DictationTimingStore? = nil,
         activityRecorder: (any DictationActivityRecording)? = nil
     ) {
         self.engine = engine
         self.prepareResources = prepareResources
         self.permissionProvider = permissionProvider
-        self.sessionStore = sessionStore
         self.postProcessor = postProcessor
-        self.commandMonitor = commandMonitor
         self.notificationCenter = notificationCenter
-        self.rewriteHeartbeatInterval = rewriteHeartbeatInterval
+        self.observesAudioSessionNotifications = observesAudioSessionNotifications
         self.timingStore = timingStore ?? .shared
-        self.activityRecorder = activityRecorder ?? SyncedDictationActivityRecorder()
+        self.activityRecorder = activityRecorder ?? NoOpDictationActivityRecorder()
         (events, continuation) = AsyncStream.makeStream()
     }
 
@@ -256,9 +136,9 @@ final class DictationSessionCoordinator: DictationSessionCoordinating {
         lifecycleGeneration = UUID()
         listenForResults()
         listenForEngineFailures()
-        listenForKeyboardCommands()
-        registerAudioSessionObservers()
-        commandMonitor.start()
+        if observesAudioSessionNotifications {
+            registerAudioSessionObservers()
+        }
         bootstrap()
     }
 
@@ -296,7 +176,6 @@ final class DictationSessionCoordinator: DictationSessionCoordinating {
                 else { return }
                 self.phase = .idle
                 self.continuation.yield(.ready(engineName: self.engine.name))
-                self.commandMonitor.pollNow(force: true)
             } catch {
                 guard self.isCurrent(lifecycle: lifecycle),
                     self.recoveryGeneration == generation,
@@ -307,18 +186,14 @@ final class DictationSessionCoordinator: DictationSessionCoordinating {
         }
     }
 
-    func synchronizeKeyboardCommands() {
-        commandMonitor.pollNow(force: true)
-    }
-
     func startRecording(sessionId: String) {
         guard phase == .idle,
             startTask == nil,
-            recoveryTask == nil,
-            sessionStore.claimSessionForStart(sessionId: sessionId)
+            recoveryTask == nil
         else { return }
 
         activeSessionId = sessionId
+        pendingStopAfterStart = false
         timingDraft = SessionTimingDraft(
             sessionId: sessionId,
             startedAtDate: Date(),
@@ -339,9 +214,6 @@ final class DictationSessionCoordinator: DictationSessionCoordinating {
                     if self.shouldFinishCancelledStart(sessionId: sessionId) {
                         self.phase = .idle
                         self.continuation.yield(.ready(engineName: self.engine.name))
-                    }
-                    if self.phase == .idle {
-                        self.commandMonitor.pollNow(force: true)
                     }
                 }
             }
@@ -376,39 +248,20 @@ final class DictationSessionCoordinator: DictationSessionCoordinating {
     }
 
     func stopRecording(sessionId: String?) {
-        guard let activeSessionId else {
-            reconcileStopWithoutActiveSession(sessionId: sessionId)
-            return
-        }
+        guard let activeSessionId else { return }
         if let sessionId, sessionId != activeSessionId { return }
 
         switch phase {
         case .starting:
             markStopTimestampIfNeeded(for: activeSessionId)
-            let didTransition = sessionStore.transitionState(
-                for: activeSessionId,
-                from: [.requestStart],
-                to: .requestStop,
-                error: nil
-            )
-            if !didTransition {
-                guard let session = sessionStore.getSession(),
-                    session.sessionId == activeSessionId,
-                    session.state == .requestStop
-                else {
-                    relinquishSession(sessionId: activeSessionId)
-                    return
-                }
-            }
-            guard self.activeSessionId == activeSessionId else {
-                return
-            }
+            pendingStopAfterStart = true
             phase = .transcribing(sessionId: activeSessionId)
             continuation.yield(.transcribing(sessionId: activeSessionId))
 
         case .recording:
             markStopTimestampIfNeeded(for: activeSessionId)
-            guard markTranscribing(sessionId: activeSessionId) else { return }
+            phase = .transcribing(sessionId: activeSessionId)
+            continuation.yield(.transcribing(sessionId: activeSessionId))
             engine.stop()
 
         default:
@@ -421,6 +274,7 @@ final class DictationSessionCoordinator: DictationSessionCoordinating {
 
         let isSettlingStart = startTask != nil
         activeSessionId = nil
+        pendingStopAfterStart = false
         timingDraft = nil
         startTask?.cancel()
         rewriteTask?.cancel()
@@ -444,19 +298,18 @@ final class DictationSessionCoordinator: DictationSessionCoordinating {
             rewriteTask,
             resultsTask,
             failuresTask,
-            commandsTask,
         ].compactMap { $0 }
 
         for task in tasks {
             task.cancel()
         }
 
-        commandMonitor.stop()
         for observer in audioSessionObservers {
             notificationCenter.removeObserver(observer)
         }
         audioSessionObservers.removeAll()
         activeSessionId = nil
+        pendingStopAfterStart = false
         bootstrapGeneration = nil
         recoveryGeneration = nil
         startGeneration = nil
@@ -473,7 +326,6 @@ final class DictationSessionCoordinator: DictationSessionCoordinating {
         rewriteTask = nil
         resultsTask = nil
         failuresTask = nil
-        commandsTask = nil
         engine.teardown()
         continuation.finish()
     }
@@ -510,7 +362,6 @@ final class DictationSessionCoordinator: DictationSessionCoordinating {
                 else { return }
                 self.phase = .idle
                 self.continuation.yield(.ready(engineName: self.engine.name))
-                self.commandMonitor.pollNow(force: true)
             } catch {
                 guard self.isCurrent(lifecycle: lifecycle),
                     self.bootstrapGeneration == generation,
@@ -544,29 +395,6 @@ final class DictationSessionCoordinator: DictationSessionCoordinating {
         }
     }
 
-    private func listenForKeyboardCommands() {
-        let commands = commandMonitor.commands
-        commandsTask = Task { @MainActor [weak self] in
-            for await command in commands {
-                guard !Task.isCancelled else { break }
-                self?.handle(command)
-            }
-        }
-    }
-
-    private func handle(_ command: KeyboardDictationCommand) {
-        guard isStarted else { return }
-
-        switch command {
-        case .start(let sessionId):
-            startRecording(sessionId: sessionId)
-        case .stop(let sessionId):
-            stopRecording(sessionId: sessionId)
-        case .cancel(let sessionId):
-            cancelRecording(sessionId: sessionId)
-        }
-    }
-
     private func handle(_ result: ASRResult) {
         guard isStarted, activeSessionId == result.sessionId else { return }
         let sessionId = result.sessionId
@@ -578,7 +406,6 @@ final class DictationSessionCoordinator: DictationSessionCoordinating {
             }
             finalize(sessionId: sessionId, text: result.text, metrics: result.metrics)
         } else {
-            sessionStore.updateText(for: sessionId, partial: result.text, final: "")
             continuation.yield(.partialTranscript(sessionId: sessionId, text: result.text))
         }
     }
@@ -598,25 +425,8 @@ final class DictationSessionCoordinator: DictationSessionCoordinating {
     ) {
         guard activeSessionId == sessionId else { return }
 
-        guard !text.isEmpty else {
+        guard !text.isEmpty, postProcessor.isAvailable else {
             complete(sessionId: sessionId, rawText: text, llmText: nil, text: text, metrics: metrics)
-            return
-        }
-
-        guard postProcessor.isAvailable else {
-            complete(sessionId: sessionId, rawText: text, llmText: nil, text: text, metrics: metrics)
-            return
-        }
-
-        guard
-            sessionStore.transitionState(
-                for: sessionId,
-                from: [.recording, .requestStop, .transcribing],
-                to: .transcribing,
-                error: nil
-            )
-        else {
-            relinquishSession(sessionId: sessionId)
             return
         }
 
@@ -628,11 +438,7 @@ final class DictationSessionCoordinator: DictationSessionCoordinating {
         rewriteGeneration = generation
         rewriteTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            let heartbeat = Task {
-                await self.keepRewriteAlive(sessionId: sessionId, generation: generation)
-            }
             defer {
-                heartbeat.cancel()
                 if self.rewriteGeneration == generation {
                     self.rewriteGeneration = nil
                     self.rewriteTask = nil
@@ -660,25 +466,6 @@ final class DictationSessionCoordinator: DictationSessionCoordinating {
         }
     }
 
-    private func keepRewriteAlive(sessionId: String, generation: UUID) async {
-        while !Task.isCancelled {
-            do {
-                try await Task.sleep(for: rewriteHeartbeatInterval)
-            } catch {
-                return
-            }
-            guard !Task.isCancelled, rewriteGeneration == generation,
-                phase == .rewriting(sessionId: sessionId),
-                sessionStore.transitionState(
-                    for: sessionId,
-                    from: [.transcribing],
-                    to: .transcribing,
-                    error: nil
-                )
-            else { return }
-        }
-    }
-
     private func complete(
         sessionId: String,
         rawText: String,
@@ -687,16 +474,6 @@ final class DictationSessionCoordinator: DictationSessionCoordinating {
         metrics: ASRMetrics?
     ) {
         guard activeSessionId == sessionId else { return }
-        guard
-            sessionStore.completeSession(
-                for: sessionId,
-                from: [.recording, .requestStop, .transcribing],
-                finalText: text
-            )
-        else {
-            relinquishSession(sessionId: sessionId)
-            return
-        }
 
         let completedAt = Date()
         let activeDraft = timingDraft?.sessionId == sessionId ? timingDraft : nil
@@ -710,10 +487,10 @@ final class DictationSessionCoordinator: DictationSessionCoordinating {
 
         recordCompletedTiming(sessionId: sessionId, metrics: metrics)
         activeSessionId = nil
+        pendingStopAfterStart = false
         timingDraft = nil
         phase = .idle
         continuation.yield(.completed(sessionId: sessionId, text: text, metrics: metrics))
-        commandMonitor.pollNow(force: true)
 
         activityRecorder.recordCompletedSession(
             rawText: rawText,
@@ -723,6 +500,46 @@ final class DictationSessionCoordinator: DictationSessionCoordinating {
             completedAt: completedAt,
             durationSeconds: durationSeconds
         )
+    }
+
+    private func finishStartingSession(sessionId: String) {
+        guard activeSessionId == sessionId else {
+            engine.stop()
+            return
+        }
+
+        if pendingStopAfterStart {
+            pendingStopAfterStart = false
+            phase = .transcribing(sessionId: sessionId)
+            continuation.yield(.transcribing(sessionId: sessionId))
+            engine.stop()
+            return
+        }
+
+        if var draft = timingDraft, draft.sessionId == sessionId {
+            draft.startedAtDate = Date()
+            draft.recordingStartedAt = ProcessInfo.processInfo.systemUptime
+            timingDraft = draft
+        }
+        phase = .recording(sessionId: sessionId)
+        continuation.yield(.recording(sessionId: sessionId))
+        postProcessor.prewarm()
+    }
+
+    private func fail(sessionId: String?, message: String) {
+        guard isStarted else { return }
+        if activeSessionId != nil {
+            engine.stop()
+        }
+        startTask?.cancel()
+        rewriteTask?.cancel()
+        rewriteTask = nil
+        rewriteGeneration = nil
+        activeSessionId = nil
+        pendingStopAfterStart = false
+        timingDraft = nil
+        phase = .failed(message: message)
+        continuation.yield(.failed(sessionId: sessionId, message: message))
     }
 
     private func resolvedDurationSeconds(
@@ -776,135 +593,35 @@ final class DictationSessionCoordinator: DictationSessionCoordinating {
         max(0, Int(((ProcessInfo.processInfo.systemUptime - startedAt) * 1_000).rounded()))
     }
 
-    @discardableResult
-    private func markTranscribing(sessionId: String) -> Bool {
-        guard activeSessionId == sessionId else { return false }
-        let didTransition = sessionStore.transitionState(
-            for: sessionId,
-            from: [.recording, .requestStop],
-            to: .transcribing,
-            error: nil
-        )
-        if !didTransition {
-            guard let session = sessionStore.getSession(),
-                session.sessionId == sessionId,
-                session.state == .transcribing
-            else {
-                relinquishSession(sessionId: sessionId)
-                return false
-            }
-        }
-
-        phase = .transcribing(sessionId: sessionId)
-        continuation.yield(.transcribing(sessionId: sessionId))
-        return true
-    }
-
-    private func fail(sessionId: String?, message: String) {
-        guard isStarted else { return }
-        let targetSessionId = sessionId ?? activeSharedSessionId()
-        if let targetSessionId {
-            sessionStore.transitionState(
-                for: targetSessionId,
-                from: [.requestStart, .launching, .warming, .recording, .requestStop, .transcribing],
-                to: .failed,
-                error: message
-            )
-        }
-        if activeSessionId != nil {
-            engine.stop()
-        }
-        startTask?.cancel()
-        rewriteTask?.cancel()
-        rewriteTask = nil
-        rewriteGeneration = nil
-        activeSessionId = nil
-        phase = .failed(message: message)
-        continuation.yield(.failed(sessionId: sessionId, message: message))
-    }
-
-    private func finishStartingSession(sessionId: String) {
-        guard activeSessionId == sessionId,
-            let session = sessionStore.getSession(),
-            session.sessionId == sessionId
-        else {
-            engine.stop()
-            relinquishSession(sessionId: sessionId)
-            return
-        }
-
-        switch session.state {
-        case .requestStart:
-            guard
-                sessionStore.transitionState(
-                    for: sessionId,
-                    from: [.requestStart],
-                    to: .recording,
-                    error: nil
-                )
-            else {
-                resolveChangedSessionAfterStart(sessionId: sessionId)
-                return
-            }
-            if var draft = timingDraft, draft.sessionId == sessionId {
-                draft.startedAtDate = Date()
-                draft.recordingStartedAt = ProcessInfo.processInfo.systemUptime
-                timingDraft = draft
-            }
-            phase = .recording(sessionId: sessionId)
-            continuation.yield(.recording(sessionId: sessionId))
-            postProcessor.prewarm()
-
-        case .requestStop:
-            if markTranscribing(sessionId: sessionId) {
-                engine.stop()
-            }
-
-        case .cancelled:
-            engine.stop()
-            relinquishSession(sessionId: sessionId)
-
-        default:
-            engine.stop()
-            relinquishSession(sessionId: sessionId)
-        }
-    }
-
-    private func resolveChangedSessionAfterStart(sessionId: String) {
-        guard let session = sessionStore.getSession(), session.sessionId == sessionId else {
-            engine.stop()
-            relinquishSession(sessionId: sessionId)
-            return
-        }
-
-        if session.state == .requestStop, markTranscribing(sessionId: sessionId) {
-            engine.stop()
-        } else {
-            engine.stop()
-            relinquishSession(sessionId: sessionId)
-        }
-    }
-
-    private func relinquishSession(sessionId: String) {
-        guard activeSessionId == sessionId else { return }
-        activeSessionId = nil
-        phase = .idle
-        continuation.yield(.ready(engineName: engine.name))
-        commandMonitor.pollNow(force: true)
-    }
-
     private func isCurrent(lifecycle: UUID) -> Bool {
         isStarted && lifecycleGeneration == lifecycle
     }
 
-    private func activeSharedSessionId() -> String? {
-        guard let session = sessionStore.getSession() else { return nil }
-
-        switch session.state {
-        case .requestStart, .launching, .warming, .recording, .requestStop, .transcribing:
-            return session.sessionId
+    private func shouldFinishCancelledStart(sessionId: String) -> Bool {
+        guard activeSessionId == nil else { return false }
+        switch phase {
+        case .starting(let phaseSessionId), .transcribing(let phaseSessionId):
+            return phaseSessionId == sessionId
         default:
-            return nil
+            return false
+        }
+    }
+
+    private func prepareEngine() async throws {
+        while true {
+            if requiresAudioEngineReset {
+                requiresAudioEngineReset = false
+                do {
+                    try await engine.resetAudio()
+                } catch {
+                    requiresAudioEngineReset = true
+                    throw error
+                }
+            } else {
+                try await engine.prepare()
+            }
+
+            guard requiresAudioEngineReset else { return }
         }
     }
 
@@ -945,49 +662,6 @@ final class DictationSessionCoordinator: DictationSessionCoordinating {
         audioSessionObservers = [interruptionObserver, resetObserver]
     }
 
-    private func reconcileStopWithoutActiveSession(sessionId: String?) {
-        guard let sessionId,
-            sessionStore.completeSession(
-                for: sessionId,
-                from: [.requestStop],
-                finalText: ""
-            )
-        else { return }
-        continuation.yield(.completed(sessionId: sessionId, text: "", metrics: nil))
-        if phase == .loading {
-            continuation.yield(.loading)
-        }
-        commandMonitor.pollNow(force: true)
-    }
-
-    private func shouldFinishCancelledStart(sessionId: String) -> Bool {
-        guard activeSessionId == nil else { return false }
-        switch phase {
-        case .starting(let phaseSessionId), .transcribing(let phaseSessionId):
-            return phaseSessionId == sessionId
-        default:
-            return false
-        }
-    }
-
-    private func prepareEngine() async throws {
-        while true {
-            if requiresAudioEngineReset {
-                requiresAudioEngineReset = false
-                do {
-                    try await engine.resetAudio()
-                } catch {
-                    requiresAudioEngineReset = true
-                    throw error
-                }
-            } else {
-                try await engine.prepare()
-            }
-
-            guard requiresAudioEngineReset else { return }
-        }
-    }
-
     private func handleAudioSessionInvalidation(
         message: String,
         requiresEngineReset: Bool = false
@@ -1000,39 +674,5 @@ final class DictationSessionCoordinator: DictationSessionCoordinating {
         } else {
             recoverAudioSession()
         }
-    }
-}
-
-@MainActor
-final class UnavailableDictationSessionCoordinator: DictationSessionCoordinating {
-    let events: AsyncStream<DictationCoordinatorEvent>
-    private(set) var phase: DictationCoordinatorPhase
-
-    private let continuation: AsyncStream<DictationCoordinatorEvent>.Continuation
-    private let message: String
-    private var didStart = false
-
-    init(message: String) {
-        self.message = message
-        self.phase = .failed(message: message)
-        (events, continuation) = AsyncStream.makeStream()
-    }
-
-    func start() {
-        guard !didStart else { return }
-        didStart = true
-        continuation.yield(.failed(sessionId: nil, message: message))
-    }
-
-    func recoverAudioSession() {
-        continuation.yield(.failed(sessionId: nil, message: message))
-    }
-
-    func synchronizeKeyboardCommands() {}
-    func startRecording(sessionId _: String) {}
-    func stopRecording(sessionId _: String?) {}
-    func cancelRecording(sessionId _: String) {}
-    func shutdown() async {
-        continuation.finish()
     }
 }

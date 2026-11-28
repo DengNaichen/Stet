@@ -163,13 +163,9 @@
 
 ## 与当前实现的已知差异（非规范，供评审）
 
-以下只记录 2026-11-07（基线 `b327f54`）核对时的代码状态，不代表产品决定。
+以下记录最新代码实现（已迁移为键盘内直录架构，无需跳转主 App 往返或后台常驻录音）：
 
-- 键盘扩展的交接、超时与插入见 [StetKeyboard KeyboardViewController](../../StetMobile/StetKeyboard/KeyboardViewController.swift) 的 `handleMicDown`、`tick`、`insertTranscription`、`viewWillDisappear`；共享存储、跨进程锁与拒绝规则见 [SharedDictationManager](../../StetMobile/StetMobile/Core/Shared/SharedDictationManager.swift) 的 `beginKeyboardSession`、`blocksForeignClaimUnlocked`；主 App 心跳与重发见 [KeyboardCommandMonitor](../../StetMobile/StetMobile/Core/Dictation/KeyboardCommandMonitor.swift)。
-- 键盘声明需要完全访问（[StetKeyboard Info.plist](../../StetMobile/StetKeyboard/Info.plist) 的 `RequestsOpenAccess`），但代码中没有检查 `hasFullAccess`，无完全访问时的实际表现未在真机核实。
-- 返回引导只在唤起后完成时出现，有测试固定（[AppViewModel](../../StetMobile/StetMobile/App/AppViewModel.swift)；[AppViewModelTests](../../StetMobile/StetMobileTests/AppViewModelTests.swift) 的 `dictateURLRoutesToCaptureAndCompletionRoutesToReturnGuide`）；失败时采集界面没有退出入口，直到下次链接或重启（[ContentView](../../StetMobile/StetMobile/App/ContentView.swift)）。引导页见 [ExternalReturnGuideView](../../StetMobile/StetMobile/Features/Dictation/Views/ExternalReturnGuideView.swift)。
-- 主 App 失败文案统一为 “Dictation isn't available right now. Please try again.”（[SenseVoiceViewModel](../../StetMobile/StetMobile/Features/Dictation/ViewModels/SenseVoiceViewModel.swift) 的 `.failed` 分支）；麦克风权限请求见 [MicrophonePermissionProvider](../../StetMobile/StetMobile/Core/Dictation/MicrophonePermissionProvider.swift)，拒绝后没有去设置的入口。
-- iOS 改写固定使用面向“人”的 audience，并在改写失败时回退原文（[TranscriptPostProcessor](../../StetMobile/StetMobile/Core/Dictation/TranscriptPostProcessor.swift)）；规则归[改写执行](rewrite-execution.md) spec。
-- 主 App 目录下另有一个只用于预览的键盘控制器（[Features/Keyboard KeyboardViewController](../../StetMobile/StetMobile/Features/Keyboard/ViewModels/KeyboardViewController.swift)），按下麦克风只打开主 App、抬起为空操作，不是实际的键盘扩展。
-- 主 App 处于失败状态时只忽略开始请求（`DictationSessionCoordinator.startRecording` 要求空闲），但心跳照常写入；键盘的启动中超时要求“无心跳且 10 秒无更新”同时成立，因此会一直停在启动中。
-- 共享状态中定义的“唤起中”、“暖机中”、“超时”三个状态当前没有写入方。
+- 键盘扩展直接通过隐藏 `WKWebView`（[WebAudioCapture](../../StetMobile/StetMobile/Core/Shared/WebAudioCapture.swift)）采集 16 kHz PCM 音频与实时音量，复用共享的 [AppleSpeechDictationEngine](../../StetMobile/StetMobile/Core/Shared/AppleSpeechDictationEngine.swift)、[TranscriptPostProcessor](../../StetMobile/StetMobile/Core/Shared/TranscriptPostProcessor.swift) 与 [DictationSessionCoordinator](../../StetMobile/StetMobile/Core/Shared/DictationSessionCoordinator.swift) 完成端上转写与可选云端 AI 改写，随后由 [StetKeyboard KeyboardViewController](../../StetMobile/StetKeyboard/KeyboardViewController.swift) 直接插入当前光标处。
+- 键盘通过 [StetMobileAppGroup](../../StetMobile/StetMobile/Core/Shared/StetMobileAppGroup.swift) 与共享 iCloud Keychain 读取主 App 配置的语言、模型后端、个人词典与 API Key，并把完成记录写入 [KeyboardDictationRecordQueue](../../StetMobile/StetMobile/Core/Shared/KeyboardDictationRecordQueue.swift)，由主 App 激活时合并入库并同步至 CloudKit。
+- 键盘声明需要完全访问（[StetKeyboard Info.plist](../../StetMobile/StetKeyboard/Info.plist) 的 `RequestsOpenAccess`）以及麦克风/语音识别用途说明，并在开始录音前显式检查 `hasFullAccess`、麦克风权限（[MicrophonePermissionProvider](../../StetMobile/StetMobile/Core/Shared/MicrophonePermissionProvider.swift)）与语音模型是否已安装；缺失时显示可点击提示并按需跳转 `stetmobile://setup` 或 `stetmobile://settings`（[AppViewModel](../../StetMobile/StetMobile/App/AppViewModel.swift)、[ContentView](../../StetMobile/StetMobile/App/ContentView.swift)、[AppViewModelTests](../../StetMobile/StetMobileTests/AppViewModelTests.swift)）。
+- 旧的主 App 唤起往返界面、返回引导页、`SharedDictationManager` 跨进程会话轮询、后台 `audio` 常驻与 Live Activity 已移除；主 App 听写页（[SenseVoiceViewModel](../../StetMobile/StetMobile/Features/Dictation/ViewModels/SenseVoiceViewModel.swift)）改为按需启停麦克风。
