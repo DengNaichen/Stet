@@ -1,5 +1,6 @@
 import Foundation
 import OpenAI
+import os
 import StetCore
 import StetRewrite
 
@@ -28,6 +29,7 @@ public extension RewriteProviderConfiguration {
 
 public struct CloudGlossaryLearningService: GlossaryLearningService {
     public static let defaultTimeoutInterval: TimeInterval = 10
+    private static let logger = Logger(subsystem: "NaichengDeng.Stet", category: "GlossaryLearning")
 
     private let configuration: RewriteProviderConfiguration
     private let session: URLSession
@@ -44,19 +46,40 @@ public struct CloudGlossaryLearningService: GlossaryLearningService {
     }
 
     public func extractTerms(from pair: CorrectionEditPair) async throws -> [String] {
-        let rawOutput: String
-        switch configuration.backend {
-        case .remote(let endpoint):
-            rawOutput = try await extractFromOpenAICompatible(endpoint: endpoint, pair: pair)
-        case .google(let apiKey):
-            rawOutput = try await extractFromGoogle(apiKey: apiKey, pair: pair)
-        case .anthropic(let apiKey):
-            rawOutput = try await extractFromAnthropic(apiKey: apiKey, pair: pair)
-        case .appleIntelligence:
-            return []
-        }
+        let start = ProcessInfo.processInfo.systemUptime
+        Self.logger.info(
+            "GlossaryLearning request provider=\(configuration.provider.rawValue, privacy: .public) model=\(configuration.model, privacy: .public) thinkingLevel=\(configuration.thinkingLevel?.rawValue ?? "none", privacy: .public) originalChars=\(pair.original.count, privacy: .public) editedChars=\(pair.edited.count, privacy: .public)"
+        )
 
-        return try GlossaryLearningOutputDecoder.decodeValidatedTerms(from: rawOutput, pair: pair)
+        do {
+            let rawOutput: String
+            switch configuration.backend {
+            case .remote(let endpoint):
+                rawOutput = try await extractFromOpenAICompatible(endpoint: endpoint, pair: pair)
+            case .google(let apiKey):
+                rawOutput = try await extractFromGoogle(apiKey: apiKey, pair: pair)
+            case .anthropic(let apiKey):
+                rawOutput = try await extractFromAnthropic(apiKey: apiKey, pair: pair)
+            case .appleIntelligence:
+                Self.logger.info(
+                    "GlossaryLearning skipped reason=appleIntelligenceHandledSeparately"
+                )
+                return []
+            }
+
+            let evaluation = try GlossaryLearningOutputDecoder.decodeEvaluation(from: rawOutput, pair: pair)
+            let durationMs = Int(((ProcessInfo.processInfo.systemUptime - start) * 1000).rounded())
+            Self.logger.info(
+                "GlossaryLearning response provider=\(configuration.provider.rawValue, privacy: .public) model=\(configuration.model, privacy: .public) durationMs=\(durationMs, privacy: .public) decision=\(evaluation.decision.rawValue, privacy: .public) candidates=\(evaluation.candidateCount, privacy: .public) accepted=\(evaluation.acceptedTerms.count, privacy: .public) reason=\(evaluation.reason, privacy: .private)"
+            )
+            return evaluation.acceptedTerms
+        } catch {
+            let durationMs = Int(((ProcessInfo.processInfo.systemUptime - start) * 1000).rounded())
+            Self.logger.warning(
+                "GlossaryLearning failed provider=\(configuration.provider.rawValue, privacy: .public) model=\(configuration.model, privacy: .public) durationMs=\(durationMs, privacy: .public) error=\(error.localizedDescription, privacy: .public)"
+            )
+            throw error
+        }
     }
 
     private func extractFromOpenAICompatible(

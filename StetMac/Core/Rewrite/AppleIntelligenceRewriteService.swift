@@ -1,7 +1,8 @@
 import Foundation
+import FoundationModels
+import os
 import StetCore
 import StetRewrite
-import FoundationModels
 
 enum AppleIntelligenceRewriteError: LocalizedError, Equatable, Sendable {
     case unavailable(String)
@@ -224,27 +225,53 @@ struct AppleIntelligenceGlossaryDecision {
 
 @available(macOS 26.0, *)
 public struct AppleIntelligenceGlossaryLearningService: GlossaryLearningService {
+    private static let logger = Logger(subsystem: "NaichengDeng.Stet", category: "GlossaryLearning")
+
     public init() {}
 
     public func extractTerms(from pair: CorrectionEditPair) async throws -> [String] {
-        guard AppleIntelligenceRewriteService.isAvailable else { return [] }
-        let model = SystemLanguageModel(guardrails: .permissiveContentTransformations)
-        let session = LanguageModelSession(
-            model: model,
-            instructions: GlossaryLearningPrompt.systemPrompt
+        guard AppleIntelligenceRewriteService.isAvailable else {
+            Self.logger.info(
+                "GlossaryLearning skipped provider=appleIntelligence reason=unavailable detail=\(AppleIntelligenceRewriteService.availabilityDescription, privacy: .public)"
+            )
+            return []
+        }
+
+        let start = ProcessInfo.processInfo.systemUptime
+        Self.logger.info(
+            "GlossaryLearning request provider=appleIntelligence originalChars=\(pair.original.count, privacy: .public) editedChars=\(pair.edited.count, privacy: .public)"
         )
-        let response = try await session.respond(
-            to: Prompt(GlossaryLearningPrompt.userPrompt(for: pair)),
-            generating: AppleIntelligenceGlossaryDecision.self
-        )
-        let action: GlossaryLearningAction =
-            response.content.decision.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "learn"
-            ? .learn
-            : .ignore
-        return GlossaryLearningOutputDecoder.validatedTerms(
-            decision: action,
-            candidates: response.content.terms,
-            pair: pair
-        )
+
+        do {
+            let model = SystemLanguageModel(guardrails: .permissiveContentTransformations)
+            let session = LanguageModelSession(
+                model: model,
+                instructions: GlossaryLearningPrompt.systemPrompt
+            )
+            let response = try await session.respond(
+                to: Prompt(GlossaryLearningPrompt.userPrompt(for: pair)),
+                generating: AppleIntelligenceGlossaryDecision.self
+            )
+            let action: GlossaryLearningAction =
+                response.content.decision.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "learn"
+                ? .learn
+                : .ignore
+            let accepted = GlossaryLearningOutputDecoder.validatedTerms(
+                decision: action,
+                candidates: response.content.terms,
+                pair: pair
+            )
+            let durationMs = Int(((ProcessInfo.processInfo.systemUptime - start) * 1000).rounded())
+            Self.logger.info(
+                "GlossaryLearning response provider=appleIntelligence durationMs=\(durationMs, privacy: .public) decision=\(action.rawValue, privacy: .public) candidates=\(response.content.terms.count, privacy: .public) accepted=\(accepted.count, privacy: .public) reason=\(response.content.reason, privacy: .private)"
+            )
+            return accepted
+        } catch {
+            let durationMs = Int(((ProcessInfo.processInfo.systemUptime - start) * 1000).rounded())
+            Self.logger.warning(
+                "GlossaryLearning failed provider=appleIntelligence durationMs=\(durationMs, privacy: .public) error=\(error.localizedDescription, privacy: .public)"
+            )
+            throw error
+        }
     }
 }

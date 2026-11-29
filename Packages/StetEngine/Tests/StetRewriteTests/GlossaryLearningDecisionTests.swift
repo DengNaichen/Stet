@@ -58,7 +58,10 @@ struct GlossaryLearningDecisionTests {
             edited: "我刚装了 Python，非常好用"
         )
         let json = #"{"decision":"learn","reason":"Mistakenly extracted unchanged term","terms":["Python"]}"#
-        let terms = try GlossaryLearningOutputDecoder.decodeValidatedTerms(from: json, pair: pair)
-        #expect(terms.isEmpty)
+        let evaluation = try GlossaryLearningOutputDecoder.decodeEvaluation(from: json, pair: pair)
+        #expect(evaluation.decision == .learn)
+        #expect(evaluation.reason == "Mistakenly extracted unchanged term")
+        #expect(evaluation.candidateCount == 1)
+        #expect(evaluation.acceptedTerms.isEmpty)
     }
 }
