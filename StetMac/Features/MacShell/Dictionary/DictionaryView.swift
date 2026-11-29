@@ -58,6 +58,78 @@
                     }
                 }
 
+                if !viewModel.hotwordReviewTerms.isEmpty {
+                    LinearSectionGroup("Hot Words to Review") {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(
+                                "These words were recognized without hot-word assistance. Excluding them frees Nano injection slots while keeping them in your personal dictionary and rewrite preferences."
+                            )
+                            .font(MacUI.LinearTypography.rowSubtitle)
+                            .foregroundStyle(MacUI.Foreground.secondary)
+
+                            ForEach(viewModel.hotwordReviewTerms, id: \.self) { term in
+                                HStack {
+                                    Text(term)
+                                        .font(MacUI.LinearTypography.rowTitle)
+                                    Spacer()
+                                    Button("Keep") { viewModel.keepHotwordSuggestions([term]) }
+                                        .buttonStyle(.bordered)
+                                    Button("Exclude from Nano") { viewModel.excludeHotwordSuggestions([term]) }
+                                        .buttonStyle(.bordered)
+                                }
+                            }
+
+                            HStack {
+                                Spacer()
+                                Button("Keep All") {
+                                    viewModel.keepHotwordSuggestions(viewModel.hotwordReviewTerms)
+                                }
+                                .buttonStyle(.bordered)
+                                Button("Exclude All from Nano") {
+                                    viewModel.excludeHotwordSuggestions(viewModel.hotwordReviewTerms)
+                                }
+                                .buttonStyle(.bordered)
+                            }
+                        }
+                        .padding(.horizontal, MacUI.LinearMetrics.rowHorizontalPadding)
+                        .padding(.vertical, 10)
+                    }
+                }
+
+                if !viewModel.dormantAutomaticEntries.isEmpty {
+                    LinearSectionGroup("Inactive Auto-Learned Words") {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(
+                                "Auto-learned words unused for 30 days are paused from hot words and rewrites. They reactivate automatically if you use them again."
+                            )
+                            .font(MacUI.LinearTypography.rowSubtitle)
+                            .foregroundStyle(MacUI.Foreground.secondary)
+
+                            ForEach(viewModel.dormantAutomaticEntries, id: \.self) { term in
+                                HStack {
+                                    Text(term)
+                                        .font(MacUI.LinearTypography.rowTitle)
+                                    Spacer()
+                                    Button("Keep") { viewModel.keepDormantEntry(term) }
+                                        .buttonStyle(.bordered)
+                                    Button("Remove", role: .destructive) { viewModel.removeEntry(term) }
+                                        .buttonStyle(.bordered)
+                                }
+                            }
+
+                            HStack {
+                                Spacer()
+                                Button("Clean Up All", role: .destructive) {
+                                    viewModel.cleanUpDormantEntries()
+                                }
+                                .buttonStyle(.bordered)
+                            }
+                        }
+                        .padding(.horizontal, MacUI.LinearMetrics.rowHorizontalPadding)
+                        .padding(.vertical, 10)
+                    }
+                }
+
                 LinearSectionGroup("Current Entries") {
                     HStack(spacing: 8) {
                         Text("\(viewModel.entries.count) words and phrases")

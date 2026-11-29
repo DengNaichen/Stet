@@ -60,6 +60,7 @@ struct CorrectionObservationTests {
         #expect(observation.sample("我最近在学 Python", at: 0.5) == .waiting)
         #expect(observation.sample("", at: 1.0) == .waiting)
         #expect(observation.finish(currentField: "", triggeredByCompletionKey: false, at: 1.2) == .finished)
+        #expect(observation.lastTerminationReason == "clearedWithoutCompletionKey")
     }
 
     @Test func outsideEditsAndUnverifiedPasteDoNotLeakSurroundingText() throws {
@@ -122,19 +123,21 @@ struct CorrectionObservationTests {
         )
     }
 
-    @Test func localPreFilterSkipsTrivialEditsAndKeepsWordRepairs() {
+    @Test func localPreFilterSkipsOnlyNoOpAndTrivialFormattingEdits() {
+        #expect(!CorrectionObservation.shouldEvaluate(original: "我最近在学拍图", edited: "我最近在学拍图"))
+        #expect(!CorrectionObservation.shouldEvaluate(original: "  我最近在学拍图 ", edited: "我最近在学拍图"))
         #expect(!CorrectionObservation.shouldEvaluate(original: "Hello, world!", edited: "Hello， world。"))
         #expect(!CorrectionObservation.shouldEvaluate(original: "今天开心😀", edited: "今天开心😄"))
-        #expect(!CorrectionObservation.shouldEvaluate(original: "I use Python", edited: "I use Python daily"))
-        #expect(!CorrectionObservation.shouldEvaluate(original: "我用Python", edited: "我用Python写代码"))
-        #expect(!CorrectionObservation.shouldEvaluate(original: "今天天气不错", edited: "今天天气不错出去走走"))
-        #expect(!CorrectionObservation.shouldEvaluate(original: "I often use Python", edited: "I use Python"))
-        #expect(!CorrectionObservation.shouldEvaluate(original: "我经常用Python", edited: "我用Python"))
+        #expect(!CorrectionObservation.shouldEvaluate(original: "我最近在学拍图", edited: "   "))
 
         #expect(CorrectionObservation.shouldEvaluate(original: "我最近在学拍图", edited: "我最近在学 Python"))
         #expect(CorrectionObservation.shouldEvaluate(original: "use python", edited: "use Python"))
         #expect(CorrectionObservation.shouldEvaluate(original: "Pytho", edited: "Python"))
         #expect(CorrectionObservation.shouldEvaluate(original: "I use Pythhon", edited: "I use Python"))
+        #expect(CorrectionObservation.shouldEvaluate(original: "Herdrer", edited: "Herdr"))
+        #expect(CorrectionObservation.shouldEvaluate(original: "帮我看一下", edited: "帮我看一下 GraphQL"))
+        #expect(CorrectionObservation.shouldEvaluate(original: "I use Python", edited: "I use Python daily"))
+        #expect(CorrectionObservation.shouldEvaluate(original: "I often use Python", edited: "I use Python"))
         #expect(CorrectionObservation.shouldEvaluate(original: "看一下这个接口", edited: "看一下这个 GraphQL 接口"))
     }
 }

@@ -90,7 +90,7 @@ final class LegacySFSpeechDictationEngine: @MainActor ASREngine, MobileASREngine
         let useOnDevice = recognizer.supportsOnDeviceRecognition
         request.requiresOnDeviceRecognition = useOnDevice
         if dictionary.loadIsEnabled() {
-            let hotwords = Array(dictionary.loadEntries().prefix(100))
+            let hotwords = Array(dictionary.loadRankedActiveEntries().prefix(100))
             if !hotwords.isEmpty {
                 request.contextualStrings = hotwords
             }

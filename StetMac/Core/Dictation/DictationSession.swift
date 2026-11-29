@@ -13,6 +13,7 @@ final class DictationSession {
     private let speechService: any SpeechService
     private let historyService: any DictationHistoryRecording
     private let manualActivationFallbackDelay: Duration
+    private let recordDictionaryHits: (@MainActor @Sendable (String) -> Void)?
     private var activeTask: Task<Void, Never>?
     private var cancellationTask: Task<Void, Never>?
     private var activationFallbackTask: Task<Void, Never>?
@@ -39,11 +40,13 @@ final class DictationSession {
     init(
         speechService: any SpeechService,
         manualActivationFallbackDelay: Duration = .seconds(1),
-        historyService: any DictationHistoryRecording = DictationHistoryService.shared
+        historyService: any DictationHistoryRecording = DictationHistoryService.shared,
+        recordDictionaryHits: (@MainActor @Sendable (String) -> Void)? = nil
     ) {
         self.speechService = speechService
         self.manualActivationFallbackDelay = manualActivationFallbackDelay
         self.historyService = historyService
+        self.recordDictionaryHits = recordDictionaryHits
     }
 
     func prewarm() async {
@@ -299,12 +302,14 @@ final class DictationSession {
                 guard isCurrentCaptureSession(sessionID) else { return }
                 // Commit both History stages together after the last suspension.
                 historyService.recordRaw(transcription.rawText)
+                historyService.recordHotwordLearningTerms(transcription.injectedHotwords)
                 if resultTransformer != nil || transcription.wasRewritten {
                     historyService.recordLLM(finalText)
                 }
                 // Persist immediately — every transcription is recorded whether or
                 // not the text is ultimately delivered to a target app.
                 historyService.commitPending()
+                recordDictionaryHits?(finalText)
                 self.resultTransformer = nil
                 state = .result(finalText)
             } catch is CancellationError {

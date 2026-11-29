@@ -147,6 +147,25 @@ public enum GlossaryLearningPrompt {
     }
 }
 
+public struct GlossaryLearningEvaluation: Sendable, Equatable {
+    public let decision: GlossaryLearningAction
+    public let reason: String
+    public let candidateCount: Int
+    public let acceptedTerms: [String]
+
+    public init(
+        decision: GlossaryLearningAction,
+        reason: String,
+        candidateCount: Int,
+        acceptedTerms: [String]
+    ) {
+        self.decision = decision
+        self.reason = reason
+        self.candidateCount = candidateCount
+        self.acceptedTerms = acceptedTerms
+    }
+}
+
 public enum GlossaryLearningOutputDecoder {
     public nonisolated static let maximumTermCharacterCount = 32
     public nonisolated static let maximumWhitespaceTokenCount = 4
@@ -156,10 +175,10 @@ public enum GlossaryLearningOutputDecoder {
         ",，。!！?？;；:：\n\r".unicodeScalars
     )
 
-    public nonisolated static func decodeValidatedTerms(
+    public nonisolated static func decodeEvaluation(
         from rawContent: String,
         pair: CorrectionEditPair
-    ) throws -> [String] {
+    ) throws -> GlossaryLearningEvaluation {
         let stripped = stripMarkdownCodeFences(rawContent)
         let output: GlossaryLearningOutput
         do {
@@ -168,7 +187,20 @@ public enum GlossaryLearningOutputDecoder {
             throw GlossaryLearningOutputError.invalidJSON
         }
 
-        return validatedTerms(decision: output.decision, candidates: output.terms, pair: pair)
+        let accepted = validatedTerms(decision: output.decision, candidates: output.terms, pair: pair)
+        return GlossaryLearningEvaluation(
+            decision: output.decision,
+            reason: output.reason,
+            candidateCount: output.terms.count,
+            acceptedTerms: accepted
+        )
+    }
+
+    public nonisolated static func decodeValidatedTerms(
+        from rawContent: String,
+        pair: CorrectionEditPair
+    ) throws -> [String] {
+        try decodeEvaluation(from: rawContent, pair: pair).acceptedTerms
     }
 
     public nonisolated static func validatedTerms(

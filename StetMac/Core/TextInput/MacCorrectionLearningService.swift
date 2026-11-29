@@ -1,6 +1,7 @@
 #if os(macOS)
     import AppKit
     import ApplicationServices
+    import os
     import StetAI
     import StetCore
     import StetRewrite
@@ -9,6 +10,11 @@
     /// settles at most once when editing ends, and evaluates candidate edits asynchronously.
     @MainActor
     final class MacCorrectionLearningService {
+        private static let logger = Logger(
+            subsystem: Bundle.main.bundleIdentifier ?? "NaichengDeng.Stet",
+            category: "CorrectionLearning"
+        )
+
         enum Reading {
             case value(String)
             case unavailable
@@ -47,10 +53,16 @@
 
             return MacCorrectionLearningService(dictionary: settingsStore.dictionaryModel) { pair in
                 let snapshot = settingsStore.loadSnapshot()
-                guard settingsStore.loadPersonalDictionaryEnabled(),
-                    snapshot.isRewriteEnabled,
-                    let rewriteConfiguration = snapshot.rewriteProviderConfiguration
-                else {
+                guard settingsStore.loadPersonalDictionaryEnabled() else {
+                    Self.logger.info("CorrectionLearning skippedEvaluation reason=dictionaryDisabled")
+                    return []
+                }
+                guard snapshot.isRewriteEnabled else {
+                    Self.logger.info("CorrectionLearning skippedEvaluation reason=rewriteDisabled")
+                    return []
+                }
+                guard let rewriteConfiguration = snapshot.rewriteProviderConfiguration else {
+                    Self.logger.info("CorrectionLearning skippedEvaluation reason=rewriteNotConfigured")
                     return []
                 }
 
@@ -60,6 +72,7 @@
                     if #available(macOS 26.0, *) {
                         service = AppleIntelligenceGlossaryLearningService()
                     } else {
+                        Self.logger.info("CorrectionLearning skippedEvaluation reason=appleIntelligenceUnsupportedOS")
                         return []
                     }
                 case .remote, .google, .anthropic:
@@ -75,6 +88,9 @@
 
         /// Discards the active observation without evaluating (used when paste fails or cancels).
         func abort() {
+            if observation != nil {
+                Self.logger.info("CorrectionLearning aborted reason=pasteCancelledOrFailed")
+            }
             clearActiveObservation()
         }
 
@@ -82,19 +98,28 @@
         func stop() {
             finishCurrentObservation(
                 at: ProcessInfo.processInfo.systemUptime,
-                triggeredByCompletionKey: false
+                triggeredByCompletionKey: false,
+                trigger: "stop"
             )
         }
 
         func finishCurrentObservation(
             at time: TimeInterval = ProcessInfo.processInfo.systemUptime,
-            triggeredByCompletionKey: Bool = false
+            triggeredByCompletionKey: Bool = false,
+            trigger: String? = nil
         ) {
             let activeObservation = observation
             let activeRead = read
             clearActiveObservation()
 
-            guard dictionary.loadIsEnabled(), var activeObservation else { return }
+            guard var activeObservation else { return }
+            let triggerLabel = trigger ?? (triggeredByCompletionKey ? "completionKey" : "finish")
+            guard dictionary.loadIsEnabled() else {
+                Self.logger.info(
+                    "CorrectionLearning settled action=skip trigger=\(triggerLabel, privacy: .public) reason=dictionaryDisabled"
+                )
+                return
+            }
 
             let currentField: String?
             if let activeRead, case .value(let value) = activeRead() {
@@ -108,8 +133,16 @@
                 triggeredByCompletionKey: triggeredByCompletionKey,
                 at: time
             )
-            if case .evaluate(let pair) = result {
+            switch result {
+            case .evaluate(let pair):
+                Self.logger.info(
+                    "CorrectionLearning settled action=evaluate trigger=\(triggerLabel, privacy: .public) originalChars=\(pair.original.count, privacy: .public) editedChars=\(pair.edited.count, privacy: .public)"
+                )
                 enqueueEvaluation(for: pair)
+            case .finished, .waiting:
+                Self.logger.info(
+                    "CorrectionLearning settled action=skip trigger=\(triggerLabel, privacy: .public) reason=\(activeObservation.lastTerminationReason ?? "unknown", privacy: .public)"
+                )
             }
         }
 
@@ -121,24 +154,49 @@
         }
 
         func prepare(inserted: String, application: NSRunningApplication?) {
-            finishCurrentObservation()
-            guard dictionary.loadIsEnabled(),
-                AXIsProcessTrusted(),
-                let app = application ?? NSWorkspace.shared.frontmostApplication,
+            finishCurrentObservation(trigger: "nextPaste")
+            guard dictionary.loadIsEnabled() else {
+                Self.logger.info("CorrectionLearning prepare skipped reason=dictionaryDisabled")
+                return
+            }
+            guard AXIsProcessTrusted() else {
+                Self.logger.info("CorrectionLearning prepare skipped reason=accessibilityNotTrusted")
+                return
+            }
+            guard let app = application ?? NSWorkspace.shared.frontmostApplication,
                 app.bundleIdentifier != Bundle.main.bundleIdentifier,
                 NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier
-            else { return }
+            else {
+                Self.logger.info("CorrectionLearning prepare skipped reason=noExternalFrontmostApp")
+                return
+            }
 
+            let appIdentifier = app.bundleIdentifier ?? app.localizedName ?? "unknown"
             let appElement = AXUIElementCreateApplication(app.processIdentifier)
             // Keep each AX read bounded if a target app is hung.
             AXUIElementSetMessagingTimeout(appElement, 0.1)
-            guard let field = Self.focusedElement(in: appElement) else { return }
+            guard let field = Self.focusedElement(in: appElement) else {
+                Self.logger.info(
+                    "CorrectionLearning prepare skipped reason=noFocusedElement app=\(appIdentifier, privacy: .public)"
+                )
+                return
+            }
             AXUIElementSetMessagingTimeout(field, 0.1)
 
-            guard Self.string(kAXSubroleAttribute, from: field) != kAXSecureTextFieldSubrole,
-                let before = Self.text(in: field),
+            guard Self.string(kAXSubroleAttribute, from: field) != kAXSecureTextFieldSubrole else {
+                Self.logger.info(
+                    "CorrectionLearning prepare skipped reason=secureTextField app=\(appIdentifier, privacy: .public)"
+                )
+                return
+            }
+            guard let before = Self.text(in: field),
                 let selection = Self.selection(in: field)
-            else { return }
+            else {
+                Self.logger.info(
+                    "CorrectionLearning prepare skipped reason=axTextOrSelectionUnavailable app=\(appIdentifier, privacy: .public)"
+                )
+                return
+            }
 
             let now = ProcessInfo.processInfo.systemUptime
             guard
@@ -148,8 +206,16 @@
                     inserted: inserted,
                     startedAt: now
                 )
-            else { return }
+            else {
+                Self.logger.info(
+                    "CorrectionLearning prepare skipped reason=invalidInitialSnapshot app=\(appIdentifier, privacy: .public)"
+                )
+                return
+            }
 
+            Self.logger.info(
+                "CorrectionLearning observing app=\(appIdentifier, privacy: .public) insertedChars=\(inserted.count, privacy: .public)"
+            )
             prepare(observation: observation) {
                 guard !app.isTerminated,
                     NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier
@@ -163,7 +229,7 @@
 
         // Explicit seam for the AX adapter: callers supply only the captured field.
         func prepare(observation: CorrectionObservation, read: @escaping () -> Reading) {
-            finishCurrentObservation()
+            finishCurrentObservation(trigger: "nextPaste")
             self.observation = observation
             self.read = read
         }
@@ -177,7 +243,11 @@
                     guard let self, self.generation == id else { return }
                     let now = ProcessInfo.processInfo.systemUptime
                     guard now <= deadline else {
-                        self.finishCurrentObservation(at: now, triggeredByCompletionKey: false)
+                        self.finishCurrentObservation(
+                            at: now,
+                            triggeredByCompletionKey: false,
+                            trigger: "windowTimeout"
+                        )
                         return
                     }
                     self.sample(at: now)
@@ -191,7 +261,8 @@
                     guard let self, self.generation == id else { return }
                     self.finishCurrentObservation(
                         at: ProcessInfo.processInfo.systemUptime,
-                        triggeredByCompletionKey: true
+                        triggeredByCompletionKey: true,
+                        trigger: "completionKey"
                     )
                 }
             }
@@ -205,7 +276,7 @@
 
             switch read() {
             case .differentTarget:
-                finishCurrentObservation(at: time, triggeredByCompletionKey: false)
+                finishCurrentObservation(at: time, triggeredByCompletionKey: false, trigger: "focusChanged")
             case .unavailable:
                 break
             case .value(let field):
@@ -215,9 +286,15 @@
                 case .waiting:
                     break
                 case .evaluate(let pair):
+                    Self.logger.info(
+                        "CorrectionLearning settled action=evaluate trigger=sample originalChars=\(pair.original.count, privacy: .public) editedChars=\(pair.edited.count, privacy: .public)"
+                    )
                     clearActiveObservation()
                     enqueueEvaluation(for: pair)
                 case .finished:
+                    Self.logger.info(
+                        "CorrectionLearning settled action=skip trigger=sample reason=\(activeObservation.lastTerminationReason ?? "unknown", privacy: .public)"
+                    )
                     clearActiveObservation()
                 }
             }
@@ -239,8 +316,13 @@
                 defer { self?.pendingEvaluations.removeValue(forKey: evaluationID) }
                 guard let self, self.dictionary.loadIsEnabled() else { return }
                 let terms = await self.evaluatePair(pair)
-                guard self.dictionary.loadIsEnabled(), !terms.isEmpty else { return }
+                guard self.dictionary.loadIsEnabled() else { return }
+                if terms.isEmpty {
+                    Self.logger.info("CorrectionLearning completed addedTerms=0")
+                    return
+                }
                 self.dictionary.addAutomaticEntries(terms)
+                Self.logger.info("CorrectionLearning completed addedTerms=\(terms.count, privacy: .public)")
             }
             pendingEvaluations[evaluationID] = evaluationTask
         }

@@ -24,14 +24,15 @@
 12. [应用兼容名单](app-compatibility.md)：只管名单的数据格式和远程分发。
 13. [个人词典](personal-dictionary.md)：词条增删改、手动 / 自动来源及其存储、iCloud 同步，以及向转写和改写提供哪些词。
 14. [修正学习](correction-learning.md)：观察窗口、差分提取和跳过条件。
-15. [听写历史与统计](dictation-history-and-stats.md)：保存的字段、`finalText` 的含义、删除与保留期，以及统计口径。
-16. [会议录制与保存](meeting-recording.md)：多轨录音、系统音频和文件生命周期。
-17. [会议转写与说话人](meeting-transcription-and-speakers.md)：会议转写、说话人分离、本地声纹档案，以及无法识别的说话人如何归类。
-18. [日历与预期会议](calendar-and-expected-meetings.md)：日历选择、会议映射和预期会议提醒。
-19. [MCP 对外契约](mcp.md)：对外暴露的工具、默认关闭、开启条件和数据边界。
-20. [iOS 常驻麦克风与 Live Activity](ios-persistent-capture.md)：采集生命周期、暖机帧门、单消费者、路由恢复和后台状态。
-21. [iOS 键盘听写](ios-keyboard-dictation.md)：键盘与主 App 之间的交接、插入和返回引导。
-22. [应用偏好与更新](app-preferences-and-updates.md)：通用设置和应用更新；不作为杂项收纳。
+15. [Hot-word 排除学习](hotword-pruning-learning.md)：用带 / 不带 hot words 的双转写批量建议排除冗余 Nano 注入词。
+16. [听写历史与统计](dictation-history-and-stats.md)：保存的字段、`finalText` 的含义、删除与保留期，以及统计口径。
+17. [会议录制与保存](meeting-recording.md)：多轨录音、系统音频和文件生命周期。
+18. [会议转写与说话人](meeting-transcription-and-speakers.md)：会议转写、说话人分离、本地声纹档案，以及无法识别的说话人如何归类。
+19. [日历与预期会议](calendar-and-expected-meetings.md)：日历选择、会议映射和预期会议提醒。
+20. [MCP 对外契约](mcp.md)：对外暴露的工具、默认关闭、开启条件和数据边界。
+21. [iOS 常驻麦克风与 Live Activity](ios-persistent-capture.md)：采集生命周期、暖机帧门、单消费者、路由恢复和后台状态。
+22. [iOS 键盘听写](ios-keyboard-dictation.md)：键盘与主 App 之间的交接、插入和返回引导。
+23. [应用偏好与更新](app-preferences-and-updates.md)：通用设置和应用更新；不作为杂项收纳。
 
 不建 spec 的部分：付费与试用目前只有占位代码；诊断和 shader 调试属于开发工具。以后如果 [macOS 听写会话](macos-dictation-session.md) 过大，可把热键拆为单独的「听写快捷键」；如果统计口径需要单独讨论，可把 [听写历史与统计](dictation-history-and-stats.md) 拆成两份。
 
