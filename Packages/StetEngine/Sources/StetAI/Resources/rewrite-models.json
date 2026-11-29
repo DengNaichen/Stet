@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": 3,
+  "revision": 4,
   "providers": [
     {
       "id": "openai",
@@ -17,7 +17,14 @@
             "medium",
             "high"
           ],
-          "defaultThinkingLevel": "minimal"
+          "defaultThinkingLevel": "minimal",
+          "pricing": {
+            "currency": "USD",
+            "inputPerMillion": 0.25,
+            "cachedInputPerMillion": 0.025,
+            "outputPerMillion": 1.5,
+            "thinkingPerMillion": 1.5
+          }
         }
       ]
     },
@@ -35,7 +42,14 @@
             "medium",
             "high"
           ],
-          "defaultThinkingLevel": "low"
+          "defaultThinkingLevel": "low",
+          "pricing": {
+            "currency": "USD",
+            "inputPerMillion": 0.15,
+            "cachedInputPerMillion": 0.0375,
+            "outputPerMillion": 0.6,
+            "thinkingPerMillion": 0.6
+          }
         }
       ]
     },
@@ -54,7 +68,14 @@
             "high",
             "max"
           ],
-          "defaultThinkingLevel": "off"
+          "defaultThinkingLevel": "off",
+          "pricing": {
+            "currency": "CNY",
+            "inputPerMillion": 2.0,
+            "cachedInputPerMillion": 0.5,
+            "outputPerMillion": 3.0,
+            "thinkingPerMillion": 3.0
+          }
         }
       ]
     },

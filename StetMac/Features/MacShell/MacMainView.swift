@@ -120,7 +120,13 @@
         @ViewBuilder
         private var detailContent: some View {
             if navigationState.showingSettings {
-                MacSettingsDetailView(state: navigationState.settingsNavState)
+                MacSettingsDetailView(
+                    state: navigationState.settingsNavState,
+                    onOpenOverview: {
+                        navigationState.selectedTab = .overview
+                        navigationState.backToApp()
+                    }
+                )
             } else {
                 selectedContent
                     .id(navigationState.selectedTab.id)
@@ -180,7 +186,9 @@
         private var selectedContent: some View {
             switch navigationState.selectedTab {
             case .overview:
-                MacOverviewSettingsView()
+                MacOverviewSettingsView(onOpenRefineSettings: {
+                    navigationState.openSettings(to: .speechAndRefine, section: .aiRefine)
+                })
             case .history:
                 MacHistorySettingsView()
             case .dictionary:

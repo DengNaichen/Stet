@@ -12,10 +12,12 @@ public struct OpenAIRewriteService: TextRewriteService {
     private let defaultModel: String
     private let supportsResponsesStore: Bool
     private let thinkingLevel: RewriteThinkingLevel?
+    private let usageRecorder: any APIUsageRecording
 
     public nonisolated init(
         configuration: RewriteProviderConfiguration,
-        session: URLSession
+        session: URLSession,
+        usageRecorder: any APIUsageRecording = APIUsageStore.shared
     ) {
         guard case .remote(let endpoint) = configuration.backend else {
             preconditionFailure("OpenAIRewriteService requires a remote rewrite configuration.")
@@ -27,6 +29,7 @@ public struct OpenAIRewriteService: TextRewriteService {
         self.defaultModel = configuration.model
         self.supportsResponsesStore = configuration.supportsResponsesStore
         self.thinkingLevel = configuration.thinkingLevel
+        self.usageRecorder = usageRecorder
     }
 
     public func prewarm(_ request: TextRewriteRequest) async {
@@ -63,6 +66,7 @@ public struct OpenAIRewriteService: TextRewriteService {
             return try await rewriteWithChatCompletions(request: request, prepared: prepared)
         }
 
+        let model = request.model ?? defaultModel
         let messages = makeMessages(
             systemPrompt: prepared.systemPrompt,
             userPrompt: prepared.userPrompt
@@ -73,7 +77,7 @@ public struct OpenAIRewriteService: TextRewriteService {
             let response = try await requestContext.client.responses.createResponse(
                 query: CreateModelResponseQuery(
                     input: .inputItemList(messages),
-                    model: request.model ?? defaultModel,
+                    model: model,
                     reasoning: .init(effort: openAIReasoningEffort),
                     store: supportsResponsesStore ? false : nil,
                     text: .jsonSchema(
@@ -89,13 +93,29 @@ public struct OpenAIRewriteService: TextRewriteService {
             )
 
             if let outputText = response.stetOutputText {
-                return try Self.decodeStructuredText(outputText, provider: endpoint.provider)
+                let decoded = try Self.decodeStructuredText(outputText, provider: endpoint.provider)
+                APIUsageParser.recordSuccess(
+                    to: usageRecorder,
+                    responseData: requestContext.responseData,
+                    provider: endpoint.provider,
+                    modelID: model,
+                    feature: .rewrite
+                )
+                return decoded
             }
 
             if let responseData = requestContext.responseData,
                 let recoveredText = Self.extractOutputText(from: responseData)
             {
-                return try Self.decodeStructuredText(recoveredText, provider: endpoint.provider)
+                let decoded = try Self.decodeStructuredText(recoveredText, provider: endpoint.provider)
+                APIUsageParser.recordSuccess(
+                    to: usageRecorder,
+                    responseData: responseData,
+                    provider: endpoint.provider,
+                    modelID: model,
+                    feature: .rewrite
+                )
+                return decoded
             }
 
             throw OpenAIError.missingRewriteText
@@ -104,10 +124,26 @@ public struct OpenAIRewriteService: TextRewriteService {
                 let responseData = requestContext.responseData,
                 let recoveredText = Self.extractOutputText(from: responseData)
             {
-                return try Self.decodeStructuredText(recoveredText, provider: endpoint.provider)
+                let decoded = try Self.decodeStructuredText(recoveredText, provider: endpoint.provider)
+                APIUsageParser.recordSuccess(
+                    to: usageRecorder,
+                    responseData: responseData,
+                    provider: endpoint.provider,
+                    modelID: model,
+                    feature: .rewrite
+                )
+                return decoded
             }
 
-            throw requestContext.mapError(error)
+            let mapped = requestContext.mapError(error)
+            APIUsageParser.recordFailure(
+                to: usageRecorder,
+                error: mapped,
+                provider: endpoint.provider,
+                modelID: model,
+                feature: .rewrite
+            )
+            throw mapped
         }
     }
 
@@ -144,23 +180,69 @@ public struct OpenAIRewriteService: TextRewriteService {
         } catch {
             // Transport failures have no response; preserve cancellation and timeout as-is.
             if context.responseStatusCode != nil {
-                try ChatCompletionsCompatibility.validateResponse(context, provider: endpoint.provider)
+                do {
+                    try ChatCompletionsCompatibility.validateResponse(context, provider: endpoint.provider)
+                } catch {
+                    APIUsageParser.recordFailure(
+                        to: usageRecorder,
+                        error: error,
+                        provider: endpoint.provider,
+                        modelID: model,
+                        feature: .rewrite
+                    )
+                    throw error
+                }
             }
             if error is DecodingError || error is APIErrorResponse {
                 let text = try ChatCompletionsCompatibility.recoverText(
                     from: context.responseData, provider: endpoint.provider
                 )
-                return try Self.decodeStructuredText(text, provider: endpoint.provider)
+                let decoded = try Self.decodeStructuredText(text, provider: endpoint.provider)
+                APIUsageParser.recordSuccess(
+                    to: usageRecorder,
+                    responseData: context.responseData,
+                    provider: endpoint.provider,
+                    modelID: model,
+                    feature: .rewrite
+                )
+                return decoded
             }
-            throw context.mapError(error)
+            let mapped = context.mapError(error)
+            APIUsageParser.recordFailure(
+                to: usageRecorder,
+                error: mapped,
+                provider: endpoint.provider,
+                modelID: model,
+                feature: .rewrite
+            )
+            throw mapped
         }
 
-        try ChatCompletionsCompatibility.validateResponse(context, provider: endpoint.provider)
+        do {
+            try ChatCompletionsCompatibility.validateResponse(context, provider: endpoint.provider)
+        } catch {
+            APIUsageParser.recordFailure(
+                to: usageRecorder,
+                error: error,
+                provider: endpoint.provider,
+                modelID: model,
+                feature: .rewrite
+            )
+            throw error
+        }
         for choice in response.choices {
             guard let text = choice.message.content?.trimmingCharacters(in: .whitespacesAndNewlines),
                 !text.isEmpty
             else { continue }
-            return try Self.decodeStructuredText(text, provider: endpoint.provider)
+            let decoded = try Self.decodeStructuredText(text, provider: endpoint.provider)
+            APIUsageParser.recordSuccess(
+                to: usageRecorder,
+                responseData: context.responseData,
+                provider: endpoint.provider,
+                modelID: model,
+                feature: .rewrite
+            )
+            return decoded
         }
         throw OpenAIError.missingRewriteText
     }

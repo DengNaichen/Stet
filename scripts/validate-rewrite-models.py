@@ -52,6 +52,22 @@ def validate(raw):
                     raise ValueError("defaultThinkingLevel must reference a supported thinking level")
             elif default_level is not None:
                 raise ValueError("defaultThinkingLevel requires thinkingLevels")
+            pricing = model.get("pricing")
+            if pricing is not None:
+                if not isinstance(pricing, dict):
+                    raise ValueError("Invalid pricing entry")
+                currency = pricing.get("currency")
+                if not isinstance(currency, str) or len(currency) != 3 or not currency.isalpha() or not currency.isascii():
+                    raise ValueError("Invalid pricing currency")
+                for rate_key in ("inputPerMillion", "cachedInputPerMillion", "outputPerMillion"):
+                    rate = pricing.get(rate_key)
+                    if isinstance(rate, bool) or not isinstance(rate, (int, float)) or rate < 0:
+                        raise ValueError(f"Invalid pricing {rate_key}")
+                thinking_rate = pricing.get("thinkingPerMillion")
+                if thinking_rate is not None and (
+                    isinstance(thinking_rate, bool) or not isinstance(thinking_rate, (int, float)) or thinking_rate < 0
+                ):
+                    raise ValueError("Invalid pricing thinkingPerMillion")
             model_ids.append(model_id)
         if len(set(model_ids)) != len(model_ids):
             raise ValueError("Duplicate model IDs within provider")

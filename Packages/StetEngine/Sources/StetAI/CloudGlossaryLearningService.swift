@@ -34,15 +34,18 @@ public struct CloudGlossaryLearningService: GlossaryLearningService {
     private let configuration: RewriteProviderConfiguration
     private let session: URLSession
     private let timeoutInterval: TimeInterval
+    private let usageRecorder: any APIUsageRecording
 
     public nonisolated init(
         configuration: RewriteProviderConfiguration,
         session: URLSession = .shared,
-        timeoutInterval: TimeInterval = CloudGlossaryLearningService.defaultTimeoutInterval
+        timeoutInterval: TimeInterval = CloudGlossaryLearningService.defaultTimeoutInterval,
+        usageRecorder: any APIUsageRecording = APIUsageStore.shared
     ) {
         self.configuration = configuration.minimumEffortForGlossaryLearning
         self.session = session
         self.timeoutInterval = timeoutInterval
+        self.usageRecorder = usageRecorder
     }
 
     public func extractTerms(from pair: CorrectionEditPair) async throws -> [String] {
@@ -117,11 +120,25 @@ public struct CloudGlossaryLearningService: GlossaryLearningService {
                 )
 
                 if let outputText = response.stetOutputText {
+                    APIUsageParser.recordSuccess(
+                        to: usageRecorder,
+                        responseData: context.responseData,
+                        provider: endpoint.provider,
+                        modelID: configuration.model,
+                        feature: .glossaryLearning
+                    )
                     return outputText
                 }
                 if let responseData = context.responseData,
                     let recovered = Self.extractResponsesOutputText(from: responseData)
                 {
+                    APIUsageParser.recordSuccess(
+                        to: usageRecorder,
+                        responseData: responseData,
+                        provider: endpoint.provider,
+                        modelID: configuration.model,
+                        feature: .glossaryLearning
+                    )
                     return recovered
                 }
                 throw OpenAIError.invalidResponse(provider: endpoint.provider)
@@ -130,9 +147,24 @@ public struct CloudGlossaryLearningService: GlossaryLearningService {
                     let responseData = context.responseData,
                     let recovered = Self.extractResponsesOutputText(from: responseData)
                 {
+                    APIUsageParser.recordSuccess(
+                        to: usageRecorder,
+                        responseData: responseData,
+                        provider: endpoint.provider,
+                        modelID: configuration.model,
+                        feature: .glossaryLearning
+                    )
                     return recovered
                 }
-                throw context.mapError(error)
+                let mapped = context.mapError(error)
+                APIUsageParser.recordFailure(
+                    to: usageRecorder,
+                    error: mapped,
+                    provider: endpoint.provider,
+                    modelID: configuration.model,
+                    feature: .glossaryLearning
+                )
+                throw mapped
             }
         }
 
@@ -182,12 +214,28 @@ public struct CloudGlossaryLearningService: GlossaryLearningService {
                 try ChatCompletionsCompatibility.validateResponse(context, provider: endpoint.provider)
             }
             if error is DecodingError || error is APIErrorResponse {
-                return try ChatCompletionsCompatibility.recoverText(
+                let recovered = try ChatCompletionsCompatibility.recoverText(
                     from: context.responseData,
                     provider: endpoint.provider
                 )
+                APIUsageParser.recordSuccess(
+                    to: usageRecorder,
+                    responseData: context.responseData,
+                    provider: endpoint.provider,
+                    modelID: configuration.model,
+                    feature: .glossaryLearning
+                )
+                return recovered
             }
-            throw context.mapError(error)
+            let mapped = context.mapError(error)
+            APIUsageParser.recordFailure(
+                to: usageRecorder,
+                error: mapped,
+                provider: endpoint.provider,
+                modelID: configuration.model,
+                feature: .glossaryLearning
+            )
+            throw mapped
         }
 
         try ChatCompletionsCompatibility.validateResponse(context, provider: endpoint.provider)
@@ -195,6 +243,13 @@ public struct CloudGlossaryLearningService: GlossaryLearningService {
             if let text = choice.message.content?.trimmingCharacters(in: .whitespacesAndNewlines),
                 !text.isEmpty
             {
+                APIUsageParser.recordSuccess(
+                    to: usageRecorder,
+                    responseData: context.responseData,
+                    provider: endpoint.provider,
+                    modelID: configuration.model,
+                    feature: .glossaryLearning
+                )
                 return text
             }
         }
@@ -235,6 +290,13 @@ public struct CloudGlossaryLearningService: GlossaryLearningService {
         guard let text = decoded.candidates.first?.content.parts.first?.text else {
             throw GoogleError.missingContent
         }
+        APIUsageParser.recordSuccess(
+            to: usageRecorder,
+            responseData: data,
+            provider: .google,
+            modelID: configuration.model,
+            feature: .glossaryLearning
+        )
         return text
     }
 
@@ -267,6 +329,13 @@ public struct CloudGlossaryLearningService: GlossaryLearningService {
         guard let text = decoded.content.first(where: { $0.type == "text" })?.text else {
             throw AnthropicError.missingContent
         }
+        APIUsageParser.recordSuccess(
+            to: usageRecorder,
+            responseData: data,
+            provider: .anthropic,
+            modelID: configuration.model,
+            feature: .glossaryLearning
+        )
         return text
     }
 

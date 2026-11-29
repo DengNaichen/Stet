@@ -30,10 +30,16 @@ public enum HotwordLearningJudgeError: Error, LocalizedError, Equatable, Sendabl
 public struct CloudHotwordLearningJudgeService: HotwordLearningJudging {
     private let configuration: RewriteProviderConfiguration
     private let session: URLSession
+    private let usageRecorder: any APIUsageRecording
 
-    public init(configuration: RewriteProviderConfiguration, session: URLSession = .shared) {
+    public init(
+        configuration: RewriteProviderConfiguration,
+        session: URLSession = .shared,
+        usageRecorder: any APIUsageRecording = APIUsageStore.shared
+    ) {
         self.configuration = configuration
         self.session = session
+        self.usageRecorder = usageRecorder
     }
 
     public func judge(_ request: HotwordLearningBatchRequest) async throws -> HotwordLearningBatchResponse {
@@ -102,6 +108,13 @@ public struct CloudHotwordLearningJudgeService: HotwordLearningJudging {
             let content = decoded.choices.first?.message.content,
             let data = content.data(using: .utf8)
         else { throw HotwordLearningJudgeError.invalidResponse }
+        APIUsageParser.recordSuccess(
+            to: usageRecorder,
+            responseData: raw,
+            provider: endpoint.provider,
+            modelID: configuration.model,
+            feature: .hotwordLearning
+        )
         return data
     }
 
@@ -137,6 +150,13 @@ public struct CloudHotwordLearningJudgeService: HotwordLearningJudging {
             let text = decoded.candidates.first?.content.parts.first?.text,
             let data = text.data(using: .utf8)
         else { throw HotwordLearningJudgeError.invalidResponse }
+        APIUsageParser.recordSuccess(
+            to: usageRecorder,
+            responseData: raw,
+            provider: .google,
+            modelID: configuration.model,
+            feature: .hotwordLearning
+        )
         return data
     }
 
@@ -166,6 +186,13 @@ public struct CloudHotwordLearningJudgeService: HotwordLearningJudging {
             let text = decoded.content.first(where: { $0.type == "text" })?.text,
             let data = text.data(using: .utf8)
         else { throw HotwordLearningJudgeError.invalidResponse }
+        APIUsageParser.recordSuccess(
+            to: usageRecorder,
+            responseData: raw,
+            provider: .anthropic,
+            modelID: configuration.model,
+            feature: .hotwordLearning
+        )
         return data
     }
 

@@ -9,17 +9,20 @@ public struct GoogleRewriteService: TextRewriteService {
     private let model: String
     private let session: URLSession
     private let thinkingLevel: RewriteThinkingLevel?
+    private let usageRecorder: any APIUsageRecording
 
     public nonisolated init(
         apiKey: String,
         model: String,
         thinkingLevel: RewriteThinkingLevel?,
-        session: URLSession
+        session: URLSession,
+        usageRecorder: any APIUsageRecording = APIUsageStore.shared
     ) {
         self.apiKey = apiKey
         self.model = model
         self.session = session
         self.thinkingLevel = thinkingLevel
+        self.usageRecorder = usageRecorder
     }
 
     public func prewarm(_ request: TextRewriteRequest) async {
@@ -39,12 +42,24 @@ public struct GoogleRewriteService: TextRewriteService {
     public func rewrite(_ request: TextRewriteRequest) async throws -> String {
         let prepared = PreparedCloudRewritePayload(request: request)
 
-        return try await withRetry(attempts: 3) {
-            try await performRewrite(
-                model: request.model ?? self.model,
-                systemPrompt: prepared.systemPrompt,
-                userPrompt: prepared.userPrompt
+        let resolvedModel = request.model ?? self.model
+        do {
+            return try await withRetry(attempts: 3) {
+                try await performRewrite(
+                    model: resolvedModel,
+                    systemPrompt: prepared.systemPrompt,
+                    userPrompt: prepared.userPrompt
+                )
+            }
+        } catch {
+            APIUsageParser.recordFailure(
+                to: usageRecorder,
+                error: error,
+                provider: .google,
+                modelID: resolvedModel,
+                feature: .rewrite
             )
+            throw error
         }
     }
 
@@ -91,7 +106,15 @@ public struct GoogleRewriteService: TextRewriteService {
         }
 
         do {
-            return try StructuredRewriteOutputDecoder.decodeText(from: text)
+            let decoded = try StructuredRewriteOutputDecoder.decodeText(from: text)
+            APIUsageParser.recordSuccess(
+                to: usageRecorder,
+                responseData: data,
+                provider: .google,
+                modelID: model,
+                feature: .rewrite
+            )
+            return decoded
         } catch StructuredRewriteOutputError.emptyText {
             throw GoogleError.missingContent
         } catch {
