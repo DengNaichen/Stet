@@ -126,6 +126,35 @@ struct RewriteSettingsViewModelTests {
     }
 
     @MainActor
+    @Test func rewriteEnabledDefaultsToTrueAndRespectsExplicitDisable() throws {
+        let suiteName = "RewriteDefaultEnabledTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let secretStore = InMemoryDictationSecretStore()
+
+        let store = RewriteSettingsStore(
+            defaults: defaults,
+            secretStore: secretStore,
+            catalogStore: RewriteModelCatalogStore()
+        )
+        #expect(store.isRewriteEnabled == true)
+        #expect(store.configurationIfEnabled() == nil)
+
+        try store.saveAPIKey("sk-test", for: .openAI)
+        #expect(store.configurationIfEnabled() != nil)
+
+        store.isRewriteEnabled = false
+        let reloaded = RewriteSettingsStore(
+            defaults: defaults,
+            secretStore: secretStore,
+            catalogStore: RewriteModelCatalogStore()
+        )
+        #expect(reloaded.isRewriteEnabled == false)
+        reloaded.reloadFromDefaults()
+        #expect(reloaded.isRewriteEnabled == false)
+    }
+
+    @MainActor
     @Test func retiredWhisperModelIsRemoved() throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("StetRetiredModelCleanupTests", isDirectory: true)

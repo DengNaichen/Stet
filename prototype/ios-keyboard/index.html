@@ -1,0 +1,938 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Stet iOS Keyboard Prototype v2 — Twin-Wing (B) Refinement</title>
+<style>
+  :root {
+    --page-bg: #f4f5f7;
+    --page-text: #111318;
+    --page-muted: #656b76;
+    --card-bg: #ffffff;
+    --card-border: rgba(0, 0, 0, 0.08);
+    --imessage-pill: #ffffff;
+    --imessage-border: rgba(0, 0, 0, 0.12);
+    --imessage-text: #111318;
+    --imessage-placeholder: #a2a7b0;
+    --kbd-shell: #d5d8df;
+    --kbd-shell-26: #e6e7ec;
+    --kbd-shell-border: rgba(255, 255, 255, 0.72);
+    --kbd-outer-stroke: rgba(0, 0, 0, 0.09);
+
+    /* Classic Apple native keyboard keycap tokens (Light) */
+    --apple-char-bg: #ffffff;
+    --apple-char-active: #e5e7ec;
+    --apple-char-shadow: 0 1px 0 rgba(0, 0, 0, 0.28);
+    --apple-func-bg: #adb3bc;
+    --apple-func-bg-soft: rgba(173, 179, 188, 0.56);
+    --apple-func-active: #ffffff;
+    --apple-func-shadow: 0 1px 0 rgba(0, 0, 0, 0.24);
+
+    /* iOS 26 Liquid Glass keyboard keycap tokens (Light) */
+    --glass-char-bg: rgba(255, 255, 255, 0.96);
+    --glass-char-active: rgba(235, 237, 242, 0.92);
+    --glass-char-shadow: 0 1px 0.5px rgba(0, 0, 0, 0.14), inset 0 0.5px 0 rgba(255, 255, 255, 0.9);
+    --glass-func-bg: rgba(120, 125, 136, 0.18);
+    --glass-func-active: rgba(255, 255, 255, 0.9);
+    --glass-func-shadow: 0 1px 0.5px rgba(0, 0, 0, 0.08);
+
+    --key-text: #111318;
+    --key-muted-text: #59606c;
+    --sys-icon: #111318;
+  }
+
+  body.dark {
+    --page-bg: #121316;
+    --page-text: #f1f3f6;
+    --page-muted: #98a0ad;
+    --card-bg: #1b1d22;
+    --card-border: rgba(255, 255, 255, 0.08);
+    --imessage-pill: #1f2024;
+    --imessage-border: rgba(255, 255, 255, 0.14);
+    --imessage-text: #f3f4f7;
+    --imessage-placeholder: #727782;
+    --kbd-shell: #26282d;
+    --kbd-shell-26: #26282d;
+    --kbd-shell-border: rgba(255, 255, 255, 0.10);
+    --kbd-outer-stroke: rgba(0, 0, 0, 0.45);
+
+    /* Classic Apple native keyboard keycap tokens (Dark) */
+    --apple-char-bg: rgba(255, 255, 255, 0.30);
+    --apple-char-active: rgba(255, 255, 255, 0.44);
+    --apple-char-shadow: 0 1px 0 rgba(0, 0, 0, 0.45);
+    --apple-func-bg: rgba(255, 255, 255, 0.14);
+    --apple-func-bg-soft: rgba(255, 255, 255, 0.14);
+    --apple-func-active: rgba(255, 255, 255, 0.30);
+    --apple-func-shadow: 0 1px 0 rgba(0, 0, 0, 0.42);
+
+    /* iOS 26 Liquid Glass keyboard keycap tokens (Dark) */
+    --glass-char-bg: rgba(255, 255, 255, 0.22);
+    --glass-char-active: rgba(255, 255, 255, 0.34);
+    --glass-char-shadow: 0 1px 0.5px rgba(0, 0, 0, 0.38), inset 0 0.5px 0 rgba(255, 255, 255, 0.14);
+    --glass-func-bg: rgba(255, 255, 255, 0.11);
+    --glass-func-active: rgba(255, 255, 255, 0.24);
+    --glass-func-shadow: 0 1px 0.5px rgba(0, 0, 0, 0.30);
+
+    --key-text: #f4f5f8;
+    --key-muted-text: #a2a9b5;
+    --sys-icon: #e8eaef;
+  }
+
+  * {
+    box-sizing: border-box;
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+  }
+
+  body {
+    margin: 0;
+    padding: 28px 24px 48px;
+    background: var(--page-bg);
+    color: var(--page-text);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", sans-serif;
+    transition: background 0.2s ease, color 0.2s ease;
+  }
+
+  body.capture-mode {
+    padding: 20px 20px 24px;
+  }
+
+  .header {
+    max-width: 900px;
+    margin: 0 auto 22px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+
+  .header-title h1 {
+    margin: 0 0 4px;
+    font-size: 20px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+
+  .header-title p {
+    margin: 0;
+    font-size: 13px;
+    color: var(--page-muted);
+  }
+
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  body.capture-mode .toolbar {
+    display: none;
+  }
+
+  .seg {
+    display: inline-flex;
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    border-radius: 10px;
+    padding: 3px;
+    gap: 2px;
+  }
+
+  .seg button {
+    border: none;
+    background: transparent;
+    color: var(--page-muted);
+    font-size: 12px;
+    font-weight: 500;
+    padding: 5px 11px;
+    border-radius: 7px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+
+  .seg button.active {
+    background: var(--page-text);
+    color: var(--page-bg);
+  }
+
+  .grid {
+    max-width: 900px;
+    margin: 0 auto;
+    display: grid;
+    grid-template-columns: repeat(2, 418px);
+    justify-content: center;
+    gap: 24px;
+  }
+
+  @media (max-width: 900px) {
+    .grid {
+      grid-template-columns: 418px;
+    }
+  }
+
+  .prototype-card {
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    border-radius: 22px;
+    padding: 16px 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.04);
+  }
+
+  .card-meta {
+    padding: 0 6px;
+  }
+
+  .card-badge-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 4px;
+  }
+
+  .card-title {
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+
+  .card-tag {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--page-muted);
+    background: rgba(128, 134, 146, 0.14);
+    padding: 2px 9px;
+    border-radius: 999px;
+  }
+
+  .card-desc {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--page-muted);
+  }
+
+  .phone-slice {
+    width: 393px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding-top: 4px;
+  }
+
+  .imessage-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 14px;
+  }
+
+  .imessage-plus {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    border: 1px solid var(--imessage-border);
+    background: var(--imessage-pill);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--imessage-text);
+    font-size: 20px;
+    font-weight: 300;
+    flex-shrink: 0;
+  }
+
+  .imessage-input-wrap {
+    flex: 1;
+    height: 36px;
+    border-radius: 18px;
+    border: 1px solid var(--imessage-border);
+    background: var(--imessage-pill);
+    display: flex;
+    align-items: center;
+    padding: 0 12px 0 14px;
+    gap: 8px;
+  }
+
+  .imessage-input {
+    flex: 1;
+    border: none;
+    outline: none;
+    background: transparent;
+    color: var(--imessage-text);
+    font-size: 15px;
+    font-family: inherit;
+    user-select: text;
+  }
+
+  .imessage-input::placeholder {
+    color: var(--imessage-placeholder);
+  }
+
+  .kbd-shell {
+    width: 393px;
+    background: var(--kbd-shell-26);
+    border-radius: 28px 28px 34px 34px;
+    border: 1px solid var(--kbd-outer-stroke);
+    box-shadow: inset 0 1px 0 var(--kbd-shell-border);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .kbd-content {
+    width: 100%;
+    height: 214px;
+    padding: 12px 10px 6px;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+
+  .sys-dock {
+    height: 52px;
+    padding: 0 28px 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    color: var(--sys-icon);
+    opacity: 0.88;
+  }
+
+  .live-preview {
+    position: absolute;
+    top: 4px;
+    left: 28px;
+    right: 28px;
+    text-align: center;
+    font-size: 13px;
+    color: var(--key-muted-text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.18s ease;
+  }
+
+  .wing-stage {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 108px 1fr 108px;
+    align-items: center;
+    gap: 8px;
+    padding-top: 4px;
+    padding-bottom: 6px;
+  }
+
+  .wing-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 7px;
+    transition: opacity 0.18s ease;
+  }
+
+  .center-orb-wrap {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+  }
+
+  .orb-btn {
+    border: none;
+    background: transparent;
+    padding: 0;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    transition: transform 0.16s cubic-bezier(0.32, 0.72, 0, 1);
+  }
+
+  .orb-btn:active {
+    transform: scale(0.94);
+  }
+
+  .bottom-row {
+    display: flex;
+    gap: 7px;
+    transition: opacity 0.18s ease;
+  }
+
+  .key {
+    border: none;
+    outline: none;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-family: inherit;
+    color: var(--key-text);
+    transition: transform 0.08s ease, background 0.12s ease, opacity 0.18s ease;
+    position: relative;
+    padding: 0;
+  }
+
+  .key:active {
+    transform: scale(0.96);
+  }
+
+  .wing-key {
+    height: 44px;
+    font-size: 19px;
+    font-weight: 400;
+  }
+
+  /* Visual optical centering for CJK full-width comma/period */
+  .cjk-punct {
+    display: inline-block;
+    transform: translate(3px, -1px);
+  }
+
+  .key-bottom-util {
+    width: 50px;
+    height: 42px;
+    font-size: 15px;
+    font-weight: 400;
+    flex-shrink: 0;
+  }
+
+  .key-space {
+    flex: 1;
+    height: 42px;
+    font-size: 15px;
+    font-weight: 400;
+  }
+
+  .key-return {
+    width: 86px;
+    height: 42px;
+    font-size: 15px;
+    font-weight: 400;
+    flex-shrink: 0;
+  }
+
+  .cancel-pill {
+    position: absolute;
+    left: 22px;
+    top: 45%;
+    transform: translateY(-50%);
+    width: 54px;
+    height: 44px;
+    font-size: 17px;
+    opacity: 0;
+    pointer-events: none;
+    z-index: 3;
+  }
+
+  /* Native Apple delete.left outline -> fill on press */
+  .delete-icon-fill {
+    display: none;
+  }
+
+  .key[data-action="delete"]:active .delete-icon-outline {
+    display: none;
+  }
+
+  .key[data-action="delete"]:active .delete-icon-fill {
+    display: block;
+  }
+
+  /* ================= Style B1: Apple Native Keyboard Keycaps ================= */
+  .style-apple .key-char {
+    background: var(--apple-char-bg);
+    box-shadow: var(--apple-char-shadow);
+    border-radius: 8.5px;
+  }
+
+  .style-apple .key-char:active {
+    background: var(--apple-char-active);
+  }
+
+  .style-apple .key-func {
+    background: var(--apple-func-bg-soft);
+    box-shadow: var(--apple-func-shadow);
+    border-radius: 8.5px;
+  }
+
+  .style-apple .key-func:active {
+    background: var(--apple-func-active);
+  }
+
+  .style-apple .cancel-pill {
+    background: var(--apple-char-bg);
+    box-shadow: var(--apple-char-shadow);
+    border-radius: 999px;
+  }
+
+  /* ================= Style B2: iOS 26 Rounded Glass Keycaps ================= */
+  .style-glass .key-char {
+    background: var(--glass-char-bg);
+    box-shadow: var(--glass-char-shadow);
+    border-radius: 14px;
+  }
+
+  .style-glass .key-char:active {
+    background: var(--glass-char-active);
+  }
+
+  .style-glass .key-func {
+    background: var(--glass-func-bg);
+    box-shadow: var(--glass-func-shadow);
+    border-radius: 14px;
+  }
+
+  .style-glass .key-func:active {
+    background: var(--glass-func-active);
+  }
+
+  .style-glass .key-space,
+  .style-glass .key-return,
+  .style-glass .key-bottom-util {
+    border-radius: 21px;
+  }
+
+  .style-glass .cancel-pill {
+    background: var(--glass-char-bg);
+    box-shadow: var(--glass-char-shadow);
+    border-radius: 999px;
+  }
+
+  /* Recording state focus */
+  .is-recording .hide-on-record {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .is-recording .fade-on-record {
+    opacity: 0.32;
+    pointer-events: none;
+  }
+
+  .is-recording .live-preview {
+    opacity: 1;
+  }
+
+  .is-recording .cancel-pill {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .card-bullets {
+    margin: 2px 6px 2px;
+    padding-left: 16px;
+    font-size: 11.5px;
+    line-height: 1.55;
+    color: var(--page-muted);
+  }
+
+  svg {
+    display: block;
+  }
+</style>
+</head>
+<body>
+  <div class="header">
+    <div class="header-title">
+      <h1>Stet iOS Keyboard — 方案 B（双翼工坊）v2 精修</h1>
+      <p>退格键移至右上角 + 采用 Apple 原生空心 <code>delete.left</code>（按住变实心）与原生键帽规范 · 对比两种圆角质感</p>
+    </div>
+    <div class="toolbar">
+      <div class="seg" id="themeSeg">
+        <button data-theme="light" class="active">浅色</button>
+        <button data-theme="dark">深色</button>
+      </div>
+      <div class="seg" id="stateSeg">
+        <button data-state="idle" class="active">空闲态</button>
+        <button data-state="recording">录音态</button>
+      </div>
+      <div class="seg" id="langSeg">
+        <button data-lang="zh" class="active">中文标点</button>
+        <button data-lang="en">English</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid">
+    <!-- ==================== B1: Apple Classic Native Keycaps ==================== -->
+    <div class="prototype-card" data-proto="b1">
+      <div class="card-meta">
+        <div class="card-badge-row">
+          <span class="card-title">B1 · Apple 原生键帽（推荐）</span>
+          <span class="card-tag">8.5pt 圆角 · 原生微投影</span>
+        </div>
+        <p class="card-desc">严格对齐 Apple 原生键盘键帽比例、底投影与空心 <code>delete.left</code> 退格键（位于右上角）。</p>
+      </div>
+
+      <div class="phone-slice">
+        <div class="imessage-bar">
+          <div class="imessage-plus">+</div>
+          <div class="imessage-input-wrap">
+            <input class="imessage-input" type="text" placeholder="iMessage" />
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" opacity="0.35">
+              <rect x="2" y="6" width="1.6" height="4" rx="0.8" fill="currentColor"/>
+              <rect x="5" y="4" width="1.6" height="8" rx="0.8" fill="currentColor"/>
+              <rect x="8" y="2" width="1.6" height="12" rx="0.8" fill="currentColor"/>
+              <rect x="11" y="4.5" width="1.6" height="7" rx="0.8" fill="currentColor"/>
+              <rect x="14" y="6.5" width="1.6" height="3" rx="0.8" fill="currentColor"/>
+            </svg>
+          </div>
+        </div>
+
+        <div class="kbd-shell style-apple">
+          <div class="kbd-content" data-kbd>
+            <div class="live-preview">正在识别：帮我看一下 @KeyboardViewController 的布局…</div>
+
+            <div class="wing-stage">
+              <div class="wing-grid hide-on-record">
+                <button class="key key-char wing-key" data-symbol="/">/</button>
+                <button class="key key-char wing-key" data-symbol="@">@</button>
+                <button class="key key-char wing-key" data-symbol="#">#</button>
+                <button class="key key-char wing-key" data-symbol="-">-</button>
+              </div>
+
+              <button class="key cancel-pill" data-action="cancel" title="取消录音">✕</button>
+
+              <div class="center-orb-wrap">
+                <button class="orb-btn" data-action="orb" style="width:112px;height:112px;">
+                  <canvas class="orb-canvas" width="224" height="224" style="width:112px;height:112px;"></canvas>
+                </button>
+              </div>
+
+              <div class="wing-grid hide-on-record">
+                <button class="key key-char wing-key" data-punct="0"><span class="cjk-punct">，</span></button>
+                <button class="key key-func wing-key" data-action="delete" title="退格（按住连删）">
+                  <svg class="delete-icon-outline" width="22" height="17" viewBox="0 0 24 18" fill="none">
+                    <path d="M8.5 1.75H20.25C21.35 1.75 22.25 2.65 22.25 3.75V14.25C22.25 15.35 21.35 16.25 20.25 16.25H8.5C7.85 16.25 7.24 15.94 6.86 15.41L2.25 9.55C1.96 9.18 1.96 8.82 2.25 8.45L6.86 2.59C7.24 2.06 7.85 1.75 8.5 1.75Z" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round"/>
+                    <path d="M12.1 6.3L17.3 11.5M17.3 6.3L12.1 11.5" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"/>
+                  </svg>
+                  <svg class="delete-icon-fill" width="22" height="17" viewBox="0 0 24 18" fill="none">
+                    <path d="M8.5 1.5H20.25C21.49 1.5 22.5 2.51 22.5 3.75V14.25C22.5 15.49 21.49 16.5 20.25 16.5H8.5C7.77 16.5 7.09 16.15 6.66 15.56L1.95 9.6C1.62 9.18 1.62 8.82 1.95 8.4L6.66 2.44C7.09 1.85 7.77 1.5 8.5 1.5Z" fill="currentColor"/>
+                    <path d="M12.1 6.3L17.3 11.5M17.3 6.3L12.1 11.5" stroke="var(--kbd-shell-26)" stroke-width="1.8" stroke-linecap="round"/>
+                  </svg>
+                </button>
+                <button class="key key-char wing-key" data-punct="1"><span class="cjk-punct">。</span></button>
+                <button class="key key-char wing-key" data-punct="2">？</button>
+              </div>
+            </div>
+
+            <div class="bottom-row fade-on-record">
+              <button class="key key-func key-bottom-util" data-action="lang" title="切换中/英">中</button>
+              <button class="key key-func key-bottom-util" data-action="dismiss-or-undo" title="收起键盘 / 刚听写完变撤回">
+                <svg width="20" height="18" viewBox="0 0 22 20" fill="none">
+                  <rect x="2" y="2" width="18" height="11" rx="2.2" stroke="currentColor" stroke-width="1.5"/>
+                  <path d="M7.5 16.5L11 19L14.5 16.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </button>
+              <button class="key key-char key-space" data-action="space">space</button>
+              <button class="key key-func key-return" data-action="return">return</button>
+            </div>
+          </div>
+
+          <div class="sys-dock">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+              <circle cx="12" cy="12" r="9.2" stroke="currentColor" stroke-width="1.5"/>
+              <ellipse cx="12" cy="12" rx="4.4" ry="9.2" stroke="currentColor" stroke-width="1.4"/>
+              <path d="M3.2 9.2H20.8M3.2 14.8H20.8" stroke="currentColor" stroke-width="1.4"/>
+            </svg>
+            <svg width="20" height="24" viewBox="0 0 20 24" fill="none">
+              <rect x="6.5" y="2.2" width="7" height="11.8" rx="3.5" stroke="currentColor" stroke-width="1.6"/>
+              <path d="M3.5 11.2C3.5 14.8 6.4 17.5 10 17.5C13.6 17.5 16.5 14.8 16.5 11.2M10 17.5V21.5M7 21.5H13" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+            </svg>
+          </div>
+        </div>
+      </div>
+
+      <ul class="card-bullets">
+        <li><b>右上角 ⌫：</b>原生 <code>delete.left</code> 线框图标，按住切换实心，与系统键盘完全同源</li>
+        <li><b>键帽层次：</b>纯白字符键 + 系统灰功能键 + 1px 底阴影，盲按边界极清晰</li>
+      </ul>
+    </div>
+
+    <!-- ==================== B2: iOS 26 Rounded Liquid Glass Keycaps ==================== -->
+    <div class="prototype-card" data-proto="b2">
+      <div class="card-meta">
+        <div class="card-badge-row">
+          <span class="card-title">B2 · iOS 26 圆润胶囊键帽</span>
+          <span class="card-tag">14pt / 胶囊 · 柔和玻璃</span>
+        </div>
+        <p class="card-desc">相同双翼与右上角原生 <code>delete.left</code> 布局，换用 iOS 26 大圆角与底排全胶囊键帽。</p>
+      </div>
+
+      <div class="phone-slice">
+        <div class="imessage-bar">
+          <div class="imessage-plus">+</div>
+          <div class="imessage-input-wrap">
+            <input class="imessage-input" type="text" placeholder="iMessage" />
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" opacity="0.35">
+              <rect x="2" y="6" width="1.6" height="4" rx="0.8" fill="currentColor"/>
+              <rect x="5" y="4" width="1.6" height="8" rx="0.8" fill="currentColor"/>
+              <rect x="8" y="2" width="1.6" height="12" rx="0.8" fill="currentColor"/>
+              <rect x="11" y="4.5" width="1.6" height="7" rx="0.8" fill="currentColor"/>
+              <rect x="14" y="6.5" width="1.6" height="3" rx="0.8" fill="currentColor"/>
+            </svg>
+          </div>
+        </div>
+
+        <div class="kbd-shell style-glass">
+          <div class="kbd-content" data-kbd>
+            <div class="live-preview">正在识别：帮我看一下 @KeyboardViewController 的布局…</div>
+
+            <div class="wing-stage">
+              <div class="wing-grid hide-on-record">
+                <button class="key key-char wing-key" data-symbol="/">/</button>
+                <button class="key key-char wing-key" data-symbol="@">@</button>
+                <button class="key key-char wing-key" data-symbol="#">#</button>
+                <button class="key key-char wing-key" data-symbol="-">-</button>
+              </div>
+
+              <button class="key cancel-pill" data-action="cancel" title="取消录音">✕</button>
+
+              <div class="center-orb-wrap">
+                <button class="orb-btn" data-action="orb" style="width:112px;height:112px;">
+                  <canvas class="orb-canvas" width="224" height="224" style="width:112px;height:112px;"></canvas>
+                </button>
+              </div>
+
+              <div class="wing-grid hide-on-record">
+                <button class="key key-char wing-key" data-punct="0"><span class="cjk-punct">，</span></button>
+                <button class="key key-func wing-key" data-action="delete" title="退格（按住连删）">
+                  <svg class="delete-icon-outline" width="22" height="17" viewBox="0 0 24 18" fill="none">
+                    <path d="M8.5 1.75H20.25C21.35 1.75 22.25 2.65 22.25 3.75V14.25C22.25 15.35 21.35 16.25 20.25 16.25H8.5C7.85 16.25 7.24 15.94 6.86 15.41L2.25 9.55C1.96 9.18 1.96 8.82 2.25 8.45L6.86 2.59C7.24 2.06 7.85 1.75 8.5 1.75Z" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round"/>
+                    <path d="M12.1 6.3L17.3 11.5M17.3 6.3L12.1 11.5" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"/>
+                  </svg>
+                  <svg class="delete-icon-fill" width="22" height="17" viewBox="0 0 24 18" fill="none">
+                    <path d="M8.5 1.5H20.25C21.49 1.5 22.5 2.51 22.5 3.75V14.25C22.5 15.49 21.49 16.5 20.25 16.5H8.5C7.77 16.5 7.09 16.15 6.66 15.56L1.95 9.6C1.62 9.18 1.62 8.82 1.95 8.4L6.66 2.44C7.09 1.85 7.77 1.5 8.5 1.5Z" fill="currentColor"/>
+                    <path d="M12.1 6.3L17.3 11.5M17.3 6.3L12.1 11.5" stroke="var(--kbd-shell-26)" stroke-width="1.8" stroke-linecap="round"/>
+                  </svg>
+                </button>
+                <button class="key key-char wing-key" data-punct="1"><span class="cjk-punct">。</span></button>
+                <button class="key key-char wing-key" data-punct="2">？</button>
+              </div>
+            </div>
+
+            <div class="bottom-row fade-on-record">
+              <button class="key key-func key-bottom-util" data-action="lang" title="切换中/英">中</button>
+              <button class="key key-func key-bottom-util" data-action="dismiss-or-undo" title="收起键盘 / 刚听写完变撤回">
+                <svg width="20" height="18" viewBox="0 0 22 20" fill="none">
+                  <rect x="2" y="2" width="18" height="11" rx="2.2" stroke="currentColor" stroke-width="1.5"/>
+                  <path d="M7.5 16.5L11 19L14.5 16.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </button>
+              <button class="key key-char key-space" data-action="space">space</button>
+              <button class="key key-func key-return" data-action="return">return</button>
+            </div>
+          </div>
+
+          <div class="sys-dock">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+              <circle cx="12" cy="12" r="9.2" stroke="currentColor" stroke-width="1.5"/>
+              <ellipse cx="12" cy="12" rx="4.4" ry="9.2" stroke="currentColor" stroke-width="1.4"/>
+              <path d="M3.2 9.2H20.8M3.2 14.8H20.8" stroke="currentColor" stroke-width="1.4"/>
+            </svg>
+            <svg width="20" height="24" viewBox="0 0 20 24" fill="none">
+              <rect x="6.5" y="2.2" width="7" height="11.8" rx="3.5" stroke="currentColor" stroke-width="1.6"/>
+              <path d="M3.5 11.2C3.5 14.8 6.4 17.5 10 17.5C13.6 17.5 16.5 14.8 16.5 11.2M10 17.5V21.5M7 21.5H13" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+            </svg>
+          </div>
+        </div>
+      </div>
+
+      <ul class="card-bullets">
+        <li><b>气质统一：</b>大圆角与底排全胶囊，呼应 iOS 26 液态玻璃外壳与圆形 Orb</li>
+        <li><b>更轻柔：</b>低饱和透明功能键，视觉重心更集中在中间的球</li>
+      </ul>
+    </div>
+  </div>
+
+<script>
+  const params = new URLSearchParams(location.search);
+  let theme = params.get("theme") === "dark" ? "dark" : "light";
+  let state = params.get("state") === "recording" ? "recording" : "idle";
+  let lang = params.get("lang") === "en" ? "en" : "zh";
+  if (params.get("capture") === "1") {
+    document.body.classList.add("capture-mode");
+  }
+
+  const PUNCT = {
+    zh: [
+      { raw: "，", html: '<span class="cjk-punct">，</span>' },
+      { raw: "。", html: '<span class="cjk-punct">。</span>' },
+      { raw: "？", html: "？" }
+    ],
+    en: [
+      { raw: ",", html: "," },
+      { raw: ".", html: "." },
+      { raw: "?", html: "?" }
+    ]
+  };
+
+  function applyGlobalUI() {
+    document.body.classList.toggle("dark", theme === "dark");
+    document.querySelectorAll("[data-kbd]").forEach((kbd) => {
+      kbd.classList.toggle("is-recording", state === "recording");
+    });
+
+    document.querySelectorAll("#themeSeg button").forEach((b) => b.classList.toggle("active", b.dataset.theme === theme));
+    document.querySelectorAll("#stateSeg button").forEach((b) => b.classList.toggle("active", b.dataset.state === state));
+    document.querySelectorAll("#langSeg button").forEach((b) => b.classList.toggle("active", b.dataset.lang === lang));
+
+    const items = PUNCT[lang];
+    [0, 1, 2].forEach((idx) => {
+      document.querySelectorAll(`[data-punct="${idx}"]`).forEach((el) => {
+        el.innerHTML = items[idx].html;
+        el.dataset.symbol = items[idx].raw;
+      });
+    });
+
+    const badge = lang === "zh" ? "中" : "EN";
+    document.querySelectorAll('[data-action="lang"]').forEach((el) => {
+      el.textContent = badge;
+    });
+  }
+
+  document.getElementById("themeSeg").addEventListener("click", (e) => {
+    if (e.target.dataset.theme) {
+      theme = e.target.dataset.theme;
+      applyGlobalUI();
+    }
+  });
+  document.getElementById("stateSeg").addEventListener("click", (e) => {
+    if (e.target.dataset.state) {
+      state = e.target.dataset.state;
+      applyGlobalUI();
+    }
+  });
+  document.getElementById("langSeg").addEventListener("click", (e) => {
+    if (e.target.dataset.lang) {
+      lang = e.target.dataset.lang;
+      applyGlobalUI();
+    }
+  });
+
+  document.querySelectorAll(".prototype-card").forEach((card) => {
+    const input = card.querySelector(".imessage-input");
+    card.addEventListener("click", (e) => {
+      const btn = e.target.closest("button");
+      if (!btn) return;
+      if (btn.dataset.symbol) {
+        input.value += btn.dataset.symbol;
+      } else if (btn.dataset.action === "space") {
+        input.value += " ";
+      } else if (btn.dataset.action === "delete") {
+        input.value = Array.from(input.value).slice(0, -1).join("");
+      } else if (btn.dataset.action === "return") {
+        input.value = "";
+      } else if (btn.dataset.action === "lang") {
+        lang = lang === "zh" ? "en" : "zh";
+        applyGlobalUI();
+      } else if (btn.dataset.action === "cancel") {
+        state = "idle";
+        applyGlobalUI();
+      } else if (btn.dataset.action === "orb") {
+        if (state === "recording") {
+          state = "idle";
+          input.value += lang === "zh" ? "帮我看一下 @KeyboardViewController 的布局" : "Check @KeyboardViewController layout";
+        } else {
+          state = "recording";
+        }
+        applyGlobalUI();
+      }
+    });
+  });
+
+  // Real 180-dot ThinkingOrb renderer matching KeyboardThinkingOrb.swift
+  const DOT_COUNT = 180;
+  const GOLDEN = Math.PI * (3 - Math.sqrt(5));
+  const SEEDS = Array.from({ length: DOT_COUNT }, (_, i) => {
+    const y = 1 - (2 * (i + 0.5)) / DOT_COUNT;
+    const r = Math.sqrt(Math.max(0, 1 - y * y));
+    const a = i * GOLDEN;
+    return { x: Math.cos(a) * r, y, z: Math.sin(a) * r };
+  });
+
+  const canvases = Array.from(document.querySelectorAll(".orb-canvas"));
+  let t = 1.2;
+
+  function drawOrbs() {
+    const isDark = theme === "dark";
+    const isRec = state === "recording";
+    const rgb = isRec
+      ? isDark
+        ? [219, 143, 138]
+        : [194, 110, 107]
+      : isDark
+      ? [163, 173, 186]
+      : [107, 115, 125];
+
+    const spin = t * 0.45;
+    const cs = Math.cos(spin);
+    const sn = Math.sin(spin);
+    const tilt = 0.38;
+    const ct = Math.cos(tilt);
+    const stl = Math.sin(tilt);
+    const breathe = 0.98 + 0.02 * Math.sin((t * Math.PI * 2) / 2.4);
+    const level = isRec ? 0.55 + 0.25 * Math.sin(t * 4.5) : 0;
+
+    for (const canvas of canvases) {
+      const ctx = canvas.getContext("2d");
+      const w = canvas.width;
+      const h = canvas.height;
+      ctx.clearRect(0, 0, w, h);
+
+      const side = Math.min(w, h);
+      const radius = side * 0.41;
+      const dotBase = Math.max(4.2, side * (2.35 / 64.0));
+      const cx = w * 0.5;
+      const cy = h * 0.5;
+
+      for (let i = 0; i < DOT_COUNT; i++) {
+        const s = SEEDS[i];
+        const rx = s.x * cs + s.z * sn;
+        const rz = -s.x * sn + s.z * cs;
+        const sy = s.y * ct - rz * stl;
+        const sz = s.y * stl + rz * ct;
+
+        let rr = breathe;
+        if (isRec) {
+          const wave = 0.5 + 0.5 * Math.sin(t * 9.0 - (s.y + 1.0) * 3.2);
+          rr = 1.0 + level * 0.3 * (0.35 + 0.65 * wave);
+        }
+
+        const x = rx * rr;
+        const y = sy * rr;
+        const z = sz * rr;
+        const dz = Math.min(1, Math.max(0, (z + 1) * 0.5));
+        const sc = 0.8 + 0.4 * dz;
+        const alpha = 0.55 + 0.45 * dz;
+
+        ctx.fillStyle = `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha.toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(cx + x * radius, cy + y * radius, (dotBase * sc) * 0.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  applyGlobalUI();
+  drawOrbs();
+
+  if (params.get("capture") !== "1") {
+    function loop() {
+      t += 1 / 60;
+      drawOrbs();
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+  }
+</script>
+</body>
+</html>

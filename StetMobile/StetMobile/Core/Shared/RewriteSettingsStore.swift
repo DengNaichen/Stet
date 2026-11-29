@@ -78,7 +78,7 @@ final class RewriteSettingsStore: ObservableObject {
         self.catalogStore = catalogStore ?? .shared
         self.defaults = defaults
         self.secretStore = secretStore
-        self.isRewriteEnabled = defaults.bool(forKey: Keys.rewriteEnabled)
+        self.isRewriteEnabled = Self.loadRewriteEnabled(from: defaults)
 
         let provider = Self.loadProvider(from: defaults)
         self.selectedProvider = provider
@@ -95,7 +95,7 @@ final class RewriteSettingsStore: ObservableObject {
     }
 
     func reloadFromDefaults() {
-        let enabled = defaults.bool(forKey: Keys.rewriteEnabled)
+        let enabled = Self.loadRewriteEnabled(from: defaults)
         if isRewriteEnabled != enabled { isRewriteEnabled = enabled }
 
         let provider = Self.loadProvider(from: defaults)
@@ -109,6 +109,10 @@ final class RewriteSettingsStore: ObservableObject {
 
         let discovered = defaults.stringArray(forKey: Keys.customDiscoveredModels) ?? []
         if discoveredCustomModels != discovered { discoveredCustomModels = discovered }
+    }
+
+    private static func loadRewriteEnabled(from defaults: UserDefaults) -> Bool {
+        defaults.object(forKey: Keys.rewriteEnabled) as? Bool ?? true
     }
 
     private static func loadProvider(from defaults: UserDefaults) -> DictationProvider {
