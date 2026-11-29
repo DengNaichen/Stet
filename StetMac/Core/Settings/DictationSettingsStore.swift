@@ -55,16 +55,15 @@ struct DictationSettingsSnapshot: Sendable {
 
 struct DictationSettingsStore: Sendable {
     private let defaultsStore: UserDefaultsStore
-    private let secretStore: any DictationSecretStore
     let dictionaryModel: DictionaryModel
-    private let rewriteModelCatalog: RewriteModelCatalogSource
+    let rewriteSettings: RewriteSettingsStore
 
-    nonisolated init() {
+    nonisolated init(rewriteModelCatalog: RewriteModelCatalogSource = RewriteModelCatalogSource(.bundled)) {
         self.init(
             defaults: .standard,
             secretStore: SharedKeychainSecretStore.macOS(),
             dictionaryModel: nil,
-            rewriteModelCatalog: RewriteModelCatalogSource(.bundled)
+            rewriteModelCatalog: rewriteModelCatalog
         )
     }
 
@@ -75,9 +74,12 @@ struct DictationSettingsStore: Sendable {
         rewriteModelCatalog: RewriteModelCatalogSource = RewriteModelCatalogSource(.bundled)
     ) {
         self.defaultsStore = UserDefaultsStore(defaults)
-        self.secretStore = secretStore
         self.dictionaryModel = dictionaryModel ?? DictionaryModel(defaults: defaults)
-        self.rewriteModelCatalog = rewriteModelCatalog
+        var providers = Set(DictationProvider.allCases)
+        if #unavailable(macOS 26.0) { providers.remove(.appleIntelligence) }
+        self.rewriteSettings = RewriteSettingsStore(
+            defaults: defaults, keys: .macOS, secretStore: secretStore, supportedProviders: providers,
+            catalogSource: rewriteModelCatalog)
         LegacyDictionaryMigration.migrateIfNeeded(
             defaults: defaults,
             dictionaryModel: self.dictionaryModel
@@ -86,16 +88,9 @@ struct DictationSettingsStore: Sendable {
 
     nonisolated func loadSnapshot() -> DictationSettingsSnapshot {
         let transcriptionProvider = loadTranscriptionProvider()
-        let rewriteProvider = loadRewriteProvider(defaultingTo: transcriptionProvider)
-        let isRewriteEnabled = loadRewriteEnabled()
+        let rewrite = rewriteSettings.snapshot()
         let shouldPauseMediaDuringDictation =
             defaultsStore.object(forKey: MacPreferences.pauseMediaDuringDictation) as? Bool ?? false
-        let rewriteAPIKey = loadAPIKey(for: rewriteProvider)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let selectedModelID = loadSelectedModelID(for: rewriteProvider)
-        let catalog = rewriteModelCatalog.snapshot()
-        let resolvedModelID = catalog.resolvedModelID(for: rewriteProvider, preferredID: selectedModelID)
-        let thinkingLevel = preferredThinkingLevel(for: rewriteProvider, modelID: resolvedModelID)
         let personalDictionaryEnabled = loadPersonalDictionaryEnabled()
         let personalDictionaryTermStats = personalDictionaryEnabled ? dictionaryModel.loadTermStats() : [:]
         let personalDictionaryRecords =
@@ -115,11 +110,6 @@ struct DictationSettingsStore: Sendable {
             ?? true
         let interactionSoundPreset = loadInteractionSoundPreset()
 
-        let rewriteConfiguration = DictationProviderConfigurationResolver.resolve(
-            provider: rewriteProvider, apiKey: rewriteAPIKey, preferredModelID: selectedModelID,
-            preferredThinkingLevel: thinkingLevel, customBaseURL: loadCustomRewriteBaseURL(),
-            customModelID: loadCustomRewriteModelID(), catalog: catalog)
-
         let transcriptionPrimaryLanguage =
             defaultsStore.string(forKey: MacPreferences.transcriptionPrimaryLanguage) ?? "en"
         let transcriptionSecondaryLanguage = defaultsStore.string(forKey: MacPreferences.transcriptionSecondaryLanguage)
@@ -127,12 +117,12 @@ struct DictationSettingsStore: Sendable {
 
         return DictationSettingsSnapshot(
             transcriptionProvider: transcriptionProvider,
-            rewriteProvider: rewriteProvider,
-            isRewriteEnabled: isRewriteEnabled,
-            selectedModelID: selectedModelID,
-            resolvedModelID: resolvedModelID,
+            rewriteProvider: rewrite.selection.provider,
+            isRewriteEnabled: rewrite.isEnabled,
+            selectedModelID: rewrite.selection.preferredModelID,
+            resolvedModelID: rewrite.selection.resolvedModelID,
             shouldPauseMediaDuringDictation: shouldPauseMediaDuringDictation,
-            rewriteProviderConfiguration: rewriteConfiguration,
+            rewriteProviderConfiguration: rewrite.configuration,
             personalDictionary: personalDictionary,
             personalDictionaryRecords: personalDictionaryRecords,
             personalDictionaryTermStats: personalDictionaryTermStats,
@@ -170,46 +160,6 @@ struct DictationSettingsStore: Sendable {
         return DictationProvider(rawValue: rawValue) ?? .openAI
     }
 
-    nonisolated func loadRewriteProvider(defaultingTo transcriptionProvider: DictationProvider? = nil)
-        -> DictationProvider
-    {
-        let fallbackProvider = transcriptionProvider ?? loadTranscriptionProvider()
-        let rawValue = defaultsStore.string(forKey: MacPreferences.rewriteProvider) ?? ""
-        return DictationProvider(rawValue: rawValue) ?? fallbackProvider
-    }
-
-    nonisolated func loadProvider() -> DictationProvider {
-        loadRewriteProvider(defaultingTo: loadTranscriptionProvider())
-    }
-
-    nonisolated func saveTranscriptionProvider(_ provider: DictationProvider) {
-        let previousTranscriptionProvider = loadTranscriptionProvider()
-        let currentRewriteProvider = loadRewriteProvider(defaultingTo: previousTranscriptionProvider)
-        defaultsStore.set(provider.rawValue, forKey: MacPreferences.transcriptionProvider)
-
-        if defaultsStore.string(forKey: MacPreferences.rewriteProvider) == nil
-            || currentRewriteProvider == previousTranscriptionProvider
-        {
-            defaultsStore.set(provider.rawValue, forKey: MacPreferences.rewriteProvider)
-        }
-    }
-
-    nonisolated func saveRewriteProvider(_ provider: DictationProvider) {
-        defaultsStore.set(provider.rawValue, forKey: MacPreferences.rewriteProvider)
-    }
-
-    nonisolated func saveProvider(_ provider: DictationProvider) {
-        saveRewriteProvider(provider)
-    }
-
-    nonisolated func loadRewriteEnabled() -> Bool {
-        defaultsStore.object(forKey: MacPreferences.rewriteEnabled) as? Bool ?? true
-    }
-
-    nonisolated func saveRewriteEnabled(_ enabled: Bool) {
-        defaultsStore.set(enabled, forKey: MacPreferences.rewriteEnabled)
-    }
-
     nonisolated func loadHotkeyDistinguishModifierSides() -> Bool {
         defaultsStore.object(forKey: MacPreferences.hotkeyDistinguishModifierSides) as? Bool ?? false
     }
@@ -218,86 +168,8 @@ struct DictationSettingsStore: Sendable {
         defaultsStore.set(enabled, forKey: MacPreferences.hotkeyDistinguishModifierSides)
     }
 
-    nonisolated func loadSelectedModelID(for provider: DictationProvider) -> String? {
-        let key = "\(MacPreferences.customRewriteModel).\(provider.rawValue)"
-        guard
-            let rawValue = defaultsStore.string(forKey: key)?
-                .trimmingCharacters(in: .whitespacesAndNewlines), !rawValue.isEmpty
-        else { return nil }
-        return rawValue
-    }
-
-    nonisolated func saveSelectedModelID(_ modelID: String?, for provider: DictationProvider) {
-        let key = "\(MacPreferences.customRewriteModel).\(provider.rawValue)"
-        if let modelID, !modelID.isEmpty {
-            defaultsStore.set(modelID, forKey: key)
-        } else {
-            defaultsStore.removeObject(forKey: key)
-        }
-    }
-
-    nonisolated func preferredThinkingLevel(for provider: DictationProvider, modelID: String?) -> RewriteThinkingLevel?
-    {
-        guard let modelID else { return nil }
-        let key = rewriteThinkingLevelKey(provider: provider, modelID: modelID)
-        return defaultsStore.string(forKey: key).flatMap(RewriteThinkingLevel.init(rawValue:))
-    }
-
-    nonisolated func saveRewriteThinkingLevel(
-        _ level: RewriteThinkingLevel,
-        for provider: DictationProvider,
-        modelID: String
-    ) {
-        defaultsStore.set(level.rawValue, forKey: rewriteThinkingLevelKey(provider: provider, modelID: modelID))
-    }
-
-    private nonisolated func rewriteThinkingLevelKey(provider: DictationProvider, modelID: String) -> String {
-        "\(MacPreferences.rewriteThinkingLevel).\(provider.rawValue).\(modelID)"
-    }
-
-    nonisolated func loadCustomRewriteBaseURL() -> String {
-        defaultsStore.string(forKey: MacPreferences.customRewriteBaseURL) ?? ""
-    }
-
-    nonisolated func saveCustomRewriteBaseURL(_ rawValue: String) {
-        defaultsStore.set(rawValue, forKey: MacPreferences.customRewriteBaseURL)
-    }
-
-    nonisolated func loadCustomRewriteModelID() -> String {
-        defaultsStore.string(forKey: MacPreferences.customRewriteModelID)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    }
-
-    nonisolated func saveCustomRewriteModelID(_ modelID: String) {
-        defaultsStore.set(modelID, forKey: MacPreferences.customRewriteModelID)
-    }
-
-    nonisolated func loadCustomRewriteDiscoveredModels() -> [String] {
-        defaultsStore.stringArray(forKey: MacPreferences.customRewriteDiscoveredModels) ?? []
-    }
-
-    nonisolated func saveCustomRewriteDiscoveredModels(_ modelIDs: [String]) {
-        defaultsStore.set(modelIDs, forKey: MacPreferences.customRewriteDiscoveredModels)
-    }
-
     nonisolated static func words(from rawInput: String) -> [String] {
         DictionaryModel.words(from: rawInput)
-    }
-
-    nonisolated func loadAPIKey(for provider: DictationProvider) -> String {
-        (try? secretStore.loadString(forAccount: DictationCredentialAccount.apiKey(for: provider))) ?? ""
-    }
-
-    nonisolated func saveAPIKey(_ apiKey: String, for provider: DictationProvider) throws {
-        try secretStore.saveString(apiKey, forAccount: DictationCredentialAccount.apiKey(for: provider))
-    }
-
-    nonisolated func loadOpenAIAPIKey() -> String {
-        loadAPIKey(for: .openAI)
-    }
-
-    nonisolated func saveOpenAIAPIKey(_ apiKey: String) throws {
-        try saveAPIKey(apiKey, for: .openAI)
     }
 
     nonisolated func loadTranscriptionPrimaryLanguage() -> String {

@@ -1,25 +1,22 @@
 #if os(macOS)
+    import StetAI
     import SwiftUI
-    import StetCore
 
     struct MacCustomEndpointSheet: View {
         @ObservedObject var viewModel: MacOpenAISettingsViewModel
         let onClose: () -> Void
-        @State private var baseURL = ""
-        @State private var key = ""
-        @State private var modelID = ""
-        @State private var models: [String] = []
-        @State private var isLoading = false
-        @State private var message: LocalizedStringKey?
+        @StateObject private var editor: RewriteCredentialEditor
 
         init(viewModel: MacOpenAISettingsViewModel, onClose: @escaping () -> Void) {
             self.viewModel = viewModel
             self.onClose = onClose
-            _baseURL = State(initialValue: Self.singleLineURL(viewModel.customBaseURL))
-            _key = State(initialValue: viewModel.customAPIKey)
-            _modelID = State(initialValue: viewModel.customModelID)
-            _models = State(initialValue: viewModel.discoveredCustomModels)
+            _editor = StateObject(wrappedValue: viewModel.makeCredentialEditor(for: .custom))
         }
+
+        private var models: [String] { editor.customEndpoint.discoveredModels }
+        private var modelID: String { editor.customEndpoint.modelID }
+        private var baseURL: String { editor.customEndpoint.baseURL }
+        private var isLoading: Bool { editor.validationState == .validating }
 
         private static func singleLineURL(_ value: String) -> String {
             value.components(separatedBy: .newlines).joined()
@@ -28,7 +25,7 @@
         private var baseURLBinding: Binding<String> {
             Binding(
                 get: { baseURL },
-                set: { baseURL = Self.singleLineURL($0) }
+                set: { editor.editCustomBaseURL(Self.singleLineURL($0)) }
             )
         }
 
@@ -46,11 +43,12 @@
                 }
                 VStack(alignment: .leading, spacing: MacUI.SettingsViewMetrics.labelSpacing) {
                     Text("API key (optional)").font(MacUI.Typography.fieldLabel)
-                    SecureField("Leave empty for a server without authentication", text: $key).labelsHidden()
+                    SecureField("Leave empty for a server without authentication", text: $editor.apiKeyInput)
+                        .labelsHidden()
                 }
                 VStack(alignment: .leading, spacing: MacUI.SettingsViewMetrics.labelSpacing) {
                     Text("Model").font(MacUI.Typography.fieldLabel)
-                    Picker("Model", selection: $modelID) {
+                    Picker("Model", selection: $editor.customEndpoint.modelID) {
                         if models.isEmpty {
                             Text("Verify connection to load models").tag("")
                         } else {
@@ -66,32 +64,23 @@
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .disabled(models.isEmpty)
                 }
-                if let message {
+                switch editor.validationState {
+                case .success:
+                    Text(
+                        models.isEmpty
+                            ? "Connected, but this server returned no models." : "Connected. Save to use this model."
+                    )
+                    .font(MacUI.Typography.status).foregroundStyle(MacUI.Foreground.secondary)
+                case .failed(let message):
                     Text(message).font(MacUI.Typography.status).foregroundStyle(MacUI.Foreground.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+                case .idle, .validating:
+                    EmptyView()
                 }
                 HStack {
                     let verifyTitle: LocalizedStringKey = isLoading ? "Checking…" : "Verify & Load Models"
                     Button(verifyTitle) {
-                        isLoading = true
-                        Task {
-                            do {
-                                models = try await viewModel.discoverModels(baseURL: baseURL, key: key)
-                                if !models.contains(modelID) { modelID = "" }
-                                message =
-                                    models.isEmpty
-                                    ? LocalizedStringKey(
-                                        "Connected, but this server returned no models. Check model availability on your server and try again."
-                                    )
-                                    : LocalizedStringKey("Connected. Choose a model above, then save.")
-                            } catch {
-                                models = []
-                                modelID = ""
-                                message =
-                                    "Could not load models. Check your server address, API key, and connection, then try again."
-                            }
-                            isLoading = false
-                        }
+                        Task { await editor.validate(saveOnSuccess: false) }
                     }
                     .buttonStyle(.bordered)
                     .disabled(baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isLoading)
@@ -100,11 +89,10 @@
                         .buttonStyle(.bordered)
                         .keyboardShortcut(.cancelAction)
                     Button("Save") {
-                        do {
-                            try viewModel.storeCustomEndpoint(
-                                baseURL: baseURL, modelID: modelID, key: key, models: models)
+                        if editor.saveCustomEndpoint() {
+                            viewModel.credentialDidSave(for: .custom)
                             onClose()
-                        } catch { message = "Could not save. Check the server URL and Keychain access." }
+                        }
                     }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
@@ -116,13 +104,6 @@
             .textFieldStyle(.roundedBorder)
             .disabled(isLoading)
             .interactiveDismissDisabled(isLoading)
-            .onChange(of: baseURL) { _, _ in
-                models = []; modelID = ""; message = nil
-            }
-            .onChange(of: key) { _, _ in
-                models = []; modelID = ""; message = nil
-            }
-
         }
     }
 #endif

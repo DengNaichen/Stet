@@ -1,16 +1,23 @@
 #if os(macOS)
-    import SwiftUI
+    import StetAI
     import StetCore
+    import SwiftUI
 
     struct MacAPIKeySheet: View {
         let provider: DictationProvider
         @ObservedObject var viewModel: MacOpenAISettingsViewModel
         let onClose: () -> Void
-        @State private var draft = ""
-        @State private var isVerifying = false
-        @State private var verified = false
-        @State private var message: LocalizedStringKey?
+        @StateObject private var editor: RewriteCredentialEditor
         @FocusState private var focused: Bool
+
+        init(provider: DictationProvider, viewModel: MacOpenAISettingsViewModel, onClose: @escaping () -> Void) {
+            self.provider = provider
+            self.viewModel = viewModel
+            self.onClose = onClose
+            _editor = StateObject(wrappedValue: viewModel.makeCredentialEditor(for: provider))
+        }
+
+        private var isVerifying: Bool { editor.validationState == .validating }
 
         var body: some View {
             MacSettingsEditor(
@@ -19,66 +26,51 @@
             ) {
                 VStack(alignment: .leading, spacing: MacUI.SettingsViewMetrics.labelSpacing) {
                     Text("API key").font(MacUI.Typography.fieldLabel)
-                    SecureField("Paste your API key", text: $draft)
+                    SecureField("Paste your API key", text: $editor.apiKeyInput)
                         .textFieldStyle(.roundedBorder)
                         .labelsHidden()
                         .focused($focused)
                         .disabled(isVerifying)
-                    if viewModel.hasAPIKey(for: provider) {
-                        Text("Current key: \(viewModel.credentialPreview(for: provider))")
+                    if viewModel.hasAPIKey {
+                        Text("Current key: \(viewModel.credentialPreview)")
                             .font(MacUI.Typography.caption).foregroundStyle(MacUI.Foreground.secondary)
                     }
                 }
-                if let message {
-                    Label(message, systemImage: verified ? "checkmark.circle" : "info.circle")
-                        .font(MacUI.Typography.status).foregroundStyle(
-                            verified ? MacUI.Foreground.primary : MacUI.Foreground.secondaryColor
-                        )
+                switch editor.validationState {
+                case .success:
+                    Label("Key accepted. Model access may depend on your account.", systemImage: "checkmark.circle")
+                        .font(MacUI.Typography.status)
+                case .failed(let message):
+                    Label(message, systemImage: "info.circle")
+                        .font(MacUI.Typography.status).foregroundStyle(MacUI.Foreground.secondaryColor)
                         .fixedSize(horizontal: false, vertical: true)
+                case .idle, .validating:
+                    EmptyView()
                 }
                 HStack {
                     let verifyTitle: LocalizedStringKey = isVerifying ? "Verifying…" : "Verify Key"
                     Button(verifyTitle) {
-                        isVerifying = true
-                        Task {
-                            do {
-                                try await viewModel.verifyCredential(draft, for: provider)
-                                verified = true
-                                message = "Key accepted. Model access may depend on your account."
-                            } catch {
-                                verified = false
-                                message =
-                                    "Could not verify this key. Check the key, your connection, and provider access."
-                            }
-                            isVerifying = false
-                        }
+                        Task { await editor.validate(saveOnSuccess: false) }
                     }
                     .buttonStyle(.bordered)
-                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isVerifying)
+                    .disabled(editor.apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isVerifying)
                     Spacer()
                     Button("Cancel", action: onClose)
                         .buttonStyle(.bordered)
                         .keyboardShortcut(.cancelAction)
                     Button("Save") {
-                        do {
-                            try viewModel.storeCredential(draft, for: provider)
+                        if editor.saveAPIKey() {
+                            viewModel.credentialDidSave(for: provider)
                             onClose()
-                        } catch {
-                            message = "Could not save to Keychain. Please try again."
-                            verified = false
                         }
                     }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isVerifying)
+                    .disabled(editor.apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isVerifying)
                 }
             }
             .interactiveDismissDisabled(isVerifying)
-            .onChange(of: draft) { _, _ in
-                verified = false; message = nil
-            }
             .onAppear { focused = true }
         }
     }
-
 #endif

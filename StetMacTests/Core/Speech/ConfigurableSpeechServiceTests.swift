@@ -30,8 +30,6 @@ private func makeSettingsStore(
     let selectedTranscriptionProvider = transcriptionProvider ?? provider
     let selectedRewriteProvider = rewriteProvider ?? selectedTranscriptionProvider
     defaults.set(selectedTranscriptionProvider.rawValue, forKey: MacPreferences.transcriptionProvider)
-    defaults.set(selectedRewriteProvider.rawValue, forKey: MacPreferences.rewriteProvider)
-    defaults.set(rewriteEnabled, forKey: MacPreferences.rewriteEnabled)
     defaults.set(transcriptionPrimaryLanguage, forKey: MacPreferences.transcriptionPrimaryLanguage)
     if let transcriptionSecondaryLanguage {
         defaults.set(transcriptionSecondaryLanguage, forKey: MacPreferences.transcriptionSecondaryLanguage)
@@ -53,6 +51,8 @@ private func makeSettingsStore(
     }
 
     let store = DictationSettingsStore(defaults: defaults, secretStore: secretStore)
+    store.rewriteSettings.selectedProvider = selectedRewriteProvider
+    store.rewriteSettings.isRewriteEnabled = rewriteEnabled
     if !preferredSpellings.isEmpty {
         store.savePersonalDictionaryEnabled(true)
         store.savePersonalDictionary(preferredSpellings)

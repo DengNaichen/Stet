@@ -129,6 +129,10 @@ public struct RewriteSettingsStore: @unchecked Sendable {
 
     public var selection: Selection { selection(in: catalogSource.snapshot()) }
 
+    public func resolvedModelID(for provider: DictationProvider) -> String? {
+        selection(in: catalogSource.snapshot(), provider: provider).resolvedModelID
+    }
+
     public var availableModels: [RewriteModelDescriptor] {
         let catalog = catalogSource.snapshot()
         return catalog.availableModels(for: provider(in: catalog))
@@ -252,8 +256,8 @@ public struct RewriteSettingsStore: @unchecked Sendable {
         return stored
     }
 
-    private func selection(in catalog: RewriteModelCatalog) -> Selection {
-        let provider = provider(in: catalog)
+    private func selection(in catalog: RewriteModelCatalog, provider: DictationProvider? = nil) -> Selection {
+        let provider = provider ?? self.provider(in: catalog)
         let preferred = Self.trim(defaults.string(forKey: keys.model(for: provider)) ?? "")
         let preferredID = preferred.isEmpty ? nil : preferred
         let resolvedID = catalog.resolvedModelID(for: provider, preferredID: preferredID)

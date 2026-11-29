@@ -16,7 +16,7 @@ import StetAI
 
         static func make(
             isRewriteEnabled: Bool,
-            provider: MacOpenAISettingsViewModel.UnifiedAIProvider,
+            provider: DictationProvider,
             selectedModelDisplayName: String?,
             customBaseURL: String,
             connectionNeedsAttention: Bool
@@ -53,7 +53,7 @@ import StetAI
                         "Audio stays on your Mac. With AI Refine on, Stet sends your raw transcript to \(destination) for cleanup, and can include Personal Dictionary terms, detected language, and active app context when available. If the request fails, Stet falls back to your on-device transcript.",
                     missingConfigWarning: warning
                 )
-            case .openAI, .google, .deepSeek, .qwen, .glm:
+            case .openAI, .google, .deepSeek, .qwen, .glm, .groq, .doubao, .anthropic:
                 let providerName = provider.displayName
                 let destination: String
                 if let modelName = selectedModelDisplayName, !modelName.isEmpty {
@@ -116,7 +116,7 @@ import StetAI
                 )
                 .accessibilityElement(children: .combine)
 
-                if viewModel.isRewriteEnabled, viewModel.unifiedProvider == .custom {
+                if viewModel.isRewriteEnabled, viewModel.rewriteProvider == .custom {
                     LinearSectionGroup(
                         "Custom Endpoint",
                         footer: "Connect a service that supports the OpenAI API format."
@@ -152,7 +152,7 @@ import StetAI
                         apiKeyStatusRow(for: .custom)
 
                         if case .supported = viewModel.balanceCapability(for: .custom),
-                            viewModel.hasAPIKey(for: .custom)
+                            viewModel.hasAPIKey
                         {
                             balanceRow(for: .custom)
                         }
@@ -219,7 +219,7 @@ import StetAI
             let modelName = viewModel.availableModels.first(where: { $0.id == viewModel.selectedModelID })?.displayName
             return MacSpeechRefineDataFlowNotice.make(
                 isRewriteEnabled: viewModel.isRewriteEnabled,
-                provider: viewModel.unifiedProvider,
+                provider: viewModel.rewriteProvider,
                 selectedModelDisplayName: modelName,
                 customBaseURL: viewModel.customBaseURL,
                 connectionNeedsAttention: viewModel.connectionNeedsAttention
@@ -228,20 +228,20 @@ import StetAI
 
         private func apiKeyStatusRow(for provider: DictationProvider) -> some View {
             let subtitle: LocalizedStringKey =
-                viewModel.hasAPIKey(for: provider)
+                viewModel.hasAPIKey
                 ? "Saved securely in Keychain"
                 : provider == .custom
                     ? "Optional for servers without authentication"
                     : "Add a key to connect this provider"
-            let badgeText: LocalizedStringKey = viewModel.hasAPIKey(for: provider) ? "Configured" : "Not set"
+            let badgeText: LocalizedStringKey = viewModel.hasAPIKey ? "Configured" : "Not set"
             return LinearSettingRow(
                 "API key",
                 subtitle: subtitle
             ) {
                 HStack(spacing: 8) {
                     Group {
-                        if viewModel.hasAPIKey(for: provider) {
-                            Text(verbatim: viewModel.credentialPreview(for: provider))
+                        if viewModel.hasAPIKey {
+                            Text(verbatim: viewModel.credentialPreview)
                         } else {
                             Text("Not configured")
                         }
@@ -250,10 +250,10 @@ import StetAI
                     .foregroundStyle(MacUI.Foreground.secondary)
                     LinearBadge(
                         text: badgeText,
-                        tint: viewModel.hasAPIKey(for: provider)
+                        tint: viewModel.hasAPIKey
                             ? MacUI.Foreground.success
                             : MacUI.Foreground.secondaryColor,
-                        showDot: viewModel.hasAPIKey(for: provider)
+                        showDot: viewModel.hasAPIKey
                     )
                 }
             }
@@ -290,7 +290,7 @@ import StetAI
                                 .foregroundStyle(MacUI.LinearSurfaces.mutedInk)
                         }
 
-                        if viewModel.hasAPIKey(for: provider) {
+                        if viewModel.hasAPIKey {
                             Button {
                                 viewModel.refreshBalanceIfSupported(force: true)
                             } label: {
@@ -327,7 +327,7 @@ import StetAI
         }
 
         private func balanceSubtitle(for provider: DictationProvider) -> String? {
-            guard viewModel.hasAPIKey(for: provider) else { return nil }
+            guard viewModel.hasAPIKey else { return nil }
             if let snap = viewModel.providerBalanceState.snapshot, snap.provider == provider {
                 if let granted = snap.grantedBalance, granted > 0, let topped = snap.toppedUpBalance {
                     return
@@ -359,17 +359,20 @@ import StetAI
 
         @ViewBuilder
         private func apiKeyActions(for provider: DictationProvider) -> some View {
-            let actionTitle: LocalizedStringKey = viewModel.hasAPIKey(for: provider) ? "Change…" : "Set…"
+            let actionTitle: LocalizedStringKey = viewModel.hasAPIKey ? "Change…" : "Set…"
             Button(actionTitle) {
                 apiKeySheet = APIKeySheetItem(provider: provider)
             }
             .buttonStyle(.bordered)
 
-            if viewModel.hasAPIKey(for: provider) {
+            if viewModel.hasAPIKey {
                 Button("Remove", role: .destructive) {
-                    do { try viewModel.storeCredential("", for: provider) } catch {
-                        credentialError = String(
-                            localized: "The key could not be removed from Keychain. Please try again.")
+                    let editor = viewModel.makeCredentialEditor(for: provider)
+                    editor.apiKeyInput = ""
+                    if editor.saveAPIKey() {
+                        viewModel.credentialDidSave(for: provider)
+                    } else if case .failed(let message) = editor.validationState {
+                        credentialError = message
                     }
                 }
                 .buttonStyle(.bordered)

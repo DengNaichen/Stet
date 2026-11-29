@@ -21,17 +21,22 @@
 
                 if viewModel.isRewriteEnabled {
                     LinearSettingRow("Refine Model") {
-                        Picker("", selection: $viewModel.unifiedProvider) {
-                            ForEach(MacOpenAISettingsViewModel.UnifiedAIProvider.allCases) { provider in
+                        Picker("", selection: $viewModel.rewriteProvider) {
+                            ForEach(viewModel.availableProviders) { provider in
                                 Group {
-                                    if viewModel.isDisabled(provider) {
-                                        Text("\(Text(LocalizedStringKey(provider.displayName))) (Unavailable)")
+                                    if !viewModel.isProviderEnabled(provider) {
+                                        Text(
+                                            "\(Text(LocalizedStringKey(provider == .appleIntelligence ? "Apple Intelligence (Beta)" : provider.displayName))) (Unavailable)"
+                                        )
                                     } else {
-                                        Text(LocalizedStringKey(provider.displayName))
+                                        Text(
+                                            LocalizedStringKey(
+                                                provider == .appleIntelligence
+                                                    ? "Apple Intelligence (Beta)" : provider.displayName))
                                     }
                                 }
                                 .tag(provider)
-                                .disabled(viewModel.isDisabled(provider))
+                                .disabled(!viewModel.isProviderEnabled(provider))
                             }
                         }
                         .labelsHidden()

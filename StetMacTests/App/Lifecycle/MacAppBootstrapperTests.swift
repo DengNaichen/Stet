@@ -1,5 +1,6 @@
 #if os(macOS)
     import Foundation
+    import StetAI
     import StetCore
     import Testing
 
@@ -24,7 +25,8 @@
             #expect(!defaults.bool(forKey: MacPreferences.pauseMediaDuringDictation))
             #expect(!defaults.bool(forKey: MacPreferences.mcpServerEnabled))
             #expect(defaults.string(forKey: MacPreferences.transcriptionProvider) == DictationProvider.openAI.rawValue)
-            #expect(defaults.string(forKey: MacPreferences.rewriteProvider) == DictationProvider.openAI.rawValue)
+            #expect(settingsStore.rewriteSettings.selectedProvider == .openAI)
+            #expect(settingsStore.rewriteSettings.isRewriteEnabled)
             #expect(settingsStore.loadTranscriptionPrimaryLanguage() == "en")
             #expect(!defaults.bool(forKey: MacPreferences.hotkeyDistinguishModifierSides))
             #expect(defaults.bool(forKey: MacPreferences.interactionSoundsEnabled))
