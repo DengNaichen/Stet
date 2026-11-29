@@ -271,7 +271,7 @@ final class LegacySFSpeechDictationEngine: MobileASREngineFailureReporting, Mobi
                     wallDuration: wallDuration,
                     rtf: duration > 0 ? wallDuration / duration : 0
                 ),
-                languageCode: session.locale.identifier(.bcp47)
+                languageCode: session.input.locale.identifier(.bcp47)
             )
         )
     }

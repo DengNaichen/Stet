@@ -305,7 +305,12 @@ final class KeyboardHybridSpeechEngine: @MainActor ASREngine, MobileASREngineFai
                     }
                     self.resultContinuation.yield(
                         ASRResult(
-                            sessionId: session.id, text: result.text, isFinal: result.isFinal, metrics: result.metrics)
+                            sessionId: session.id,
+                            text: result.text,
+                            isFinal: result.isFinal,
+                            metrics: result.metrics,
+                            languageCode: result.languageCode
+                        )
                     )
                 }
             }
