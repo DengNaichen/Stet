@@ -31,6 +31,7 @@ public struct CorrectionObservation: Sendable {
     private var ended = false
     private var latestRegion: String?
     private var clearedAt: TimeInterval?
+    public private(set) var lastTerminationReason: String?
 
     public init?(before: String, selection: NSRange, inserted: String, startedAt: TimeInterval) {
         guard before.utf16.count <= 64_000,
@@ -49,6 +50,7 @@ public struct CorrectionObservation: Sendable {
         guard !ended else { return .finished }
         guard time >= startedAt else {
             ended = true
+            lastTerminationReason = "clockMovedBackward"
             return .finished
         }
         if time - startedAt > Self.observationWindow {
@@ -56,6 +58,7 @@ public struct CorrectionObservation: Sendable {
         }
         guard field.utf16.count <= 96_000 else {
             ended = true
+            lastTerminationReason = "fieldTooLarge"
             return .finished
         }
 
@@ -63,6 +66,7 @@ public struct CorrectionObservation: Sendable {
             guard field.utf16.elementsEqual(expected.utf16) else {
                 if time - startedAt >= Self.verificationTimeout {
                     ended = true
+                    lastTerminationReason = "verificationTimeout"
                     return .finished
                 }
                 return .waiting
@@ -99,6 +103,7 @@ public struct CorrectionObservation: Sendable {
         guard !ended else { return .finished }
         guard time >= startedAt else {
             ended = true
+            lastTerminationReason = "clockMovedBackward"
             return .finished
         }
 
@@ -117,16 +122,21 @@ public struct CorrectionObservation: Sendable {
                 currentField.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             {
                 ended = true
+                lastTerminationReason = "clearedWithoutCompletionKey"
                 return .finished
             }
         }
 
         ended = true
-        guard verified else { return .finished }
+        guard verified else {
+            lastTerminationReason = "pasteUnverified"
+            return .finished
+        }
 
         if let clearedAt {
             // Without Return/Enter/Tab, an emptied field means the user deleted or undid the dictation.
             guard triggeredByCompletionKey, time - clearedAt < Self.clearGraceInterval else {
+                lastTerminationReason = "clearedWithoutCompletionKey"
                 return .finished
             }
         }
@@ -134,9 +144,11 @@ public struct CorrectionObservation: Sendable {
         guard let edited = latestRegion,
             Self.shouldEvaluate(original: inserted, edited: edited)
         else {
+            lastTerminationReason = "noSubstantiveEdit"
             return .finished
         }
 
+        lastTerminationReason = nil
         return .evaluate(CorrectionEditPair(original: inserted, edited: edited))
     }
 
@@ -157,14 +169,6 @@ public struct CorrectionObservation: Sendable {
             return false
         }
 
-        if isPureDeletion(original: orig, edited: edit) {
-            return false
-        }
-
-        if isPureTrailingAppend(original: orig, edited: edit) {
-            return false
-        }
-
         return true
     }
 
@@ -172,6 +176,7 @@ public struct CorrectionObservation: Sendable {
         if let clearedAt {
             if time - clearedAt >= Self.clearGraceInterval {
                 ended = true
+                lastTerminationReason = "clearedWithoutCompletionKey"
                 return .finished
             }
         } else {
@@ -209,59 +214,6 @@ public struct CorrectionObservation: Sendable {
         return result
     }
 
-    private static func isPureDeletion(original: String, edited: String) -> Bool {
-        if original.contains(edited) {
-            return true
-        }
-        let origScalars = Array(original.unicodeScalars)
-        let editScalars = Array(edited.unicodeScalars)
-        guard editScalars.count < origScalars.count else { return false }
-
-        var prefixLen = 0
-        while prefixLen < editScalars.count, origScalars[prefixLen] == editScalars[prefixLen] {
-            prefixLen += 1
-        }
-        var suffixLen = 0
-        while suffixLen < editScalars.count - prefixLen,
-            origScalars[origScalars.count - 1 - suffixLen] == editScalars[editScalars.count - 1 - suffixLen]
-        {
-            suffixLen += 1
-        }
-
-        guard prefixLen + suffixLen == editScalars.count else { return false }
-        // Deleting extra characters inside a single Latin/identifier token ("Pythhon" -> "Python")
-        // forms a repaired word and should still be evaluated.
-        if prefixLen > 0, prefixLen < editScalars.count,
-            isNonCJKWordScalar(editScalars[prefixLen - 1]),
-            isNonCJKWordScalar(editScalars[prefixLen])
-        {
-            return false
-        }
-        return true
-    }
-
-    private static func isPureTrailingAppend(original: String, edited: String) -> Bool {
-        guard edited.hasPrefix(original) else { return false }
-        let origScalars = Array(original.unicodeScalars)
-        let editScalars = Array(edited.unicodeScalars)
-        guard editScalars.count > origScalars.count,
-            let origLast = origScalars.last
-        else { return false }
-
-        let tail = editScalars[origScalars.count...]
-        guard let tailFirst = tail.first else { return false }
-
-        // Completing a single trailing Latin/identifier token ("Pytho" -> "Python") is a repair,
-        // provided no whitespace was appended after it.
-        if isNonCJKWordScalar(origLast),
-            isNonCJKWordScalar(tailFirst),
-            !tail.contains(where: { CharacterSet.whitespacesAndNewlines.contains($0) })
-        {
-            return false
-        }
-        return true
-    }
-
     private static func isAlphanumeric(_ scalar: Unicode.Scalar) -> Bool {
         switch scalar.properties.generalCategory {
         case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
@@ -279,18 +231,6 @@ public struct CorrectionObservation: Sendable {
         default:
             return false
         }
-    }
-
-    private static func isNonCJKWordScalar(_ scalar: Unicode.Scalar) -> Bool {
-        guard !isCJK(scalar) else { return false }
-        return isAlphanumeric(scalar) || scalar == "_" || isCombiningMark(scalar)
-    }
-
-    private static func isCJK(_ scalar: Unicode.Scalar) -> Bool {
-        let value = scalar.value
-        return (0x3400...0x4DBF).contains(value) || (0x4E00...0x9FFF).contains(value)
-            || (0xF900...0xFAFF).contains(value) || (0x20000...0x323AF).contains(value)
-            || (0x3040...0x30FF).contains(value) || (0x31F0...0x31FF).contains(value)
     }
 
     private static func validRange(_ range: NSRange, in text: String) -> Range<String.Index>? {
