@@ -50,6 +50,14 @@ testing strictly in `Debug` (`NaichengDeng.Stet.Debug`, Debug KVS, and CloudKit
 Do not run Git index-writing commands in parallel. Preserve unrelated user
 changes and use small, verifiable commits.
 
+## Local release artifacts
+
+Once the distribution service confirms it accepted the build, delete the local
+release archives and exports for that upload before closing the release task.
+This includes `.xcarchive`, exported `.ipa`, and local macOS release packages
+created for the upload. Save the source commit, version, build number, and
+delivery result for traceability. Keep local Debug build caches for normal development.
+
 ## Active Technologies
 - Swift 5.10; C++17 only where the existing FunASR runtime already requires it; Python 3.10+ for the existing calibration probe + AVFoundation/AVCapture, FluidAudio pinned at `0346057d8245b5e7ace6965d499f85d93e803ef1`, existing SherpaOnnxPackage speaker-embedding API, existing FunASRRuntime, SwiftData, Security/Keychain (009-passive-speech-gate)
 - SwiftData `HistoryEntry` for accepted transcript metadata and speaker regions; local non-synchronizing Keychain item for aggregate speaker profiles; raw pending audio only in RAM; accepted turn WAVs only in a dedicated temporary directory (009-passive-speech-gate)
