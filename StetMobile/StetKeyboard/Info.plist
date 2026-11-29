@@ -4,6 +4,10 @@
 <dict>
     <key>CFBundleDisplayName</key>
     <string>Stet</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Record microphone audio directly from the Stet keyboard for private, on-device transcription.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>Transcribe your voice into text on device directly from the Stet keyboard.</string>
     <key>NSExtension</key>
     <dict>
         <key>NSExtensionAttributes</key>

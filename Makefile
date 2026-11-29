@@ -18,7 +18,7 @@ MACOS_MAIN_ACTOR_ISOLATION_TESTS := \
 MACOS_TEST_COMMAND = xcodebuild -project Stet.xcodeproj -scheme Stet -configuration Debug -destination 'platform=macOS,arch=arm64' CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' $(MACOS_CACHE_FLAGS) $(CI_XCODEBUILD_FLAGS)
 
 MACOS_SWIFT_DIRS := StetMac StetMacTests StetMacUITests StetVisuals
-IOS_SWIFT_DIRS := StetMobile/StetKeyboard StetMobile/StetLiveActivity StetMobile/StetMobile StetMobile/StetMobileTests StetMobile/StetMobileUITests
+IOS_SWIFT_DIRS := StetMobile/StetKeyboard StetMobile/StetMobile StetMobile/StetMobileTests StetMobile/StetMobileUITests
 
 .PHONY: docs-lint docs-lint-setup docs-lint-test help swiftlint format format-lint lint whisper-deps build ci-build test test-mainactor-isolation ios-bootstrap ios-build setup-worktree doctor clean-derived-data release-github notary-setup
 

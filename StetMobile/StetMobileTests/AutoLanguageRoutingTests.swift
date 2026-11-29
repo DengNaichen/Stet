@@ -198,15 +198,24 @@ struct AutoLanguageRoutingTests {
         #expect(reloaded.selectedLanguage == .chineseSimplified)
         #expect(reloaded.secondaryLanguage == .englishUS)
 
-        // Switching primary to English must automatically clear secondary to avoid zh/en duplicate.
-        reloaded.selectedLanguage = .englishUS
+        // The keyboard reloads changes written by the app to its shared defaults.
+        store.selectedLanguage = .englishUS
+        reloaded.reloadFromDefaults()
+        #expect(reloaded.selectedLanguage == .englishUS)
         #expect(reloaded.secondaryLanguage == nil)
+
+        store.selectedLanguage = .chineseTraditional
+        store.secondaryLanguage = .englishUS
+        reloaded.reloadFromDefaults()
+        #expect(reloaded.selectedLanguage == .chineseTraditional)
+        #expect(reloaded.secondaryLanguage == .englishUS)
     }
 
     // MARK: - 5. Engine Streaming, Routing, Cancel, and Serialized Handoff
 
     @MainActor
-    @Test func singleLanguageModeBypassesLIDAndPreservesAllOrderedSamples() async throws {
+    @Test(arguments: [true, false])
+    func singleLanguageModeBypassesLIDAndPreservesAllOrderedSamples(allowsAssetDownload: Bool) async throws {
         let suiteName = "EngineSingleLangTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -219,6 +228,7 @@ struct AutoLanguageRoutingTests {
         let engine = AppleSpeechDictationEngine(
             settingsStore: SpeechRecognitionSettingsStore(defaults: defaults),
             audioCapture: capture,
+            allowsAssetDownload: allowsAssetDownload,
             recognitionBackend: backend,
             languageIdentifier: lid,
             routingTargetsResolver: { _ in
@@ -233,6 +243,8 @@ struct AutoLanguageRoutingTests {
 
         var results = engine.resultStream.makeAsyncIterator()
         try await engine.start(sessionId: "s-single")
+        // Keyboard single-language startup must surface analyzer errors before recording.
+        #expect(backend.createdLocales == (allowsAssetDownload ? [] : ["zh-CN"]))
 
         // Feed numbered samples 0..<4800 across 3 frames.
         for batch in 0..<3 {
@@ -340,7 +352,7 @@ struct AutoLanguageRoutingTests {
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let capture = FakeCapture()
-        let backend = FakeRecognitionBackend(finalTextByLocale: ["en-US": "Submit"])
+        let backend = FakeRecognitionBackend(finalTextByLocale: ["en-US": "Submit", "zh-CN": "中文"])
         let lid = FakeLanguageIdentifier(
             scores: SpokenLanguageScores(
                 logProbabilitiesByCode: ["en": log(0.95), "zh": log(0.01)],
@@ -386,6 +398,19 @@ struct AutoLanguageRoutingTests {
         #expect(submitFinal.text == "Submit")
         #expect(backend.createdLocales == ["en-US"])
         #expect(engine.routingTelemetry(for: "s-submit")?.routingReason == .finalSecondary)
+
+        // A detached inference can outlive the stop budget and must not delay primary recognition.
+        lid.simulateSlowInference()
+        try await engine.start(sessionId: "s-timeout")
+        capture.emit(samples: shortAudio, level: 0.7)
+        let stoppedAt = ContinuousClock.now
+        engine.stop()
+
+        let fallback = try #require(await nextFinalResult(&results))
+        #expect(ContinuousClock.now - stoppedAt < .seconds(2))
+        #expect(fallback.sessionId == "s-timeout")
+        #expect(fallback.text == "中文")
+        #expect(engine.routingTelemetry(for: "s-timeout")?.routingReason == .lidTimeoutFallback)
         engine.teardown()
     }
 
@@ -490,63 +515,6 @@ struct AutoLanguageRoutingTests {
         engine.teardown()
     }
 
-    // MARK: - 6. Atomic Keyboard Stale-Timeout Transaction
-
-    @Test func staleSessionResolutionDoesNotClobberFreshOrAlreadyReadySession() {
-        let manager = SharedDictationManager()
-        let sessionId = "kb-race-\(UUID().uuidString)"
-
-        #expect(manager.beginKeyboardSession(sessionId: sessionId))
-        manager.heartbeat()
-        #expect(manager.transitionState(for: sessionId, from: [.requestStart], to: .transcribing))
-
-        // 1. Fresh heartbeat & updatedAt -> must stay fresh.
-        let fresh = manager.resolveStaleSessionIfNeeded(
-            for: sessionId,
-            expectedStates: [.requestStop, .transcribing],
-            requireAppDead: false
-        )
-        if case .stillFresh = fresh {
-            // Expected
-        } else {
-            Issue.record("Expected .stillFresh for active transcribing session")
-        }
-
-        // 2. Main app commits `.ready` concurrently -> timeout check must return `.alreadyReady` and NOT cancel.
-        #expect(manager.completeSession(for: sessionId, from: [.transcribing], finalText: "saved transcript"))
-        let readyRes = manager.resolveStaleSessionIfNeeded(
-            for: sessionId,
-            expectedStates: [.requestStop, .transcribing],
-            requireAppDead: false,
-            now: Date().addingTimeInterval(30)
-        )
-        if case .alreadyReady(let readySession) = readyRes {
-            #expect(readySession.finalText == "saved transcript")
-            #expect(manager.getSession()?.state == .ready)
-        } else {
-            Issue.record("Expected .alreadyReady so keyboard still inserts transcript")
-        }
-
-        // 3. New genuinely stale session -> transitions atomically to `.cancelled`.
-        let staleId = "kb-stale-\(UUID().uuidString)"
-        #expect(manager.transitionState(for: sessionId, from: [.ready], to: .inserted))
-        #expect(manager.beginKeyboardSession(sessionId: staleId))
-        #expect(manager.transitionState(for: staleId, from: [.requestStart], to: .transcribing))
-        let cancelledRes = manager.resolveStaleSessionIfNeeded(
-            for: staleId,
-            expectedStates: [.requestStop, .transcribing],
-            requireAppDead: false,
-            now: Date().addingTimeInterval(30)
-        )
-        if case .cancelled = cancelledRes {
-            #expect(manager.getSession()?.state == .cancelled)
-        } else {
-            Issue.record("Expected .cancelled for genuinely stale session")
-        }
-        manager.clearPendingKeyboardSessionId(ifMatching: sessionId)
-        manager.clearPendingKeyboardSessionId(ifMatching: staleId)
-    }
-
     // MARK: - Helpers
 
     private func nextFinalResult(
@@ -592,6 +560,7 @@ private final class FakeLanguageIdentifier: SpokenLanguageIdentifying, @unchecke
     private let lock = NSLock()
     private let scores: SpokenLanguageScores
     private(set) var identifyCallCount = 0
+    private var isSlow = false
     var isModelAvailable: Bool = true
 
     init(scores: SpokenLanguageScores) {
@@ -601,8 +570,18 @@ private final class FakeLanguageIdentifier: SpokenLanguageIdentifying, @unchecke
     func preload() async {}
     func unload() {}
 
+    func simulateSlowInference() {
+        lock.withLock { isSlow = true }
+    }
+
     func identify(samples _: [Float]) async throws -> SpokenLanguageScores {
-        lock.withLock { identifyCallCount += 1 }
+        let shouldDelay = lock.withLock {
+            identifyCallCount += 1
+            return isSlow
+        }
+        if shouldDelay {
+            await Task.detached { try? await Task.sleep(for: .seconds(3)) }.value
+        }
         return scores
     }
 }
@@ -619,7 +598,7 @@ private final class FakeRecognitionBackend: AppleSpeechRecognitionBackend, @unch
         self.suspendFirstCancel = suspendFirstCancel
     }
 
-    func makeSession(locale: Locale, backend _: SpeechTranscriberBackend) -> any AppleSpeechRecognitionSession {
+    func makeSession(locale: Locale, backend _: AppleSpeechTranscriberBackend) -> any AppleSpeechRecognitionSession {
         lock.withLock {
             let isFirst = sessions.isEmpty
             let id = locale.identifier

@@ -1,18 +1,29 @@
-//
-//  KeyboardViewController.swift
-//  StetKeyboard
-//
-//  Created by Naicheng Deng on 2026-04-30.
-//
-
+import AVFoundation
+import Foundation
+import StetCore
 import UIKit
 
 private enum KeyboardButtonState: Equatable {
     case idle
-    case pending
+    case starting
     case recording
     case processing
     case done
+    case error
+}
+
+private enum KeyboardSetupAction: Equatable {
+    case openStetSetup
+    case openStetSettings
+
+    var url: URL {
+        switch self {
+        case .openStetSetup:
+            URL(string: "stetmobile://setup")!
+        case .openStetSettings:
+            URL(string: "stetmobile://settings")!
+        }
+    }
 }
 
 final class KeyboardViewController: UIInputViewController {
@@ -31,20 +42,52 @@ final class KeyboardViewController: UIInputViewController {
     private let actionButton = UIButton(type: .custom)
     private let returnButton = UIButton(type: .system)
     private let nextKeyboardButton = UIButton(type: .system)
+    private let statusBannerButton = UIButton(type: .system)
     private let actionStack = UIStackView()
     private let thinkingOrbView = KeyboardThinkingOrbCanvasView()
 
+    private let webAudioCapture = WebAudioCapture()
+    private let speechSettingsStore = SpeechRecognitionSettingsStore()
+    private let rewriteSettingsStore = RewriteSettingsStore()
+    private lazy var engine: KeyboardHybridSpeechEngine = {
+        let engine = KeyboardHybridSpeechEngine(
+            settingsStore: speechSettingsStore,
+            dictionary: AppGroupDictionaryReader(),
+            audioCapture: webAudioCapture
+        )
+        engine.onVolumeUpdate = { [weak self] level in
+            Task { @MainActor [weak self] in
+                guard let self, self.buttonState == .recording else { return }
+                self.latestVolume = Double(level)
+                self.updateThinkingOrb()
+            }
+        }
+        return engine
+    }()
+
+    private lazy var coordinator: DictationSessionCoordinator = DictationSessionCoordinator(
+        engine: engine,
+        permissionProvider: ExistingMicrophonePermissionProvider(),
+        postProcessor: SettingsTranscriptPostProcessor(
+            settingsStore: rewriteSettingsStore,
+            dictionary: AppGroupDictionaryReader()
+        ),
+        observesAudioSessionNotifications: false,
+        timingStore: .shared,
+        activityRecorder: QueuedKeyboardDictationActivityRecorder()
+    )
+
     private var buttonState: KeyboardButtonState = .idle
     private var isVisible = false
-    private var pollTimer: Timer?
+    private var latestVolume: Double = 0
+    private var activeSessionId: String?
+    private var activeStatusAction: KeyboardSetupAction?
+    private var eventsTask: Task<Void, Never>?
+    private var preflightTask: Task<Void, Never>?
     private var doneResetTimer: Timer?
+    private var errorResetTimer: Timer?
     private var deleteInitialTimer: Timer?
     private var deleteRepeatTimer: Timer?
-    private var volumeSampleTimer: DispatchSourceTimer?
-    private var latestVolume: Double = 0
-    private var lastProcessedSessionId: String?
-    private var pendingSessionId: String?
-    private var isWakingMainApp = false
 
     private let impactFeedback = UIImpactFeedbackGenerator(style: .medium)
     private let notificationFeedback = UINotificationFeedbackGenerator()
@@ -59,6 +102,9 @@ final class KeyboardViewController: UIInputViewController {
         configureActionButton()
         configureControlButtons()
         configureNextKeyboardButton()
+        configureStatusBanner()
+        webAudioCapture.attach(to: view)
+        startCoordinatorEvents()
         updateActionButton()
     }
 
@@ -70,61 +116,52 @@ final class KeyboardViewController: UIInputViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         isVisible = true
+        speechSettingsStore.reloadFromDefaults()
+        rewriteSettingsStore.reloadFromDefaults()
+        webAudioCapture.attach(to: view)
         updateActionButton()
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         isVisible = true
-        isWakingMainApp = false
         impactFeedback.prepare()
         notificationFeedback.prepare()
-
-        // The extension may be recreated while the main app is handling a request.
-        // The origin stored in the transactional session file also repairs the
-        // pending UserDefaults hint if a previous extension process exited between
-        // the two writes.
-        let manager = SharedDictationManager.shared
-        if let savedSessionId = manager.getPendingKeyboardSessionId() {
-            pendingSessionId = savedSessionId
-        } else if let session = manager.getSession(),
-            session.origin == .keyboard,
-            isActiveState(session.state)
-        {
-            pendingSessionId = session.sessionId
-            manager.savePendingKeyboardSessionId(session.sessionId)
-        } else {
-            pendingSessionId = nil
-            if buttonState == .processing || buttonState == .pending || buttonState == .recording {
-                buttonState = .idle
-            }
-        }
-        startPolling()
         updateActionButton()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         isVisible = false
-        stopPolling()
+        preflightTask?.cancel()
+        preflightTask = nil
         stopDoneResetTimer()
+        stopErrorResetTimer()
         stopDeleteRepeat()
-        stopVolumeUpdates()
-        updateThinkingOrb()
 
-        // Keep the request alive only when this extension is intentionally waking Stet.
-        if !isWakingMainApp,
-            let session = SharedDictationManager.shared.getSession(),
-            session.sessionId == pendingSessionId
-        {
-            switch session.state {
-            case .requestStart, .launching, .warming, .recording:
-                cancelOurSession()
-            default:
-                break
-            }
+        if let sessionId = activeSessionId {
+            activeSessionId = nil
+            coordinator.cancelRecording(sessionId: sessionId)
+        } else {
+            webAudioCapture.stop()
+        }
+
+        if buttonState != .idle {
+            buttonState = .idle
+            latestVolume = 0
+            updateActionButton()
+        } else {
+            updateThinkingOrb()
         }
     }
+
+    deinit {
+        eventsTask?.cancel()
+        preflightTask?.cancel()
+        webAudioCapture.teardown()
+    }
+
+    // MARK: - View Setup
 
     private func configureKeyboardHeight() {
         let heightConstraint = view.heightAnchor.constraint(equalToConstant: Layout.keyboardHeight)
@@ -285,42 +322,109 @@ final class KeyboardViewController: UIInputViewController {
         ])
     }
 
-    private func updateActionButton() {
-        actionButton.isEnabled = true
-        actionButton.isUserInteractionEnabled = buttonState != .processing
-
-        switch buttonState {
-        case .idle:
-            actionButton.accessibilityLabel = "Start Dictation"
-            actionButton.accessibilityValue = nil
-            stopVolumeUpdates()
-            latestVolume = 0
-
-        case .pending:
-            actionButton.accessibilityLabel = "Cancel Dictation"
-            actionButton.accessibilityValue = "Starting"
-            stopVolumeUpdates()
-            latestVolume = 0
-
-        case .recording:
-            actionButton.accessibilityLabel = "Stop Dictation"
-            actionButton.accessibilityValue = "Recording"
-            startVolumeUpdates()
-
-        case .processing:
-            actionButton.accessibilityLabel = "Processing Dictation"
-            actionButton.accessibilityValue = "Thinking"
-            stopVolumeUpdates()
-
-        case .done:
-            actionButton.accessibilityLabel = "Dictation Complete"
-            actionButton.accessibilityValue = "Done"
-            stopVolumeUpdates()
-            latestVolume = 0
+    private func configureStatusBanner() {
+        var configuration = UIButton.Configuration.tinted()
+        configuration.cornerStyle = .capsule
+        configuration.baseBackgroundColor = .secondarySystemFill
+        configuration.baseForegroundColor = .label
+        configuration.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 12, bottom: 5, trailing: 12)
+        configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+            var updated = attributes
+            updated.font = .preferredFont(forTextStyle: .caption1)
+            return updated
         }
 
-        updateThinkingOrb()
+        statusBannerButton.configuration = configuration
+        statusBannerButton.translatesAutoresizingMaskIntoConstraints = false
+        statusBannerButton.isHidden = true
+        statusBannerButton.addTarget(self, action: #selector(handleStatusBannerTap), for: .touchUpInside)
+        view.addSubview(statusBannerButton)
+
+        NSLayoutConstraint.activate([
+            statusBannerButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
+            statusBannerButton.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
+            statusBannerButton.leadingAnchor.constraint(
+                greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor,
+                constant: 16
+            ),
+            statusBannerButton.trailingAnchor.constraint(
+                lessThanOrEqualTo: view.safeAreaLayoutGuide.trailingAnchor,
+                constant: -16
+            ),
+        ])
     }
+
+    // MARK: - Coordinator Lifecycle
+
+    private func startCoordinatorEvents() {
+        guard eventsTask == nil else { return }
+        let events = coordinator.events
+        eventsTask = Task { @MainActor [weak self] in
+            for await event in events {
+                guard !Task.isCancelled else { break }
+                self?.handle(event)
+            }
+        }
+        coordinator.start()
+    }
+
+    private func handle(_ event: DictationCoordinatorEvent) {
+        switch event {
+        case .loading:
+            break
+
+        case .ready:
+            if activeSessionId == nil, buttonState != .done, buttonState != .error {
+                publishState(.idle)
+            }
+
+        case .starting(let sessionId):
+            guard sessionId == activeSessionId else { return }
+            hideStatusBanner()
+            publishState(.starting)
+
+        case .recording(let sessionId):
+            guard sessionId == activeSessionId else { return }
+            hideStatusBanner()
+            publishState(.recording)
+
+        case .transcribing(let sessionId), .rewriting(let sessionId):
+            guard sessionId == activeSessionId else { return }
+            publishState(.processing)
+
+        case .partialTranscript:
+            break
+
+        case .completed(let sessionId, let text, _):
+            guard sessionId == activeSessionId else { return }
+            activeSessionId = nil
+            latestVolume = 0
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            KeyboardDiagnosticLog.record("kbd_completed session=\(sessionId.prefix(8)) chars=\(trimmed.count)")
+            if !trimmed.isEmpty {
+                textDocumentProxy.insertText(trimmed)
+                notificationFeedback.notificationOccurred(.success)
+                showDoneConfirmation()
+            } else {
+                publishState(.idle)
+            }
+
+        case .failed(let sessionId, let message):
+            KeyboardDiagnosticLog.record(
+                "kbd_failed session=\(sessionId?.prefix(8) ?? "none") message=\(message)"
+            )
+            if let sessionId, sessionId != activeSessionId {
+                return
+            }
+            if activeSessionId != nil {
+                activeSessionId = nil
+                latestVolume = 0
+                showErrorBanner(message: message, action: inferredAction(for: message))
+            }
+        }
+    }
+
+    // MARK: - Actions
 
     @objc private func handleActionPressDown() {
         guard buttonState != .processing else { return }
@@ -337,20 +441,32 @@ final class KeyboardViewController: UIInputViewController {
 
     @objc private func handleActionButton() {
         switch buttonState {
-        case .idle, .done:
+        case .idle, .done, .error:
             stopDoneResetTimer()
-            handleMicDown()
-        case .pending:
-            cancelOurSession()
-            publishState(.idle)
+            stopErrorResetTimer()
+            hideStatusBanner()
+            beginDirectDictation()
+
+        case .starting:
+            cancelActiveDictation()
+
         case .recording:
-            handleMicUp()
+            stopActiveDictation()
+
         case .processing:
             return
         }
 
         impactFeedback.impactOccurred()
         impactFeedback.prepare()
+    }
+
+    @objc private func handleStatusBannerTap() {
+        guard let action = activeStatusAction else {
+            hideStatusBanner()
+            return
+        }
+        openContainingApp(url: action.url)
     }
 
     @objc private func handleNextKeyboard(_ sender: UIButton, event: UIEvent) {
@@ -387,110 +503,141 @@ final class KeyboardViewController: UIInputViewController {
         textDocumentProxy.insertText("\n")
     }
 
-    private func handleMicDown() {
-        let sessionId = UUID().uuidString
-        guard SharedDictationManager.shared.beginKeyboardSession(sessionId: sessionId) else {
-            pendingSessionId = nil
-            publishState(.idle)
+    // MARK: - Direct In-Keyboard Dictation Flow
+
+    private func beginDirectDictation() {
+        KeyboardDiagnosticLog.record(
+            "kbd_tap_start full_access=\(hasFullAccess) mic_perm=\(AVAudioApplication.shared.recordPermission.rawValue)"
+        )
+        guard hasFullAccess else {
+            showErrorBanner(message: "Enable Allow Full Access in iOS Settings", action: nil)
             return
         }
 
-        pendingSessionId = sessionId
-        SharedDictationManager.shared.updateVolume(0)
-
-        // A live main app will observe the shared request; otherwise wake it explicitly.
-        if !SharedDictationManager.shared.mainAppAlive(within: 0.6) {
-            isWakingMainApp = openMainApp(sessionId: sessionId)
+        guard AVAudioApplication.shared.recordPermission == .granted else {
+            showErrorBanner(message: "Tap to allow Microphone in Stet", action: .openStetSetup)
+            return
         }
 
-        publishState(.pending)
-    }
+        speechSettingsStore.reloadFromDefaults()
+        rewriteSettingsStore.reloadFromDefaults()
 
-    private func handleMicUp() {
-        guard let sessionId = pendingSessionId else { return }
-        let manager = SharedDictationManager.shared
-        let didRequestStop = manager.transitionState(
-            for: sessionId,
-            from: [.requestStart, .launching, .warming, .recording],
-            to: .requestStop
-        )
-        if !didRequestStop {
-            guard let session = manager.getSession(),
-                session.sessionId == sessionId,
-                [.requestStop, .transcribing, .ready].contains(session.state)
-            else {
-                cleanupSession(sessionId: sessionId)
-                publishState(.idle)
+        let sessionId = UUID().uuidString
+        activeSessionId = sessionId
+        latestVolume = 0
+        publishState(.starting)
+
+        preflightTask?.cancel()
+        preflightTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.preflightTask = nil }
+
+            if case .failed = self.coordinator.phase {
+                self.coordinator.recoverAudioSession()
+            }
+
+            let isReady = await self.waitForCoordinatorIdle(timeoutSeconds: 6.0)
+            guard !Task.isCancelled, self.activeSessionId == sessionId else { return }
+            guard isReady else {
+                self.activeSessionId = nil
+                let message: String
+                if case .failed(let failureMessage) = self.coordinator.phase {
+                    message = failureMessage
+                } else {
+                    message = "Speech recognition is not ready. Try again."
+                }
+                KeyboardDiagnosticLog.record("kbd_preflight_not_ready message=\(message)")
+                self.showErrorBanner(message: message, action: self.inferredAction(for: message))
                 return
             }
-        }
 
-        publishState(.processing)
+            self.coordinator.startRecording(sessionId: sessionId)
+        }
     }
 
-    private func openMainApp(sessionId: String) -> Bool {
-        let urlString = "stetmobile://dictate?session_id=\(sessionId)"
-        guard let url = URL(string: urlString) else { return false }
+    private func stopActiveDictation() {
+        guard let sessionId = activeSessionId else { return }
+        publishState(.processing)
+        coordinator.stopRecording(sessionId: sessionId)
+    }
 
-        var responder: UIResponder? = self
-        while let current = responder {
-            if let application = current as? UIApplication {
-                application.open(url, options: [:]) { [weak self] didOpen in
-                    if !didOpen {
-                        self?.isWakingMainApp = false
-                    }
-                }
+    private func cancelActiveDictation() {
+        preflightTask?.cancel()
+        preflightTask = nil
+        if let sessionId = activeSessionId {
+            activeSessionId = nil
+            coordinator.cancelRecording(sessionId: sessionId)
+        } else {
+            webAudioCapture.stop()
+        }
+        latestVolume = 0
+        publishState(.idle)
+    }
+
+    private func waitForCoordinatorIdle(timeoutSeconds: Double) async -> Bool {
+        let deadline = ContinuousClock.now + .seconds(timeoutSeconds)
+        while !Task.isCancelled {
+            switch coordinator.phase {
+            case .idle:
                 return true
+            case .failed:
+                return false
+            case .inactive, .loading, .starting, .recording, .transcribing, .rewriting:
+                if ContinuousClock.now >= deadline {
+                    return false
+                }
+                try? await Task.sleep(for: .milliseconds(30))
             }
-            responder = current.next
         }
         return false
     }
 
-    private func startPolling() {
-        guard pollTimer == nil else { return }
-        tick()
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
-            self?.tick()
+    // MARK: - UI State & Banners
+
+    private func publishState(_ state: KeyboardButtonState) {
+        guard buttonState != state else {
+            updateThinkingOrb()
+            return
         }
+        buttonState = state
+        updateActionButton()
     }
 
-    private func stopPolling() {
-        pollTimer?.invalidate()
-        pollTimer = nil
-    }
+    private func updateActionButton() {
+        actionButton.isEnabled = true
+        actionButton.isUserInteractionEnabled = buttonState != .processing
 
-    private func startVolumeUpdates() {
-        guard volumeSampleTimer == nil else { return }
+        switch buttonState {
+        case .idle:
+            actionButton.accessibilityLabel = "Start Dictation"
+            actionButton.accessibilityValue = nil
+            latestVolume = 0
 
-        latestVolume = Double(SharedDictationManager.shared.readVolume())
+        case .starting:
+            actionButton.accessibilityLabel = "Cancel Dictation"
+            actionButton.accessibilityValue = "Starting"
+            latestVolume = 0
+
+        case .recording:
+            actionButton.accessibilityLabel = "Stop Dictation"
+            actionButton.accessibilityValue = "Recording"
+
+        case .processing:
+            actionButton.accessibilityLabel = "Processing Dictation"
+            actionButton.accessibilityValue = "Thinking"
+
+        case .done:
+            actionButton.accessibilityLabel = "Dictation Complete"
+            actionButton.accessibilityValue = "Done"
+            latestVolume = 0
+
+        case .error:
+            actionButton.accessibilityLabel = "Retry Dictation"
+            actionButton.accessibilityValue = "Error"
+            latestVolume = 0
+        }
+
         updateThinkingOrb()
-
-        let sampleTimer = DispatchSource.makeTimerSource(
-            flags: [],
-            queue: DispatchQueue(label: "com.stet.keyboard.thinkingOrb", qos: .userInitiated)
-        )
-        sampleTimer.schedule(
-            deadline: .now(),
-            repeating: .milliseconds(60),
-            leeway: .milliseconds(10)
-        )
-        sampleTimer.setEventHandler { [weak self] in
-            let level = Double(SharedDictationManager.shared.readVolume())
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.buttonState == .recording else { return }
-                self.latestVolume = level
-                self.updateThinkingOrb()
-            }
-        }
-        volumeSampleTimer = sampleTimer
-        sampleTimer.activate()
-    }
-
-    private func stopVolumeUpdates() {
-        volumeSampleTimer?.setEventHandler {}
-        volumeSampleTimer?.cancel()
-        volumeSampleTimer = nil
     }
 
     private func updateThinkingOrb() {
@@ -500,7 +647,7 @@ final class KeyboardViewController: UIInputViewController {
         case .idle:
             orbMode = .idle
             orbLevel = nil
-        case .pending:
+        case .starting:
             orbMode = .searching
             orbLevel = nil
         case .recording:
@@ -512,92 +659,12 @@ final class KeyboardViewController: UIInputViewController {
         case .done:
             orbMode = .done
             orbLevel = nil
+        case .error:
+            orbMode = .error
+            orbLevel = nil
         }
 
         thinkingOrbView.configure(mode: orbMode, level: orbLevel, isActive: isVisible)
-    }
-
-    private func tick() {
-        guard let pendingSessionId else {
-            if buttonState != .done {
-                publishState(.idle)
-            }
-            return
-        }
-
-        guard let session = SharedDictationManager.shared.getSession(),
-            session.sessionId == pendingSessionId,
-            session.origin != .app
-        else {
-            cleanupSession(sessionId: pendingSessionId)
-            publishState(.idle)
-            return
-        }
-
-        switch session.state {
-        case .idle:
-            cleanupSession(sessionId: session.sessionId)
-            publishState(.idle)
-
-        case .requestStart, .launching, .warming:
-            handleTimeoutCheck(
-                for: session.sessionId,
-                expectedStates: [.requestStart, .launching, .warming],
-                requireAppDead: true,
-                activeButtonState: .pending
-            )
-
-        case .recording:
-            publishState(.recording)
-
-        case .requestStop, .transcribing:
-            handleTimeoutCheck(
-                for: session.sessionId,
-                expectedStates: [.requestStop, .transcribing],
-                requireAppDead: false,
-                activeButtonState: .processing
-            )
-
-        case .ready:
-            handleReadySession(session)
-
-        case .inserted, .cancelled, .failed, .timeout:
-            cleanupSession(sessionId: session.sessionId)
-            publishState(.idle)
-        }
-    }
-
-    private func handleTimeoutCheck(
-        for sessionId: String,
-        expectedStates: [DictationState],
-        requireAppDead: Bool,
-        activeButtonState: KeyboardButtonState
-    ) {
-        switch SharedDictationManager.shared.resolveStaleSessionIfNeeded(
-            for: sessionId,
-            expectedStates: expectedStates,
-            requireAppDead: requireAppDead
-        ) {
-        case .stillFresh:
-            publishState(activeButtonState)
-        case .cancelled, .inactive:
-            cleanupSession(sessionId: sessionId)
-            publishState(.idle)
-        case .alreadyReady(let readySession):
-            handleReadySession(readySession)
-        }
-    }
-
-    private func handleReadySession(_ session: DictationSession) {
-        var insertedNonEmpty = false
-        if session.sessionId != lastProcessedSessionId {
-            insertedNonEmpty = insertTranscription(session)
-        }
-        if insertedNonEmpty {
-            showDoneConfirmation()
-        } else {
-            publishState(.idle)
-        }
     }
 
     private func showDoneConfirmation() {
@@ -614,62 +681,57 @@ final class KeyboardViewController: UIInputViewController {
         doneResetTimer = nil
     }
 
-    private func isActiveState(_ state: DictationState) -> Bool {
-        switch state {
-        case .requestStart, .launching, .warming, .recording, .requestStop, .transcribing, .ready:
-            return true
-        default:
-            return false
+    private func showErrorBanner(message: String, action: KeyboardSetupAction?) {
+        stopErrorResetTimer()
+        activeStatusAction = action
+        var configuration = statusBannerButton.configuration ?? .tinted()
+        configuration.title = message
+        configuration.image = action != nil ? UIImage(systemName: "arrow.up.forward.app") : nil
+        configuration.imagePlacement = .trailing
+        configuration.imagePadding = 6
+        statusBannerButton.configuration = configuration
+        statusBannerButton.isHidden = false
+        notificationFeedback.notificationOccurred(.error)
+        publishState(.error)
+
+        let autoHideDelay: TimeInterval = action == nil ? 3.5 : 8.0
+        errorResetTimer = Timer.scheduledTimer(withTimeInterval: autoHideDelay, repeats: false) { [weak self] _ in
+            guard let self, self.buttonState == .error else { return }
+            self.hideStatusBanner()
+            self.publishState(.idle)
         }
     }
 
-    private func publishState(_ state: KeyboardButtonState) {
-        guard buttonState != state else {
-            if state == .recording {
-                startVolumeUpdates()
+    private func hideStatusBanner() {
+        activeStatusAction = nil
+        statusBannerButton.isHidden = true
+    }
+
+    private func stopErrorResetTimer() {
+        errorResetTimer?.invalidate()
+        errorResetTimer = nil
+    }
+
+    private func inferredAction(for message: String) -> KeyboardSetupAction? {
+        let lower = message.lowercased()
+        if lower.contains("microphone") || lower.contains("permission") || lower.contains("allow speech") {
+            return .openStetSetup
+        }
+        if lower.contains("model") || lower.contains("language") {
+            return .openStetSettings
+        }
+        return nil
+    }
+
+    private func openContainingApp(url: URL) {
+        var responder: UIResponder? = self
+        while let current = responder {
+            if let application = current as? UIApplication {
+                application.open(url, options: [:], completionHandler: nil)
+                return
             }
-            return
+            responder = current.next
         }
-        buttonState = state
-        updateActionButton()
-    }
-
-    @discardableResult
-    private func insertTranscription(_ session: DictationSession) -> Bool {
-        guard pendingSessionId == session.sessionId else { return false }
-        guard
-            SharedDictationManager.shared.transitionState(
-                for: session.sessionId,
-                from: [.ready],
-                to: .inserted
-            )
-        else { return false }
-
-        let insertedNonEmpty = !session.finalText.isEmpty
-        if insertedNonEmpty {
-            textDocumentProxy.insertText(session.finalText)
-            notificationFeedback.notificationOccurred(.success)
-        }
-        lastProcessedSessionId = session.sessionId
-        cleanupSession(sessionId: session.sessionId)
-        return insertedNonEmpty
-    }
-
-    private func cancelOurSession() {
-        guard let sessionId = pendingSessionId else { return }
-        _ = SharedDictationManager.shared.transitionState(
-            for: sessionId,
-            from: [.requestStart, .launching, .warming, .recording, .requestStop, .transcribing],
-            to: .cancelled
-        )
-        cleanupSession(sessionId: sessionId)
-    }
-
-    private func cleanupSession(sessionId: String) {
-        if pendingSessionId == sessionId {
-            pendingSessionId = nil
-        }
-        SharedDictationManager.shared.updateVolume(0)
-        SharedDictationManager.shared.clearPendingKeyboardSessionId(ifMatching: sessionId)
+        extensionContext?.open(url, completionHandler: nil)
     }
 }

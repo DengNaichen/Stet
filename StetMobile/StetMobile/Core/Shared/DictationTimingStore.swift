@@ -9,7 +9,7 @@ nonisolated struct DictationRoutingTelemetry: Equatable, Sendable {
     let analyzerPrepareMs: Int?
 }
 
-struct DictationTimingRecord: Equatable, Sendable, Identifiable {
+struct DictationTimingRecord: Codable, Equatable, Sendable, Identifiable {
     let id: String
     let recordedAt: Date
     let audioDurationMs: Int?
@@ -91,17 +91,33 @@ final class DictationTimingStore: ObservableObject {
         category: "DictationTiming"
     )
     private let logFileURL: URL?
+    private let recentFileURL: URL?
 
-    init(logFileURL: URL? = nil) {
+    init(logFileURL: URL? = nil, recentFileURL: URL? = nil) {
         self.logFileURL = logFileURL ?? Self.defaultLogFileURL()
+        self.recentFileURL = recentFileURL ?? Self.defaultRecentFileURL()
+        reloadFromDisk()
+    }
+
+    func reloadFromDisk() {
+        guard let recentFileURL,
+            let data = try? Data(contentsOf: recentFileURL),
+            let decoded = try? JSONDecoder().decode([DictationTimingRecord].self, from: data)
+        else { return }
+        let trimmed = Array(decoded.prefix(maxRecords))
+        recent = trimmed
+        latest = trimmed.first
     }
 
     func record(_ entry: DictationTimingRecord) {
-        latest = entry
+        reloadFromDisk()
+        recent.removeAll { $0.id == entry.id }
         recent.insert(entry, at: 0)
         if recent.count > maxRecords {
             recent.removeLast(recent.count - maxRecords)
         }
+        latest = recent.first
+        saveRecentToDisk()
 
         let line = "[StetTiming] \(entry.summaryLine)"
         logger.notice("\(line, privacy: .public)")
@@ -112,6 +128,16 @@ final class DictationTimingStore: ObservableObject {
     func clearHistory() {
         latest = nil
         recent = []
+        if let recentFileURL {
+            try? FileManager.default.removeItem(at: recentFileURL)
+        }
+    }
+
+    private func saveRecentToDisk() {
+        guard let recentFileURL, let data = try? JSONEncoder().encode(recent) else { return }
+        let directory = recentFileURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? data.write(to: recentFileURL, options: .atomic)
     }
 
     private func appendToDisk(line: String) {
@@ -129,8 +155,16 @@ final class DictationTimingStore: ObservableObject {
         }
     }
 
+    private static func defaultBaseDirectoryURL() -> URL? {
+        StetMobileAppGroup.containerURL
+            ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+    }
+
     private static func defaultLogFileURL() -> URL? {
-        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("dictation-timing.log")
+        defaultBaseDirectoryURL()?.appendingPathComponent("dictation-timing.log")
+    }
+
+    private static func defaultRecentFileURL() -> URL? {
+        defaultBaseDirectoryURL()?.appendingPathComponent("dictation-timings.json")
     }
 }

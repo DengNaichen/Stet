@@ -11,38 +11,33 @@ final class AppViewModel: ObservableObject {
         case settings
     }
 
-    enum ExternalDictationFlow: Equatable {
-        case none
-        case capturing
-        case returnGuide
-    }
-
     @Published var selectedTab: Tab = .dictation
-    @Published private(set) var externalDictationFlow: ExternalDictationFlow = .none
 
     private let dictationViewModel: SenseVoiceViewModel
-    private var completionObserver: AnyCancellable?
+    private let requestSpeechAuthorization: () -> Void
 
-    init(dictationViewModel: SenseVoiceViewModel) {
+    init(
+        dictationViewModel: SenseVoiceViewModel,
+        requestSpeechAuthorization: @escaping () -> Void = SpeechRecognitionAuthorizationHelper.requestIfNotDetermined
+    ) {
         self.dictationViewModel = dictationViewModel
-        completionObserver = dictationViewModel.$completedSessionId
-            .compactMap { $0 }
-            .sink { [weak self] _ in
-                guard self?.externalDictationFlow == .capturing else { return }
-                self?.externalDictationFlow = .returnGuide
-            }
+        self.requestSpeechAuthorization = requestSpeechAuthorization
     }
 
     @discardableResult
     func handleIncomingURL(_ url: URL) -> Bool {
-        guard url.scheme == "stetmobile", url.host == "dictate" else { return false }
-        selectedTab = .dictation
-        externalDictationFlow = .capturing
-        dictationViewModel.synchronizeExternalRequest()
-        return true
-    }
-
-    func dismissExternalGuide() {
-        externalDictationFlow = .none
+        guard url.scheme == "stetmobile" else { return false }
+        switch url.host {
+        case "settings":
+            selectedTab = .settings
+            return true
+        case "setup", "dictate":
+            selectedTab = .dictation
+            requestSpeechAuthorization()
+            dictationViewModel.ensureMicAlive()
+            return true
+        default:
+            return false
+        }
     }
 }

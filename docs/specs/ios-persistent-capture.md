@@ -160,11 +160,9 @@
 
 ## 与当前实现的已知差异（非规范，供评审）
 
-相关实现如下。
+本 spec 描述的“主 App 后台常驻麦克风与 Live Activity”方案已由键盘内直录架构替代，当前实现状态如下：
 
-- 生产组合使用内置麦克风优先策略。帧门、音频格式和分析会话分别由 [ASRAudioCapture](../../Packages/StetEngine/Sources/StetASR/ASRAudioCapture.swift) 与 [AppleSpeechDictationEngine](../../StetMobile/StetMobile/Core/Dictation/AppleSpeechDictationEngine.swift) 管理。
-- [SpeechRecognitionSettingsStore](../../StetMobile/StetMobile/Core/Settings/SpeechRecognitionSettingsStore.swift) 管理语言模型。模型就绪后，[StetMobileApp](../../StetMobile/StetMobile/App/StetMobileApp.swift) 可重新准备听写。
-- 麦克风用途说明见 [StetMobile 项目配置](../../StetMobile/StetMobile.xcodeproj/project.pbxproj) 的 `INFOPLIST_KEY_NSMicrophoneUsageDescription`。
-- [DictationSessionCoordinator](../../StetMobile/StetMobile/Core/Dictation/DictationSessionCoordinator.swift) 负责启动、音频中断结束和媒体服务重置。
-- Live Activity 的复用、去重与结束见 [MicrophoneLiveActivityManager](../../StetMobile/StetMobile/Core/LiveActivity/MicrophoneLiveActivityManager.swift)，显示内容见 [StetMicrophoneLiveActivityWidget](../../StetMobile/StetLiveActivity/StetMicrophoneLiveActivityWidget.swift)；触发点在 [SenseVoiceViewModel](../../StetMobile/StetMobile/Features/Dictation/ViewModels/SenseVoiceViewModel.swift) 的 `.ready` 与 `.failed` 分支。`SenseVoice` 只是遗留类型名，不代表 SenseVoice 引擎仍在。
-- 旧 010 的 AirPods 两分钟、真机路由变化等成功标准从未在真机验收，当前只有单元测试覆盖策略、帧门与恢复合并。
+- 键盘扩展不再依赖主 App 后台常驻录音，而是通过 [WebAudioCapture](../../StetMobile/StetMobile/Core/Shared/WebAudioCapture.swift) 在键盘内按需采集音频；主 App 听写页使用 [OnDemandASRAudioCapture](../../StetMobile/StetMobile/Core/Dictation/OnDemandASRAudioCapture.swift)，仅在录音期间启用内置麦克风优先策略（底层硬件实现仍位于 [ASRAudioCapture](../../Packages/StetEngine/Sources/StetASR/ASRAudioCapture.swift)），停止后立即释放音频会话。
+- [AppleSpeechDictationEngine](../../StetMobile/StetMobile/Core/Shared/AppleSpeechDictationEngine.swift)、[SpeechRecognitionSettingsStore](../../StetMobile/StetMobile/Core/Shared/SpeechRecognitionSettingsStore.swift) 与 [DictationSessionCoordinator](../../StetMobile/StetMobile/Core/Shared/DictationSessionCoordinator.swift) 移至共享目录供主 App（[StetMobileApp](../../StetMobile/StetMobile/App/StetMobileApp.swift)）与键盘扩展共用。
+- 麦克风用途说明见 [StetMobile 项目配置](../../StetMobile/StetMobile.xcodeproj/project.pbxproj) 的 `INFOPLIST_KEY_NSMicrophoneUsageDescription` 与 [StetKeyboard Info.plist](../../StetMobile/StetKeyboard/Info.plist)。
+- `UIBackgroundModes: audio` 与 `StetLiveActivity` 扩展已移除；[SenseVoiceViewModel](../../StetMobile/StetMobile/Features/Dictation/ViewModels/SenseVoiceViewModel.swift) 不再启动或维护 Live Activity。

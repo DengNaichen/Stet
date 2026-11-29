@@ -499,8 +499,9 @@ nonisolated final class CoreMLSpokenLanguageIdentifier: SpokenLanguageIdentifyin
             throw IdentifierError.modelUnavailable
         }
 
+        try Task.checkCancellation()
         // Run feature extraction and synchronous Core ML CPU inference strictly off MainActor.
-        return try await Task.detached(priority: .userInitiated) { [fbank] in
+        let worker = Task.detached(priority: .userInitiated) { [fbank] in
             try Task.checkCancellation()
 
             let t0 = ContinuousClock.now
@@ -526,6 +527,7 @@ nonisolated final class CoreMLSpokenLanguageIdentifier: SpokenLanguageIdentifyin
             let provider = try MLDictionaryFeatureProvider(dictionary: [
                 "mel_features": MLFeatureValue(multiArray: inputArray)
             ])
+            try Task.checkCancellation()
             let output = try loadedModel.model.prediction(from: provider)
             let t2 = ContinuousClock.now
 
@@ -546,7 +548,12 @@ nonisolated final class CoreMLSpokenLanguageIdentifier: SpokenLanguageIdentifyin
                 fbankMs: Self.milliseconds(t1 - t0),
                 inferenceMs: Self.milliseconds(t2 - t1)
             )
-        }.value
+        }
+        return try await withTaskCancellationHandler {
+            try await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
     }
 
     private func loadModelIfAvailable() async -> LoadedModel? {
@@ -629,7 +636,11 @@ nonisolated final class CoreMLSpokenLanguageIdentifier: SpokenLanguageIdentifyin
 
     static func defaultModelURL() -> URL? {
         let fm = FileManager.default
-        if let dir = compiledModelDirectory(fileManager: fm) {
+        let directories = [
+            StetMobileAppGroup.containerURL?.appendingPathComponent("Models/LID", isDirectory: true),
+            compiledModelDirectory(fileManager: fm),
+        ].compactMap { $0 }
+        for dir in directories {
             let compiled = dir.appendingPathComponent(defaultModelFileName, isDirectory: true)
             if fm.fileExists(atPath: compiled.path) { return compiled }
             let package = dir.appendingPathComponent(defaultPackageFileName, isDirectory: true)
