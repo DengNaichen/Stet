@@ -74,7 +74,7 @@ struct RewriteSettingsView: View {
     @ViewBuilder
     private var speechSummaryView: some View {
         HStack(spacing: 6) {
-            Text(viewModel.selectedLanguage.shortLabel)
+            Text(viewModel.languageSummaryLabel)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)

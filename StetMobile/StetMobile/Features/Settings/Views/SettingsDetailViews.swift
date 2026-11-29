@@ -10,19 +10,6 @@ struct SpeechSettingsDetailView: View {
             Section {
                 Picker(
                     selection: Binding(
-                        get: { viewModel.selectedBackend },
-                        set: { viewModel.selectedBackend = $0 }
-                    )
-                ) {
-                    ForEach(AppleSpeechTranscriberBackend.allCases) { backend in
-                        Text(backend.displayName).tag(backend)
-                    }
-                } label: {
-                    SettingsRowLabel("Engine", systemImage: "cpu")
-                }
-
-                Picker(
-                    selection: Binding(
                         get: { viewModel.selectedLanguage },
                         set: { viewModel.selectedLanguage = $0 }
                     )
@@ -34,10 +21,23 @@ struct SpeechSettingsDetailView: View {
                     SettingsRowLabel("Language", systemImage: "globe")
                 }
 
+                if viewModel.canConfigureAutoDetectEnglish {
+                    Toggle(
+                        isOn: Binding(
+                            get: { viewModel.autoDetectEnglishEnabled },
+                            set: { viewModel.autoDetectEnglishEnabled = $0 }
+                        )
+                    ) {
+                        SettingsRowLabel("Auto-Detect English", systemImage: "character.bubble")
+                    }
+                }
+
                 HStack(spacing: 12) {
                     SettingsRowLabel("Speech Model", systemImage: "waveform")
                     Spacer()
-                    speechAssetTrailingView
+                    speechAssetTrailingView(for: viewModel.speechAssetStatus) {
+                        Task { await viewModel.downloadSpeechAsset() }
+                    }
                 }
 
                 if case .failed(let message) = viewModel.speechAssetStatus {
@@ -45,10 +45,23 @@ struct SpeechSettingsDetailView: View {
                         .font(.footnote)
                         .foregroundStyle(.red)
                 }
+                if let secondaryStatus = viewModel.secondarySpeechAssetStatus {
+                    HStack(spacing: 12) {
+                        SettingsRowLabel("English Speech Model", systemImage: "waveform")
+                        Spacer()
+                        speechAssetTrailingView(for: secondaryStatus) {
+                            Task { await viewModel.downloadSecondarySpeechAsset() }
+                        }
+                    }
+
+                    if case .failed(let message) = secondaryStatus {
+                        Text(message)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                    }
+                }
             } header: {
                 Text("On-Device Speech")
-            } footer: {
-                Text(viewModel.selectedBackend.subtitle)
             }
         }
         .navigationTitle("Speech")
@@ -59,8 +72,10 @@ struct SpeechSettingsDetailView: View {
     }
 
     @ViewBuilder
-    private var speechAssetTrailingView: some View {
-        switch viewModel.speechAssetStatus {
+    private func speechAssetTrailingView(
+        for status: AppleSpeechAssetStatus, download: @escaping () -> Void
+    ) -> some View {
+        switch status {
         case .checking:
             HStack(spacing: 6) {
                 ProgressView()
@@ -81,13 +96,11 @@ struct SpeechSettingsDetailView: View {
             }
 
         case .available:
-            Button("Download") {
-                Task { await viewModel.downloadSpeechAsset() }
-            }
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.capsule)
-            .controlSize(.small)
-            .tint(.primary)
+            Button("Download", action: download)
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
+                .tint(.primary)
 
         case .downloading:
             HStack(spacing: 6) {
@@ -104,12 +117,10 @@ struct SpeechSettingsDetailView: View {
                 .foregroundStyle(.secondary)
 
         case .failed:
-            Button("Retry") {
-                Task { await viewModel.downloadSpeechAsset() }
-            }
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.capsule)
-            .controlSize(.small)
+            Button("Retry", action: download)
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
         }
     }
 }

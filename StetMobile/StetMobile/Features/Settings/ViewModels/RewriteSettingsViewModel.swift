@@ -97,17 +97,39 @@ final class RewriteSettingsViewModel: ObservableObject {
         set {
             guard speechSettingsStore.selectedLanguage != newValue else { return }
             speechSettingsStore.selectedLanguage = newValue
+            if !newValue.supportsAutoDetectEnglish {
+                speechSettingsStore.secondaryLanguage = nil
+            }
             Task { await refreshSpeechAssetStatus() }
         }
     }
 
-    var selectedBackend: AppleSpeechTranscriberBackend {
-        get { speechSettingsStore.selectedBackend }
+    var autoDetectEnglishEnabled: Bool {
+        get {
+            speechSettingsStore.selectedLanguage.supportsAutoDetectEnglish
+                && speechSettingsStore.secondaryLanguage == .englishUS
+        }
         set {
-            guard speechSettingsStore.selectedBackend != newValue else { return }
-            speechSettingsStore.selectedBackend = newValue
+            guard speechSettingsStore.selectedLanguage.supportsAutoDetectEnglish else {
+                speechSettingsStore.secondaryLanguage = nil
+                return
+            }
+            let target: SpeechRecognitionLanguage? = newValue ? .englishUS : nil
+            guard speechSettingsStore.secondaryLanguage != target else { return }
+            speechSettingsStore.secondaryLanguage = target
             Task { await refreshSpeechAssetStatus() }
         }
+    }
+
+    var canConfigureAutoDetectEnglish: Bool {
+        speechSettingsStore.selectedLanguage.supportsAutoDetectEnglish
+    }
+
+    var languageSummaryLabel: String {
+        if autoDetectEnglishEnabled {
+            return "\(selectedLanguage.shortLabel) · Auto EN"
+        }
+        return selectedLanguage.shortLabel
     }
 
     var rewriteSummary: String {
@@ -124,6 +146,10 @@ final class RewriteSettingsViewModel: ObservableObject {
         speechSettingsStore.assetStatus
     }
 
+    var secondarySpeechAssetStatus: AppleSpeechAssetStatus? {
+        speechSettingsStore.secondaryAssetStatus
+    }
+
     func refreshSpeechAssetStatus() async {
         await speechSettingsStore.refreshAssetStatus()
     }
@@ -131,6 +157,11 @@ final class RewriteSettingsViewModel: ObservableObject {
     func downloadSpeechAsset() async {
         try? await speechSettingsStore.downloadAssetIfNeeded()
         if speechSettingsStore.assetStatus.isInstalled { onSpeechAssetBecameReady?() }
+    }
+
+    func downloadSecondarySpeechAsset() async {
+        await speechSettingsStore.downloadSecondaryAssetIfNeeded()
+        await speechSettingsStore.refreshAssetStatus()
     }
 
     func refreshSyncedAPIKey() {

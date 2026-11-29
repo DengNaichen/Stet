@@ -519,7 +519,14 @@ struct SenseVoiceView: View {
         return Button {
             isShowingTimingHistory = true
         } label: {
-            VStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 8) {
+                if let summary = record.languageSummary {
+                    Text(summary)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.leading)
+                }
+
                 HStack(spacing: 10) {
                     timingMetric(
                         label: "Start",
@@ -527,12 +534,12 @@ struct SenseVoiceView: View {
                         dotColor: .orange
                     )
                     timingMetric(
-                        label: "Local",
+                        label: "Speech",
                         value: DictationTimingRecord.formatDuration(ms: record.localFinalizeMs),
                         dotColor: .blue
                     )
                     timingMetric(
-                        label: "Cloud",
+                        label: "Rewrite",
                         value: record.rewriteMs.map { DictationTimingRecord.formatDuration(ms: $0) } ?? "Off",
                         dotColor: .purple
                     )
@@ -568,7 +575,7 @@ struct SenseVoiceView: View {
             )
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Inspect dictation latency breakdown")
+        .accessibilityHint("Shows dictation stages and language details")
     }
 
     private func timingMetric(label: String, value: String, dotColor: Color) -> some View {
@@ -594,6 +601,10 @@ private struct DictationTimingHistorySheet: View {
     @ObservedObject var timingStore: DictationTimingStore
     @Environment(\.dismiss) private var dismiss
 
+    private func timingRow(_ title: String, ms: Int?, missing: String = "—") -> some View {
+        LabeledContent(title, value: ms.map { DictationTimingRecord.formatDuration(ms: $0) } ?? missing)
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -609,30 +620,30 @@ private struct DictationTimingHistorySheet: View {
                                     .foregroundStyle(.secondary)
                             }
                             Spacer()
-                            Text("Total Wait \(DictationTimingRecord.formatDuration(ms: record.totalWaitMs))")
+                            Text("Stop to result \(DictationTimingRecord.formatDuration(ms: record.totalWaitMs))")
                                 .font(.subheadline.monospacedDigit().weight(.semibold))
                         }
 
-                        HStack(spacing: 14) {
-                            Label(
-                                "Start \(DictationTimingRecord.formatDuration(ms: record.startMs))",
-                                systemImage: "play.fill"
-                            )
-                            .foregroundStyle(.orange)
+                        if let summary = record.languageSummary {
+                            Text(summary)
+                                .font(.subheadline)
+                        }
+                        if let reason = record.routingExplanation {
+                            Text(reason)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
 
-                            Label(
-                                "Local \(DictationTimingRecord.formatDuration(ms: record.localFinalizeMs))",
-                                systemImage: "waveform"
-                            )
-                            .foregroundStyle(.blue)
-
-                            Label(
-                                "Cloud \(record.rewriteMs.map { DictationTimingRecord.formatDuration(ms: $0) } ?? "Off")",
-                                systemImage: "sparkles"
-                            )
-                            .foregroundStyle(.purple)
+                        VStack(spacing: 5) {
+                            timingRow("Start recording", ms: record.startMs)
+                            timingRow("On-device language detection", ms: record.lidMs)
+                            timingRow("Prepare Apple Speech", ms: record.analyzerPrepareMs)
+                            timingRow("Finish Apple Speech", ms: record.analyzerFinalizeMs)
+                            timingRow("Stop to transcript", ms: record.localFinalizeMs)
+                            timingRow("Cloud rewrite", ms: record.rewriteMs, missing: "Off")
                         }
                         .font(.caption.monospacedDigit())
+                        .padding(.top, 4)
                     }
                     .padding(.vertical, 2)
                 }
@@ -661,5 +672,34 @@ private struct OrbPressButtonStyle: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.94 : 1.0)
             .animation(.spring(response: 0.25, dampingFraction: 1.0), value: configuration.isPressed)
+    }
+}
+
+private extension DictationTimingRecord {
+    var languageSummary: String? {
+        guard let routedLanguageCode else { return nil }
+        let detected =
+            detectedLanguageCode.flatMap { code in
+                guard SpeechRecognitionLanguage.detectableLanguageCodes.contains(code) else { return nil }
+                let name = Locale.current.localizedString(forLanguageCode: code) ?? code
+                return "\(name) (\(code))"
+            } ?? (lidMs == nil ? "—" : "Uncertain")
+        return "Detected \(detected) · Transcribed as \(routedLanguageCode)"
+    }
+
+    var routingExplanation: String? {
+        guard let routingReason, let reason = LanguageRoutingReason(rawValue: routingReason) else { return nil }
+        switch reason {
+        case .singleLanguageBypass, .sameIdentifierBypass: return "Primary language only"
+        case .legacyRecognizerFallback: return "Used legacy Apple Speech"
+        case .lidUnavailableFallback: return "Language model unavailable"
+        case .lidFailedFallback: return "Language detection failed"
+        case .lidTimeoutFallback, .wallClockDeadlineFallback: return "Language detection timed out"
+        case .insufficientSpeechFallback: return "Too little speech to identify the language"
+        case .lowCandidateMassFallback: return "Low confidence in the configured languages"
+        case .outsideRoutingPairFallback: return "No language match. Used the primary language."
+        case .earlyLockPrimary, .earlyLockSecondary: return "Language selected early"
+        case .finalPrimary, .finalSecondary: return nil
+        }
     }
 }

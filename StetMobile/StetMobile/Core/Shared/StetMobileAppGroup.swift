@@ -1,12 +1,12 @@
 import Foundation
 
-enum StetMobileAppGroup {
+nonisolated enum StetMobileAppGroup {
     static let identifier = "group.NaichengDeng.StetMobile"
 
     private static let migrationMarkerKey = "stetmobile.appGroupDefaultsMigrated.v1"
     private static let legacyKeysToMigrate: [String] = [
         "dictation.speechRecognitionLanguage",
-        "dictation.speechTranscriberBackend",
+        "dictation.speechSecondaryLanguage",
         "rewrite.enabled",
         "rewrite.provider",
         "rewrite.model",

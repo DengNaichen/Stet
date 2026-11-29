@@ -37,6 +37,7 @@ final class LegacySFSpeechDictationEngine: @MainActor ASREngine, MobileASREngine
     private let failureContinuation: AsyncStream<MobileASREngineFailure>.Continuation
 
     private var activeSession: ActiveSession?
+    private var lastCompletedSession: (id: String, locale: Locale)?
     private var isTornDown = false
 
     init(
@@ -105,6 +106,7 @@ final class LegacySFSpeechDictationEngine: @MainActor ASREngine, MobileASREngine
             id: sessionId,
             token: token,
             startedAt: startedAt,
+            locale: recognizer.locale,
             request: request,
             pcmFormat: pcmFormat
         )
@@ -126,6 +128,18 @@ final class LegacySFSpeechDictationEngine: @MainActor ASREngine, MobileASREngine
             discardActiveSession()
             throw error
         }
+    }
+
+    func routingTelemetry(for sessionId: String) -> DictationRoutingTelemetry? {
+        guard let session = lastCompletedSession, session.id == sessionId else { return nil }
+        return DictationRoutingTelemetry(
+            routedLanguageCode: session.locale.identifier(.bcp47),
+            detectedLanguageCode: nil,
+            routingReason: .legacyRecognizerFallback,
+            lidMs: nil,
+            analyzerPrepareMs: nil,
+            analyzerFinalizeMs: nil
+        )
     }
 
     func stop() {
@@ -152,6 +166,10 @@ final class LegacySFSpeechDictationEngine: @MainActor ASREngine, MobileASREngine
             KeyboardDiagnosticLog.record("sf_speech_finalize_timeout using_last_partial")
             self.completeSession(token: token, text: current.lastTranscript)
         }
+    }
+
+    func cancel() {
+        discardActiveSession()
     }
 
     func resetAudio() async throws {
@@ -243,6 +261,7 @@ final class LegacySFSpeechDictationEngine: @MainActor ASREngine, MobileASREngine
         session.task?.cancel()
         audioCapture.stop()
 
+        lastCompletedSession = (session.id, session.locale)
         let duration = Double(session.sampleCount) / ASRAudioFrame.sampleRate
         let wallDuration = ProcessInfo.processInfo.systemUptime - session.startedAt
         resultContinuation.yield(
@@ -283,6 +302,7 @@ final class LegacySFSpeechDictationEngine: @MainActor ASREngine, MobileASREngine
         let id: String
         let token: UUID
         let startedAt: TimeInterval
+        let locale: Locale
         let request: SFSpeechAudioBufferRecognitionRequest
         let pcmFormat: AVAudioFormat
         var task: SFSpeechRecognitionTask?
@@ -296,12 +316,14 @@ final class LegacySFSpeechDictationEngine: @MainActor ASREngine, MobileASREngine
             id: String,
             token: UUID,
             startedAt: TimeInterval,
+            locale: Locale,
             request: SFSpeechAudioBufferRecognitionRequest,
             pcmFormat: AVAudioFormat
         ) {
             self.id = id
             self.token = token
             self.startedAt = startedAt
+            self.locale = locale
             self.request = request
             self.pcmFormat = pcmFormat
         }

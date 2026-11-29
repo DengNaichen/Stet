@@ -239,7 +239,7 @@ final class DictationSessionCoordinator: DictationSessionCoordinating {
                 self.activeSessionId == sessionId,
                 !Task.isCancelled
             else {
-                self.engine.stop()
+                self.engine.cancel()
                 return
             }
 
@@ -280,7 +280,7 @@ final class DictationSessionCoordinator: DictationSessionCoordinating {
         rewriteTask?.cancel()
         rewriteGeneration = nil
         rewriteTask = nil
-        engine.stop()
+        engine.cancel()
         guard !isSettlingStart else { return }
         phase = .idle
         continuation.yield(.ready(engineName: engine.name))
@@ -504,7 +504,7 @@ final class DictationSessionCoordinator: DictationSessionCoordinating {
 
     private func finishStartingSession(sessionId: String) {
         guard activeSessionId == sessionId else {
-            engine.stop()
+            engine.cancel()
             return
         }
 
@@ -529,7 +529,7 @@ final class DictationSessionCoordinator: DictationSessionCoordinating {
     private func fail(sessionId: String?, message: String) {
         guard isStarted else { return }
         if activeSessionId != nil {
-            engine.stop()
+            engine.cancel()
         }
         startTask?.cancel()
         rewriteTask?.cancel()
@@ -576,6 +576,7 @@ final class DictationSessionCoordinator: DictationSessionCoordinating {
             totalWaitMs = draft.localFinalizeMs + (draft.rewriteMs ?? 0)
         }
         let audioDurationMs = metrics.map { max(0, Int(($0.audioDuration * 1_000).rounded())) }
+        let routingTelemetry = (engine as? any MobileASREngineRoutingReporting)?.routingTelemetry(for: sessionId)
         timingStore.record(
             DictationTimingRecord(
                 id: sessionId,
@@ -584,7 +585,13 @@ final class DictationSessionCoordinator: DictationSessionCoordinating {
                 startMs: draft.startMs,
                 localFinalizeMs: draft.localFinalizeMs,
                 rewriteMs: draft.rewriteMs,
-                totalWaitMs: totalWaitMs
+                totalWaitMs: totalWaitMs,
+                routedLanguageCode: routingTelemetry?.routedLanguageCode,
+                detectedLanguageCode: routingTelemetry?.detectedLanguageCode,
+                routingReason: routingTelemetry?.routingReason.rawValue,
+                lidMs: routingTelemetry?.lidMs,
+                analyzerPrepareMs: routingTelemetry?.analyzerPrepareMs,
+                analyzerFinalizeMs: routingTelemetry?.analyzerFinalizeMs
             )
         )
     }

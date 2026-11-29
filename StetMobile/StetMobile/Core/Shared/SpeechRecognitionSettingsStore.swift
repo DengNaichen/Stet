@@ -30,156 +30,275 @@ nonisolated enum SpeechRecognitionLanguage: String, CaseIterable, Identifiable, 
         case .japanese, .korean: displayName
         }
     }
-}
 
-extension AppleSpeechTranscriberBackend {
-    var displayName: String {
-        switch self {
-        case .speechTranscriber: "SpeechTranscriber"
-        case .dictationTranscriber: "DictationTranscriber"
-        }
-    }
-
-    var subtitle: String {
-        switch self {
-        case .speechTranscriber: "Newer general speech model (better continuous Chinese; hotwords via Cloud Rewrite)"
-        case .dictationTranscriber: "Keyboard dictation model (supports on-device contextual hotwords)"
-        }
+    var supportsAutoDetectEnglish: Bool {
+        self == .chineseSimplified || self == .chineseTraditional
     }
 }
 
 @MainActor
 final class SpeechRecognitionSettingsStore: ObservableObject {
-    struct PreparedSpeechTarget: Sendable {
+    struct PreparedSpeechTarget: Sendable, Equatable {
+        let language: SpeechRecognitionLanguage
         let locale: Locale
-        let backend: AppleSpeechTranscriberBackend
     }
 
-    private struct AssetKey: Hashable {
-        let language: SpeechRecognitionLanguage
-        let backend: AppleSpeechTranscriberBackend
+    struct PreparedRoutingTargets: Sendable, Equatable {
+        let primary: PreparedSpeechTarget
+        let secondary: PreparedSpeechTarget?
     }
 
     @Published var selectedLanguage: SpeechRecognitionLanguage {
         didSet {
             guard selectedLanguage != oldValue else { return }
-            defaults.set(selectedLanguage.rawValue, forKey: Self.languageKey)
+            if !isReloadingDefaults {
+                defaults.set(selectedLanguage.rawValue, forKey: Self.languageKey)
+            }
+            if let secondary = secondaryLanguage,
+                secondary == selectedLanguage || secondary.voxLinguaCode == selectedLanguage.voxLinguaCode
+            {
+                secondaryLanguage = nil
+            }
             statusCheckID = UUID()
             assetStatus = .checking
         }
     }
 
-    @Published var selectedBackend: AppleSpeechTranscriberBackend {
+    @Published var secondaryLanguage: SpeechRecognitionLanguage? {
         didSet {
-            guard selectedBackend != oldValue else { return }
-            defaults.set(selectedBackend.rawValue, forKey: Self.backendKey)
-            statusCheckID = UUID()
-            assetStatus = .checking
+            let normalized: SpeechRecognitionLanguage? =
+                if let candidate = secondaryLanguage,
+                    candidate != selectedLanguage,
+                    candidate.voxLinguaCode != selectedLanguage.voxLinguaCode
+                {
+                    candidate
+                } else {
+                    nil
+                }
+            if secondaryLanguage != normalized {
+                secondaryLanguage = normalized
+                return
+            }
+            guard secondaryLanguage != oldValue else { return }
+            if let secondaryLanguage {
+                if !isReloadingDefaults {
+                    defaults.set(secondaryLanguage.rawValue, forKey: Self.secondaryLanguageKey)
+                }
+                secondaryStatusCheckID = UUID()
+                secondaryAssetStatus = .checking
+            } else {
+                if !isReloadingDefaults {
+                    defaults.removeObject(forKey: Self.secondaryLanguageKey)
+                }
+                secondaryStatusCheckID = UUID()
+                secondaryAssetStatus = nil
+            }
         }
     }
 
     @Published private(set) var assetStatus: AppleSpeechAssetStatus = .checking
+    @Published private(set) var secondaryAssetStatus: AppleSpeechAssetStatus?
 
     private static let languageKey = "dictation.speechRecognitionLanguage"
-    private static let backendKey = "dictation.speechTranscriberBackend"
+    private static let secondaryLanguageKey = "dictation.speechSecondaryLanguage"
     private let defaults: UserDefaults
+    private var isReloadingDefaults = false
     private var statusCheckID = UUID()
+    private var secondaryStatusCheckID = UUID()
 
     init(defaults: UserDefaults = StetMobileAppGroup.defaults) {
         self.defaults = defaults
-        selectedLanguage =
+        let primary =
             defaults.string(forKey: Self.languageKey).flatMap(SpeechRecognitionLanguage.init(rawValue:))
             ?? Self.preferredLanguage
-        selectedBackend =
-            defaults.string(forKey: Self.backendKey).flatMap(AppleSpeechTranscriberBackend.init(rawValue:))
-            ?? .speechTranscriber
+        selectedLanguage = primary
+        let secondary = Self.loadSecondary(from: defaults, primary: primary)
+        secondaryLanguage = secondary
+        secondaryAssetStatus = secondary == nil ? nil : .checking
     }
 
     func reloadFromDefaults() {
         let loadedLanguage =
             defaults.string(forKey: Self.languageKey).flatMap(SpeechRecognitionLanguage.init(rawValue:))
             ?? Self.preferredLanguage
-        let loadedBackend =
-            defaults.string(forKey: Self.backendKey).flatMap(AppleSpeechTranscriberBackend.init(rawValue:))
-            ?? .speechTranscriber
+        let loadedSecondary = Self.loadSecondary(from: defaults, primary: loadedLanguage)
+        isReloadingDefaults = true
+        defer { isReloadingDefaults = false }
         if selectedLanguage != loadedLanguage {
             selectedLanguage = loadedLanguage
         }
-        if selectedBackend != loadedBackend {
-            selectedBackend = loadedBackend
+        if secondaryLanguage != loadedSecondary {
+            secondaryLanguage = loadedSecondary
         }
     }
 
     func refreshAssetStatus() async {
-        let key = AssetKey(language: selectedLanguage, backend: selectedBackend)
+        await refreshPrimaryAssetStatus()
+        await refreshSecondaryAssetStatus()
+    }
+
+    func downloadAssetIfNeeded() async throws {
+        _ = try await prepareRoutingTargets(allowsDownload: true, allowSecondaryDownload: true)
+    }
+
+    func downloadSecondaryAssetIfNeeded() async {
+        guard let secondary = secondaryLanguage else { return }
+        _ = try? await prepareTarget(for: secondary)
+        await reconcileReservedLocales()
+    }
+
+    func resolvedLocale() async throws -> Locale {
+        try await Self.resolve(selectedLanguage)
+    }
+
+    /// Resolves the primary and optional secondary SpeechTranscriber locales for a session.
+    /// Primary installation is mandatory; secondary is strictly non-fatal and degrades to `nil`
+    /// when unavailable, uninstalled (when `allowSecondaryDownload == false`), or over quota.
+    func prepareRoutingTargets(allowsDownload: Bool, allowSecondaryDownload: Bool) async throws
+        -> PreparedRoutingTargets
+    {
+        let primaryLanguage = selectedLanguage
+        let secondaryCandidate = secondaryLanguage
+
+        let primary = try await prepareTarget(
+            for: primaryLanguage, allowsDownload: allowsDownload)
+
+        var resolvedSecondary: PreparedSpeechTarget?
+        if let secondaryCandidate,
+            secondaryCandidate != primaryLanguage,
+            secondaryCandidate.voxLinguaCode != primaryLanguage.voxLinguaCode
+        {
+            resolvedSecondary = try? await prepareTarget(
+                for: secondaryCandidate, allowsDownload: allowSecondaryDownload)
+            try Task.checkCancellation()
+        }
+
+        if allowSecondaryDownload {
+            await reconcileReservedLocales()
+        }
+
+        return PreparedRoutingTargets(
+            primary: primary,
+            secondary: resolvedSecondary
+        )
+    }
+
+    private func refreshPrimaryAssetStatus() async {
+        let language = selectedLanguage
         let checkID = UUID()
         statusCheckID = checkID
 
-        let status = await AppleSpeechAssetManager.shared.status(
-            for: key.language.localeIdentifier, backend: key.backend, mode: .streaming)
+        let status = await Self.queryAssetStatus(for: language)
         guard statusCheckID == checkID, !Task.isCancelled else { return }
         assetStatus = status
     }
 
-    func downloadAssetIfNeeded() async throws {
-        _ = try await prepareTarget(allowsDownload: true)
-    }
-
-    func resolvedLocale() async throws -> Locale {
-        try await AppleSpeechLocaleResolver.resolve(selectedLanguage.localeIdentifier, backend: selectedBackend)
-    }
-
-    func prepareLocale(allowsDownload: Bool = true) async throws -> Locale {
-        try await prepareTarget(allowsDownload: allowsDownload).locale
-    }
-
-    func installedTargetIfAvailable() async throws -> PreparedSpeechTarget? {
-        try Task.checkCancellation()
-        let key = AssetKey(language: selectedLanguage, backend: selectedBackend)
-        let locale = try await AppleSpeechLocaleResolver.resolve(
-            key.language.localeIdentifier, backend: key.backend)
-        let modules = AppleSpeechModule(locale: locale, backend: key.backend, mode: .streaming).modules
-        let status = AppleSpeechAssetStatus(inventory: await AssetInventory.status(forModules: modules))
-        if selectedLanguage == key.language, selectedBackend == key.backend {
-            assetStatus = status
+    private func refreshSecondaryAssetStatus() async {
+        guard let secondary = secondaryLanguage else {
+            secondaryAssetStatus = nil
+            return
         }
-        guard status.isInstalled else { return nil }
-        return PreparedSpeechTarget(locale: locale, backend: key.backend)
+        let checkID = UUID()
+        secondaryStatusCheckID = checkID
+
+        let status = await Self.queryAssetStatus(for: secondary)
+        guard secondaryStatusCheckID == checkID, !Task.isCancelled else { return }
+        secondaryAssetStatus = status
     }
 
-    func prepareTarget(allowsDownload: Bool = true) async throws -> PreparedSpeechTarget {
+    private func prepareTarget(
+        for language: SpeechRecognitionLanguage,
+        allowsDownload: Bool = true
+    ) async throws -> PreparedSpeechTarget {
         try Task.checkCancellation()
-        let key = AssetKey(language: selectedLanguage, backend: selectedBackend)
-        if !allowsDownload {
-            guard let installed = try await installedTargetIfAvailable() else {
-                throw AppleSpeechAssetError.unavailable
-            }
-            return installed
-        }
+        let manager = AppleSpeechAssetManager.shared
 
-        statusCheckID = UUID()
-        if !assetStatus.isInstalled { assetStatus = .downloading }
         do {
-            let locale = try await AppleSpeechLocaleResolver.resolve(
-                key.language.localeIdentifier, backend: key.backend)
-            try await AppleSpeechAssetManager.shared.ensureInstalled(
-                locale: locale, backend: key.backend, mode: .streaming)
-            if selectedLanguage == key.language, selectedBackend == key.backend {
-                statusCheckID = UUID()
-                assetStatus = .installed
+            let locale = try await Self.resolve(language)
+            let modules = [AppleSpeechModule.speech(locale: locale, mode: .streaming)]
+            let status = AppleSpeechAssetStatus(inventory: await AssetInventory.status(forModules: modules))
+            try Task.checkCancellation()
+            if !status.isInstalled {
+                guard allowsDownload else {
+                    publish(status, for: language)
+                    throw AppleSpeechAssetError.unavailable
+                }
+                publish(.downloading, for: language)
+                try await manager.ensureInstalled(locale: locale, backend: .speechTranscriber, mode: .streaming)
             }
-            return PreparedSpeechTarget(locale: locale, backend: key.backend)
+
+            try Task.checkCancellation()
+            publish(.installed, for: language)
+            return PreparedSpeechTarget(language: language, locale: locale)
         } catch {
-            if selectedLanguage == key.language, selectedBackend == key.backend, !(error is CancellationError) {
-                statusCheckID = UUID()
+            if allowsDownload, !Task.isCancelled, !(error is CancellationError) {
                 switch error {
-                case AppleSpeechAssetError.unsupportedLocale: assetStatus = .unsupportedLocale
-                case AppleSpeechAssetError.unavailable: assetStatus = .unavailable
-                default: assetStatus = .failed(error.localizedDescription)
+                case AppleSpeechAssetError.unsupportedLocale: publish(.unsupportedLocale, for: language)
+                case AppleSpeechAssetError.unavailable: publish(.unavailable, for: language)
+                default: publish(.failed(error.localizedDescription), for: language)
                 }
             }
             throw error
         }
+    }
+
+    /// Best-effort reconciliation of `AssetInventory` locale reservations against the active pair.
+    /// Never throws so quota limits on a secondary locale never fail primary dictation bootstrap.
+    private func reconcileReservedLocales() async {
+        var desiredLocales: [Locale] = []
+        if let primaryLocale = try? await Self.resolve(selectedLanguage) {
+            desiredLocales.append(primaryLocale)
+        }
+        if let secondary = secondaryLanguage,
+            let secondaryLocale = try? await Self.resolve(secondary)
+        {
+            desiredLocales.append(secondaryLocale)
+        }
+        guard !desiredLocales.isEmpty else { return }
+
+        let desiredIDs = Set(desiredLocales.map(\.identifier))
+        let existingReserved = await AssetInventory.reservedLocales
+        for reserved in existingReserved where !desiredIDs.contains(reserved.identifier) {
+            _ = await AssetInventory.release(reservedLocale: reserved)
+        }
+
+        let remainingReserved = await AssetInventory.reservedLocales
+        let reservedIDs = Set(remainingReserved.map(\.identifier))
+        let maxAllowed = AssetInventory.maximumReservedLocales
+        var currentCount = remainingReserved.count
+
+        for locale in desiredLocales where !reservedIDs.contains(locale.identifier) {
+            guard currentCount < maxAllowed else { break }
+            if (try? await AssetInventory.reserve(locale: locale)) == true {
+                currentCount += 1
+            }
+        }
+    }
+
+    private func publish(_ status: AppleSpeechAssetStatus, for language: SpeechRecognitionLanguage) {
+        if selectedLanguage == language {
+            statusCheckID = UUID()
+            if assetStatus != status { assetStatus = status }
+        }
+        if secondaryLanguage == language {
+            secondaryStatusCheckID = UUID()
+            if secondaryAssetStatus != status { secondaryAssetStatus = status }
+        }
+    }
+
+    private static func queryAssetStatus(for language: SpeechRecognitionLanguage) async -> AppleSpeechAssetStatus {
+        await AppleSpeechAssetManager.shared.status(
+            for: language.localeIdentifier, backend: .speechTranscriber, mode: .streaming)
+    }
+
+    private static func loadSecondary(
+        from defaults: UserDefaults, primary: SpeechRecognitionLanguage
+    ) -> SpeechRecognitionLanguage? {
+        guard let rawValue = defaults.string(forKey: secondaryLanguageKey),
+            let language = SpeechRecognitionLanguage(rawValue: rawValue),
+            language.voxLinguaCode != primary.voxLinguaCode
+        else { return nil }
+        return language
     }
 
     private static var preferredLanguage: SpeechRecognitionLanguage {
@@ -187,5 +306,11 @@ final class SpeechRecognitionSettingsStore: ObservableObject {
         if preferred == "zh-hant" || preferred.hasPrefix("zh-hant-") { return .chineseTraditional }
         if preferred == "zh" || preferred.hasPrefix("zh-") { return .chineseSimplified }
         return .englishUS
+    }
+
+    private static func resolve(
+        _ language: SpeechRecognitionLanguage
+    ) async throws -> Locale {
+        try await AppleSpeechLocaleResolver.resolve(language.localeIdentifier, backend: .speechTranscriber)
     }
 }
