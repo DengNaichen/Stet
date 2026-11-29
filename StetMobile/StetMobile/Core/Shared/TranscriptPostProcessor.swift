@@ -12,17 +12,12 @@ struct TranscriptPostProcessOutcome: Equatable, Sendable {
 protocol TranscriptPostProcessing: AnyObject {
     var isAvailable: Bool { get }
     func prewarm()
-    func process(_ transcript: String) async -> String
-    func processWithOutcome(_ transcript: String) async -> TranscriptPostProcessOutcome
+    func processWithOutcome(_ transcript: String, languageCode: String?) async -> TranscriptPostProcessOutcome
+    func recordDictionaryHits(in finalText: String)
 }
 
 extension TranscriptPostProcessing {
     func prewarm() {}
-
-    func processWithOutcome(_ transcript: String) async -> TranscriptPostProcessOutcome {
-        let processed = await process(transcript)
-        return TranscriptPostProcessOutcome(text: processed, didRewrite: isAvailable)
-    }
 }
 
 @MainActor
@@ -53,22 +48,25 @@ final class SettingsTranscriptPostProcessor: TranscriptPostProcessing {
         }
     }
 
-    func process(_ transcript: String) async -> String {
-        await processWithOutcome(transcript).text
-    }
-
-    func processWithOutcome(_ transcript: String) async -> TranscriptPostProcessOutcome {
+    func processWithOutcome(_ transcript: String, languageCode: String?) async -> TranscriptPostProcessOutcome {
         guard let configuration = settingsStore.configurationIfEnabled() else {
-            dictionary.recordTranscriptHits(in: transcript)
             return TranscriptPostProcessOutcome(text: transcript, didRewrite: false)
         }
 
         let preferredSpellings = dictionary.loadIsEnabled() ? dictionary.loadRewritePreferredSpellings() : []
         let result = await executor.execute(
             configuration: configuration,
-            request: .cleanup(transcript, audience: .human, preferredSpellings: preferredSpellings))
-        dictionary.recordTranscriptHits(in: result.text)
+            request: .cleanup(
+                transcript,
+                audience: .human,
+                preferredSpellings: preferredSpellings,
+                languageCode: languageCode
+            ))
         return TranscriptPostProcessOutcome(
             text: result.text, didRewrite: result.didRewrite, durationMs: result.durationMs)
+    }
+
+    func recordDictionaryHits(in finalText: String) {
+        dictionary.recordTranscriptHits(in: finalText)
     }
 }

@@ -939,7 +939,13 @@ final class AppleSpeechDictationEngine:
             lastTelemetryBySession = [recording.id: telemetry]
         }
         resultContinuation.yield(
-            ASRResult(sessionId: recording.id, text: text, isFinal: true, metrics: metrics)
+            ASRResult(
+                sessionId: recording.id,
+                text: text,
+                isFinal: true,
+                metrics: metrics,
+                languageCode: telemetry.routedLanguageCode
+            )
         )
     }
 

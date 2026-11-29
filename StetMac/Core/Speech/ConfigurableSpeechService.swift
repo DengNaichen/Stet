@@ -297,17 +297,11 @@ actor ConfigurableSpeechService: SpeechService, AudioLevelSource {
                 logger.info("DictationStage rewriteSkipped inputChars=\(intermediateTranscript.count)")
             }
 
-            let trimmedFinalTranscript = finalTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
-            let trimmedTranscript: String
-            if Self.shouldApplyManualPunctuationCleanup(rewriteProvider: pipeline.rewriteProvider) {
-                let normalizedTranscript = PunctuationNormalizer.normalize(
-                    trimmedFinalTranscript,
-                    languageCode: transcriptionResult.languageCode ?? pipeline.transcriptionLanguageCode
-                )
-                trimmedTranscript = Self.stripTrailingPeriod(normalizedTranscript)
-            } else {
-                trimmedTranscript = Self.stripTrailingPeriod(trimmedFinalTranscript)
-            }
+            let trimmedTranscript = TranscriptFinalizer.finalize(
+                finalTranscript,
+                languageCode: transcriptionResult.languageCode ?? pipeline.transcriptionLanguageCode,
+                punctuationWidth: .forRewriteProvider(pipeline.rewriteProvider)
+            )
             try ensureCaptureSessionIsActive(sessionID)
             guard !trimmedTranscript.isEmpty else {
                 throw SpeechServiceError.emptyTranscription
@@ -550,53 +544,6 @@ actor ConfigurableSpeechService: SpeechService, AudioLevelSource {
 
         return String(format: "%.3f", duration)
     }
-
-    /// Strips a single trailing period (ASCII or CJK full stop) from the final
-    /// transcript so that text pasted into AI tools does not end with an unwanted
-    /// sentence-terminator the model may have added.
-    private nonisolated static func stripTrailingPeriod(_ text: String) -> String {
-        if text.hasSuffix("。") {
-            return String(text.dropLast())
-        }
-        if text.hasSuffix(".") {
-            return String(text.dropLast())
-        }
-        return text
-    }
-
-    private nonisolated static func shouldApplyManualPunctuationCleanup(
-        rewriteProvider: DictationProvider?
-    ) -> Bool {
-        switch rewriteProvider {
-        case .openAI, .groq, .deepSeek, .qwen, .glm, .doubao, .google, .anthropic, .custom:
-            return false
-        case .appleIntelligence, nil:
-            return true
-        }
-    }
-
-    /// Detects if the rewritten transcript has "drifted" from the original by
-    /// translating mixed-language content instead of just cleaning it up.
-    /// Used as a guardrail for Apple Intelligence rewrite.
-    static func hasTranslationDrift(originalTranscript: String, rewrittenTranscript: String) -> Bool {
-        let originalEnglishWords = extractEnglishWords(originalTranscript)
-        let rewrittenEnglishWords = extractEnglishWords(rewrittenTranscript)
-
-        let droppedWords = originalEnglishWords.subtracting(rewrittenEnglishWords)
-
-        // If we dropped English words, it might be a translation.
-        // We ignore very short words or common fillers if we wanted to be fancy,
-        // but for a guardrail, any dropped English word in a mixed transcript is suspicious.
-        return !droppedWords.isEmpty
-    }
-
-    private static func extractEnglishWords(_ text: String) -> Set<String> {
-        let regex = try? NSRegularExpression(pattern: "[a-zA-Z]{2,}")
-        let nsString = text as NSString
-        let matches = regex?.matches(in: text, range: NSRange(location: 0, length: nsString.length)) ?? []
-        return Set(matches.map { nsString.substring(with: $0.range).lowercased() })
-    }
-
 }
 
 extension ConfigurableSpeechService {
