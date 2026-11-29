@@ -136,24 +136,31 @@ struct ConfigurableSpeechServiceTests {
         #expect(await rewrite.recordedRequests().isEmpty)
     }
 
-    @Test(arguments: [false, true])
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
     func cancelledTranscriptionCannotClearRestartedCapture(fails: Bool) async throws {
         let (store, _, _) = try makeSettingsStore()
-        let gate = TestSuspensionGate()
+        let (transcriptionStarted, startedContinuation) = AsyncStream<Void>.makeStream()
+        let gate = TestSuspensionGate(onWait: { startedContinuation.yield() })
         let direct = TestTranscriptionService(result: "old")
         await direct.setGate(gate)
-        let capture = TestAudioCaptureService(audioFileURL: makeAudioFileURL())
+        let source = makeAudioFileURL()
+        let capture = TestAudioCaptureService(audioFileURL: source)
         let service = ConfigurableSpeechService(
             settingsStore: store,
             pipelineFactory: DictationPipelineFactory(
                 makeLocalTranscriptionService: { direct },
                 makeRewriteService: { _, _ in RecordingRewriteService() }
             ),
+            audioPostProcessor: TestAudioPostProcessor(result: .passthrough(url: source, duration: nil)),
             captureService: capture
         )
         try await service.startRecordingAndActivate()
-        let oldStop = Task { try await service.stopRecording() }
-        try #require(await TestSupport.eventuallyAsync(timeout: .seconds(3)) { await gate.hasWaiter })
+        let oldStop = Task {
+            defer { startedContinuation.finish() }
+            return try await service.stopRecording()
+        }
+        var starts = transcriptionStarted.makeAsyncIterator()
+        try #require(await starts.next() != nil)
         await service.cancelRecording()
         // ASR is still blocked; starting the next microphone must not wait for it.
         try await service.startRecordingAndActivate()
