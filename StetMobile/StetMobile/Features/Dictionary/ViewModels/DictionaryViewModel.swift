@@ -38,7 +38,7 @@ final class DictionaryViewModel: ObservableObject {
     @Published var draft = ""
     @Published var importAlert: ImportAlert?
 
-    init(model: DictionaryModel = DictionaryModel()) {
+    init(model: DictionaryModel = DictionaryModel(defaults: StetMobileAppGroup.defaults)) {
         self.model = model
         self.syncObserver = NotificationCenter.default.addObserver(
             forName: .dictionaryDidSync,

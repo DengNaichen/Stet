@@ -1,5 +1,5 @@
+import StetCore
 import SwiftUI
-import StetAI
 
 @main
 struct StetMobileApp: App {
@@ -10,28 +10,43 @@ struct StetMobileApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     @StateObject private var viewModel: SenseVoiceViewModel
+    private let activityRecorder: SyncedDictationActivityRecorder
+    private let sharedDictionaryModel: DictionaryModel
 
     init() {
         RetiredDictationModelCleanup.removeWhisperModel()
-        let catalogStore = RewriteModelCatalogStore.shared
-        let speechSettingsStore = SpeechRecognitionSettingsStore()
-        let settingsViewModel = RewriteSettingsViewModel(
-            catalogStore: catalogStore, speechSettingsStore: speechSettingsStore)
-        let store = settingsViewModel.settingsStore
+        StetMobileAppGroup.migrateLegacyStandardDefaultsIfNeeded()
+
+        let dictionaryModel = DictionaryModel(defaults: StetMobileAppGroup.defaults)
+        let store = RewriteSettingsStore(defaults: StetMobileAppGroup.defaults)
+        let speechSettingsStore = SpeechRecognitionSettingsStore(defaults: StetMobileAppGroup.defaults)
+        let recorder = SyncedDictationActivityRecorder()
         let dependencies = StetMobileComposition.makeDependencies(
             settingsStore: store,
-            speechSettingsStore: speechSettingsStore
+            speechSettingsStore: speechSettingsStore,
+            dictionaryModel: dictionaryModel,
+            activityRecorder: recorder
         )
         let dictationViewModel = SenseVoiceViewModel(
-            coordinator: dependencies.dictationCoordinator,
-            liveActivityManager: MicrophoneLiveActivityManager()
+            coordinator: dependencies.dictationCoordinator
+        )
+        dependencies.bindVolumeUpdates { [weak dictationViewModel] level in
+            dictationViewModel?.updateRecordingLevel(level)
+        }
+
+        let settingsViewModel = RewriteSettingsViewModel(
+            settingsStore: store,
+            speechSettingsStore: speechSettingsStore
         )
         settingsViewModel.onSpeechAssetBecameReady = { [weak dictationViewModel] in
             dictationViewModel?.ensureMicAlive()
         }
-        settingsViewModel.onMicrophoneKeepAliveChanged = { [weak dictationViewModel] duration in
-            dictationViewModel?.updateMicrophoneKeepAlive(duration)
-        }
+
+        recorder.drainPendingKeyboardRecords()
+        DictationTimingStore.shared.reloadFromDisk()
+
+        self.activityRecorder = recorder
+        self.sharedDictionaryModel = dictionaryModel
         _rewriteSettingsStore = StateObject(wrappedValue: store)
         _speechSettingsStore = StateObject(wrappedValue: speechSettingsStore)
         _rewriteSettingsViewModel = StateObject(wrappedValue: settingsViewModel)
@@ -49,6 +64,10 @@ struct StetMobileApp: App {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
+                activityRecorder.drainPendingKeyboardRecords()
+                DictationTimingStore.shared.reloadFromDisk()
+                _ = sharedDictionaryModel.loadEntries()
+                SpeechRecognitionAuthorizationHelper.requestIfNotDetermined()
                 viewModel.ensureMicAlive()
                 rewriteSettingsViewModel.refreshSyncedAPIKey()
                 Task {
@@ -63,30 +82,40 @@ struct StetMobileApp: App {
 private enum StetMobileComposition {
     struct Dependencies {
         let dictationCoordinator: any DictationSessionCoordinating
+        let bindVolumeUpdates: (@escaping @MainActor (Float) -> Void) -> Void
     }
 
     static func makeDependencies(
         settingsStore: RewriteSettingsStore,
-        speechSettingsStore: SpeechRecognitionSettingsStore
+        speechSettingsStore: SpeechRecognitionSettingsStore,
+        dictionaryModel: DictionaryModel,
+        activityRecorder: SyncedDictationActivityRecorder
     ) -> Dependencies {
-        let sessionStore = SharedDictationManager.shared
-        let audioCapture = PersistentASRAudioCapture(strategy: .builtInPreferred)
+        let audioCapture = OnDemandASRAudioCapture(strategy: .builtInPreferred)
         let engine = AppleSpeechDictationEngine(
             settingsStore: speechSettingsStore,
-            audioCapture: audioCapture
+            dictionary: dictionaryModel,
+            audioCapture: audioCapture,
+            allowsAssetDownload: true
         )
-        engine.onVolumeUpdate = { level in
-            SharedDictationManager.shared.updateVolume(level)
-        }
         let coordinator = DictationSessionCoordinator(
             engine: engine,
             permissionProvider: SystemMicrophonePermissionProvider(),
-            sessionStore: sessionStore,
-            postProcessor: SettingsTranscriptPostProcessor(settingsStore: settingsStore),
-            commandMonitor: SharedKeyboardCommandMonitor(sessionStore: sessionStore),
-            idleStandbyTimeout: speechSettingsStore.microphoneKeepAliveDuration.timeoutDuration,
-            activityRecorder: SyncedDictationActivityRecorder()
+            postProcessor: SettingsTranscriptPostProcessor(
+                settingsStore: settingsStore,
+                dictionary: dictionaryModel
+            ),
+            activityRecorder: activityRecorder
         )
-        return Dependencies(dictationCoordinator: coordinator)
+        return Dependencies(
+            dictationCoordinator: coordinator,
+            bindVolumeUpdates: { handler in
+                engine.onVolumeUpdate = { level in
+                    Task { @MainActor in
+                        handler(level)
+                    }
+                }
+            }
+        )
     }
 }

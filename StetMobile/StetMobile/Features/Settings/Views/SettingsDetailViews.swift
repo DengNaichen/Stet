@@ -114,43 +114,6 @@ struct SpeechSettingsDetailView: View {
     }
 }
 
-struct MicrophoneSettingsDetailView: View {
-    @ObservedObject var viewModel: RewriteSettingsViewModel
-
-    var body: some View {
-        Form {
-            Section {
-                ForEach(MicrophoneKeepAliveDuration.allCases) { duration in
-                    let isSelected = viewModel.microphoneKeepAliveDuration == duration
-                    Button {
-                        viewModel.microphoneKeepAliveDuration = duration
-                    } label: {
-                        HStack(spacing: 12) {
-                            Text(duration.displayName)
-                                .foregroundStyle(.primary)
-                            Spacer()
-                            if isSelected {
-                                Image(systemName: "checkmark")
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(MobileLinearPalette.accentAmber)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
-                }
-            } header: {
-                Text("Auto-Release Mic")
-            } footer: {
-                Text(viewModel.microphoneKeepAliveDuration.footerDescription)
-            }
-        }
-        .navigationTitle("Microphone")
-        .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
 struct AIRewriteSettingsDetailView: View {
     @ObservedObject var viewModel: RewriteSettingsViewModel
 

@@ -3,7 +3,7 @@ import Foundation
 import StetAI
 import StetCore
 
-/// iOS-local preference storage paired with the shared iCloud Keychain secret store for AI rewrite.
+/// Shared App Group preference storage paired with the shared iCloud Keychain secret store for AI rewrite.
 @MainActor
 final class RewriteSettingsStore: ObservableObject {
     let catalogStore: RewriteModelCatalogStore
@@ -71,7 +71,7 @@ final class RewriteSettingsStore: ObservableObject {
     @Published private(set) var lastKeychainError: String?
 
     init(
-        defaults: UserDefaults = .standard,
+        defaults: UserDefaults = StetMobileAppGroup.defaults,
         secretStore: any DictationSecretStore = SharedKeychainSecretStore.iOS(),
         catalogStore: RewriteModelCatalogStore? = nil
     ) {
@@ -80,15 +80,7 @@ final class RewriteSettingsStore: ObservableObject {
         self.secretStore = secretStore
         self.isRewriteEnabled = defaults.bool(forKey: Keys.rewriteEnabled)
 
-        let provider: DictationProvider
-        if let raw = defaults.string(forKey: Keys.selectedProvider),
-            let p = DictationProvider(rawValue: raw),
-            p != .groq, p != .doubao, p != .anthropic
-        {
-            provider = p
-        } else {
-            provider = .openAI
-        }
+        let provider = Self.loadProvider(from: defaults)
         self.selectedProvider = provider
 
         if let legacy = defaults.string(forKey: Keys.selectedModel) {
@@ -100,6 +92,33 @@ final class RewriteSettingsStore: ObservableObject {
         self.customBaseURL = defaults.string(forKey: Keys.customBaseURL) ?? ""
         self.customModelID = defaults.string(forKey: Keys.customModelID) ?? ""
         self.discoveredCustomModels = defaults.stringArray(forKey: Keys.customDiscoveredModels) ?? []
+    }
+
+    func reloadFromDefaults() {
+        let enabled = defaults.bool(forKey: Keys.rewriteEnabled)
+        if isRewriteEnabled != enabled { isRewriteEnabled = enabled }
+
+        let provider = Self.loadProvider(from: defaults)
+        if selectedProvider != provider { selectedProvider = provider }
+
+        let baseURL = defaults.string(forKey: Keys.customBaseURL) ?? ""
+        if customBaseURL != baseURL { customBaseURL = baseURL }
+
+        let modelID = defaults.string(forKey: Keys.customModelID) ?? ""
+        if customModelID != modelID { customModelID = modelID }
+
+        let discovered = defaults.stringArray(forKey: Keys.customDiscoveredModels) ?? []
+        if discoveredCustomModels != discovered { discoveredCustomModels = discovered }
+    }
+
+    private static func loadProvider(from defaults: UserDefaults) -> DictationProvider {
+        if let raw = defaults.string(forKey: Keys.selectedProvider),
+            let provider = DictationProvider(rawValue: raw),
+            provider != .groq, provider != .doubao, provider != .anthropic
+        {
+            return provider
+        }
+        return .openAI
     }
 
     // MARK: - Keychain API Key Storage

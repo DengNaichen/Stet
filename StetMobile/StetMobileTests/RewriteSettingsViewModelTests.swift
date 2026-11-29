@@ -95,38 +95,6 @@ struct RewriteSettingsViewModelTests {
     }
 
     @MainActor
-    @Test func microphoneKeepAliveSelectionPersistsAndNotifiesViewModel() {
-        let suiteName = "MicrophoneKeepAliveSettingsTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let speechStore = SpeechRecognitionSettingsStore(defaults: defaults)
-        #expect(speechStore.microphoneKeepAliveDuration == .twoHours)
-
-        let secretStore = InMemoryDictationSecretStore()
-        let rewriteStore = RewriteSettingsStore(defaults: defaults, secretStore: secretStore)
-        let viewModel = RewriteSettingsViewModel(
-            settingsStore: rewriteStore,
-            speechSettingsStore: speechStore,
-            validationService: StubCredentialValidator()
-        )
-
-        var notifiedDurations: [MicrophoneKeepAliveDuration] = []
-        viewModel.onMicrophoneKeepAliveChanged = { notifiedDurations.append($0) }
-
-        viewModel.microphoneKeepAliveDuration = .fiveMinutes
-        #expect(notifiedDurations == [.fiveMinutes])
-        #expect(MicrophoneKeepAliveDuration.fiveMinutes.timeoutDuration == .seconds(300))
-
-        viewModel.microphoneKeepAliveDuration = .never
-        #expect(notifiedDurations == [.fiveMinutes, .never])
-        #expect(MicrophoneKeepAliveDuration.never.timeoutDuration == nil)
-
-        let reloadedStore = SpeechRecognitionSettingsStore(defaults: defaults)
-        #expect(reloadedStore.microphoneKeepAliveDuration == .never)
-    }
-
-    @MainActor
     @Test func rewriteSummaryReflectsEnabledStateAndModelSelection() throws {
         let suiteName = "RewriteSummaryTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))

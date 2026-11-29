@@ -48,53 +48,6 @@ extension AppleSpeechTranscriberBackend {
     }
 }
 
-nonisolated enum MicrophoneKeepAliveDuration: String, CaseIterable, Identifiable, Sendable {
-    case fiveMinutes = "5m"
-    case thirtyMinutes = "30m"
-    case twoHours = "2h"
-    case never = "never"
-
-    var id: String { rawValue }
-
-    /// Idle duration before releasing the background microphone session.
-    /// `nil` keeps standby active indefinitely.
-    var timeoutDuration: Duration? {
-        switch self {
-        case .fiveMinutes: .seconds(5 * 60)
-        case .thirtyMinutes: .seconds(30 * 60)
-        case .twoHours: .seconds(2 * 60 * 60)
-        case .never: nil
-        }
-    }
-
-    var displayName: String {
-        switch self {
-        case .fiveMinutes: "5 Minutes"
-        case .thirtyMinutes: "30 Minutes"
-        case .twoHours: "2 Hours"
-        case .never: "Never"
-        }
-    }
-
-    var shortLabel: String {
-        switch self {
-        case .fiveMinutes: "5 min"
-        case .thirtyMinutes: "30 min"
-        case .twoHours: "2 hr"
-        case .never: "Never"
-        }
-    }
-
-    var footerDescription: String {
-        switch self {
-        case .never:
-            "Keeps the microphone in standby indefinitely for instant keyboard dictation without switching apps."
-        case .fiveMinutes, .thirtyMinutes, .twoHours:
-            "Releases the background microphone and ends the Live Activity after \(displayName.lowercased()) of inactivity. The keyboard will briefly open Stet to wake the mic on your next dictation."
-        }
-    }
-}
-
 @MainActor
 final class SpeechRecognitionSettingsStore: ObservableObject {
     struct PreparedSpeechTarget: Sendable {
@@ -125,22 +78,14 @@ final class SpeechRecognitionSettingsStore: ObservableObject {
         }
     }
 
-    @Published var microphoneKeepAliveDuration: MicrophoneKeepAliveDuration {
-        didSet {
-            guard microphoneKeepAliveDuration != oldValue else { return }
-            defaults.set(microphoneKeepAliveDuration.rawValue, forKey: Self.microphoneKeepAliveKey)
-        }
-    }
-
     @Published private(set) var assetStatus: AppleSpeechAssetStatus = .checking
 
     private static let languageKey = "dictation.speechRecognitionLanguage"
     private static let backendKey = "dictation.speechTranscriberBackend"
-    private static let microphoneKeepAliveKey = "dictation.microphoneKeepAliveDuration"
     private let defaults: UserDefaults
     private var statusCheckID = UUID()
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = StetMobileAppGroup.defaults) {
         self.defaults = defaults
         selectedLanguage =
             defaults.string(forKey: Self.languageKey).flatMap(SpeechRecognitionLanguage.init(rawValue:))
@@ -148,10 +93,21 @@ final class SpeechRecognitionSettingsStore: ObservableObject {
         selectedBackend =
             defaults.string(forKey: Self.backendKey).flatMap(AppleSpeechTranscriberBackend.init(rawValue:))
             ?? .speechTranscriber
-        microphoneKeepAliveDuration =
-            defaults.string(forKey: Self.microphoneKeepAliveKey)
-            .flatMap(MicrophoneKeepAliveDuration.init(rawValue:))
-            ?? .twoHours
+    }
+
+    func reloadFromDefaults() {
+        let loadedLanguage =
+            defaults.string(forKey: Self.languageKey).flatMap(SpeechRecognitionLanguage.init(rawValue:))
+            ?? Self.preferredLanguage
+        let loadedBackend =
+            defaults.string(forKey: Self.backendKey).flatMap(AppleSpeechTranscriberBackend.init(rawValue:))
+            ?? .speechTranscriber
+        if selectedLanguage != loadedLanguage {
+            selectedLanguage = loadedLanguage
+        }
+        if selectedBackend != loadedBackend {
+            selectedBackend = loadedBackend
+        }
     }
 
     func refreshAssetStatus() async {
@@ -166,16 +122,41 @@ final class SpeechRecognitionSettingsStore: ObservableObject {
     }
 
     func downloadAssetIfNeeded() async throws {
-        _ = try await prepareTarget()
+        _ = try await prepareTarget(allowsDownload: true)
     }
 
-    func prepareLocale() async throws -> Locale {
-        try await prepareTarget().locale
+    func resolvedLocale() async throws -> Locale {
+        try await AppleSpeechLocaleResolver.resolve(selectedLanguage.localeIdentifier, backend: selectedBackend)
     }
 
-    func prepareTarget() async throws -> PreparedSpeechTarget {
+    func prepareLocale(allowsDownload: Bool = true) async throws -> Locale {
+        try await prepareTarget(allowsDownload: allowsDownload).locale
+    }
+
+    func installedTargetIfAvailable() async throws -> PreparedSpeechTarget? {
         try Task.checkCancellation()
         let key = AssetKey(language: selectedLanguage, backend: selectedBackend)
+        let locale = try await AppleSpeechLocaleResolver.resolve(
+            key.language.localeIdentifier, backend: key.backend)
+        let modules = AppleSpeechModule(locale: locale, backend: key.backend, mode: .streaming).modules
+        let status = AppleSpeechAssetStatus(inventory: await AssetInventory.status(forModules: modules))
+        if selectedLanguage == key.language, selectedBackend == key.backend {
+            assetStatus = status
+        }
+        guard status.isInstalled else { return nil }
+        return PreparedSpeechTarget(locale: locale, backend: key.backend)
+    }
+
+    func prepareTarget(allowsDownload: Bool = true) async throws -> PreparedSpeechTarget {
+        try Task.checkCancellation()
+        let key = AssetKey(language: selectedLanguage, backend: selectedBackend)
+        if !allowsDownload {
+            guard let installed = try await installedTargetIfAvailable() else {
+                throw AppleSpeechAssetError.unavailable
+            }
+            return installed
+        }
+
         statusCheckID = UUID()
         if !assetStatus.isInstalled { assetStatus = .downloading }
         do {

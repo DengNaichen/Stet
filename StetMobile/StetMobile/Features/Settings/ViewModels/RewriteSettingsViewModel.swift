@@ -17,7 +17,6 @@ final class RewriteSettingsViewModel: ObservableObject {
     @Published private(set) var validationState: ValidationState = .idle
 
     var onSpeechAssetBecameReady: (() -> Void)?
-    var onMicrophoneKeepAliveChanged: ((MicrophoneKeepAliveDuration) -> Void)?
 
     enum ValidationState: Equatable {
         case idle
@@ -108,15 +107,6 @@ final class RewriteSettingsViewModel: ObservableObject {
             guard speechSettingsStore.selectedBackend != newValue else { return }
             speechSettingsStore.selectedBackend = newValue
             Task { await refreshSpeechAssetStatus() }
-        }
-    }
-
-    var microphoneKeepAliveDuration: MicrophoneKeepAliveDuration {
-        get { speechSettingsStore.microphoneKeepAliveDuration }
-        set {
-            guard speechSettingsStore.microphoneKeepAliveDuration != newValue else { return }
-            speechSettingsStore.microphoneKeepAliveDuration = newValue
-            onMicrophoneKeepAliveChanged?(newValue)
         }
     }
 

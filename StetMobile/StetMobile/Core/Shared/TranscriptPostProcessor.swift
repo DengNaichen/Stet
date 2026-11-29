@@ -5,7 +5,7 @@ import StetRewrite
 struct TranscriptPostProcessOutcome: Equatable, Sendable {
     let text: String
     let didRewrite: Bool
-    var durationMs: Int? = nil
+    var durationMs: Int?
 }
 
 @MainActor
@@ -29,11 +29,11 @@ extension TranscriptPostProcessing {
 final class SettingsTranscriptPostProcessor: TranscriptPostProcessing {
     private let settingsStore: RewriteSettingsStore
     private let executor: CloudRewriteExecutor
-    private let dictionary: DictionaryModel
+    private let dictionary: any DictionaryTermsProviding
 
     init(
         settingsStore: RewriteSettingsStore,
-        dictionary: DictionaryModel = DictionaryModel(),
+        dictionary: any DictionaryTermsProviding = AppGroupDictionaryReader(),
         executor: CloudRewriteExecutor = CloudRewriteExecutor()
     ) {
         self.settingsStore = settingsStore

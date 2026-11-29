@@ -7,7 +7,6 @@ final class SenseVoiceViewModel: ObservableObject {
     enum State: Equatable {
         case loading
         case idle
-        case standby
         case starting
         case recording
         case processing
@@ -22,21 +21,12 @@ final class SenseVoiceViewModel: ObservableObject {
     @Published private(set) var recordingLevel: Double = 0
 
     private let coordinator: any DictationSessionCoordinating
-    private let liveActivityManager: any MicrophoneLiveActivityManaging
-    private let volumeTransport: any DictationVolumeTransporting
     private var eventsListener: Task<Void, Never>?
-    private var volumeSampler: AnyCancellable?
     private let impactGenerator = UIImpactFeedbackGenerator(style: .medium)
     private let notificationGenerator = UINotificationFeedbackGenerator()
 
-    init(
-        coordinator: any DictationSessionCoordinating,
-        liveActivityManager: (any MicrophoneLiveActivityManaging)? = nil,
-        volumeTransport: any DictationVolumeTransporting = SharedDictationManager.shared
-    ) {
+    init(coordinator: any DictationSessionCoordinating) {
         self.coordinator = coordinator
-        self.liveActivityManager = liveActivityManager ?? NoOpMicrophoneLiveActivityManager()
-        self.volumeTransport = volumeTransport
     }
 
     var isRecording: Bool {
@@ -50,7 +40,7 @@ final class SenseVoiceViewModel: ObservableObject {
 
     var canToggleRecording: Bool {
         switch state {
-        case .idle, .standby, .starting, .recording:
+        case .idle, .starting, .recording:
             true
         default:
             false
@@ -64,7 +54,7 @@ final class SenseVoiceViewModel: ObservableObject {
         eventsListener = Task { @MainActor [weak self] in
             for await event in events {
                 guard !Task.isCancelled else { break }
-                await self?.handle(event)
+                self?.handle(event)
             }
         }
         coordinator.start()
@@ -72,10 +62,6 @@ final class SenseVoiceViewModel: ObservableObject {
 
     func ensureMicAlive() {
         coordinator.recoverAudioSession()
-    }
-
-    func updateMicrophoneKeepAlive(_ duration: MicrophoneKeepAliveDuration) {
-        coordinator.updateIdleStandbyTimeout(duration.timeoutDuration)
     }
 
     func toggleRecording() {
@@ -93,50 +79,38 @@ final class SenseVoiceViewModel: ObservableObject {
         transcript = ""
     }
 
-    func synchronizeExternalRequest() {
-        coordinator.synchronizeKeyboardCommands()
+    func updateRecordingLevel(_ level: Float) {
+        guard state == .recording else { return }
+        let normalized = Double(level)
+        recordingLevel = normalized.isFinite ? min(max(normalized, 0), 1) : 0
     }
 
-    private func handle(_ event: DictationCoordinatorEvent) async {
+    private func handle(_ event: DictationCoordinatorEvent) {
         switch event {
         case .loading:
-            stopVolumeSampling(resetLevel: true)
+            recordingLevel = 0
             state = .loading
             partialStatus = "Preparing speech recognition..."
 
         case .ready:
-            stopVolumeSampling(resetLevel: true)
+            recordingLevel = 0
             state = .idle
-            partialStatus = "Ready. Hold mic on keyboard to dictate."
-            await liveActivityManager.ensureActive()
-
-        case .standby:
-            stopVolumeSampling(resetLevel: true)
-            state = .standby
-            partialStatus = "Microphone paused to save battery."
-            await liveActivityManager.endAll()
+            partialStatus = "Ready. Dictate here or directly in the Stet keyboard."
 
         case .starting:
-            let wasStandby = state == .standby
-            stopVolumeSampling(resetLevel: true)
+            recordingLevel = 0
             state = .starting
             partialStatus = "Starting microphone..."
-            if wasStandby {
-                await liveActivityManager.ensureActive()
-            }
 
         case .recording:
             state = .recording
             partialStatus = "Recording..."
-            startVolumeSampling()
 
         case .transcribing:
-            stopVolumeSampling(resetLevel: false)
             state = .processing
             partialStatus = "Decoding..."
 
         case .rewriting:
-            stopVolumeSampling(resetLevel: false)
             state = .rewriting
             partialStatus = "Rewriting..."
 
@@ -144,7 +118,7 @@ final class SenseVoiceViewModel: ObservableObject {
             transcript = text
 
         case .completed(let sessionId, let text, _):
-            stopVolumeSampling(resetLevel: true)
+            recordingLevel = 0
             transcript = text
             state = .idle
             completedSessionId = sessionId
@@ -154,34 +128,10 @@ final class SenseVoiceViewModel: ObservableObject {
             }
 
         case .failed:
-            stopVolumeSampling(resetLevel: true)
+            recordingLevel = 0
             let userFacingMessage = "Dictation isn't available right now. Please try again."
             state = .failed(userFacingMessage)
             partialStatus = userFacingMessage
-            await liveActivityManager.endAll()
         }
-    }
-
-    private func startVolumeSampling() {
-        guard volumeSampler == nil else { return }
-        sampleVolume()
-        volumeSampler = Timer.publish(every: 0.06, on: .main, in: .common)
-            .autoconnect()
-            .sink { [weak self] _ in
-                self?.sampleVolume()
-            }
-    }
-
-    private func stopVolumeSampling(resetLevel: Bool) {
-        volumeSampler?.cancel()
-        volumeSampler = nil
-        if resetLevel {
-            recordingLevel = 0
-        }
-    }
-
-    private func sampleVolume() {
-        let level = Double(volumeTransport.readVolume())
-        recordingLevel = level.isFinite ? min(max(level, 0), 1) : 0
     }
 }
