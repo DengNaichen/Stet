@@ -113,28 +113,29 @@
 **向转写和改写提供哪些词（本 spec 拥有）**
 
 - **FR-010**：启用开关关闭时，向转写 prompt、Nano hotwords 和改写 preferredSpellings 提供的词条均为空。
-- **FR-011**：改写 preferredSpellings：提供全部词条（手动与自动），不设数量上限，按列表顺序；macOS 与 iOS 相同，与选用哪个改写服务无关。
-- **FR-012**：Fun-ASR Nano hotwords：先排列全部手动词条，再排列自动词条；依次选入，跳过会使逗号拼接后的总长度超过 400 个字符的词条，最多选 50 个。
-- **FR-013**：其他 macOS 本地引擎的转写 prompt：Parakeet（FluidAudio）提供全部词条的逗号拼接；Apple Speech 提供与 FR-012 相同的选择结果，以便运行时回退到 Nano 时仍有热词。各引擎是否、怎样使用，见[转写引擎与模型准备](transcription-engines.md) spec。
-- **FR-014**：iOS 开启个人词典时向 Apple Speech 提供前 100 条词条作为转写提示。
-- **FR-015**：会议转写不使用词典。（当前行为）
+- **FR-011**：本机维护词条活跃度与纠错统计（不写入 iCloud 键值存储）：自动词条超过 30 天未在听写或修正学习中出现时自动休眠，不再提供给转写和改写；再次出现时自动复活，并可在 macOS 词典页保留为手动词条或一键清理。手动词条永不自动休眠或删除。
+- **FR-012**：活跃词条按本地动态评分排序（综合手动基础分、7 天新词加分、修正学习次数加权和 14 天半衰期的近期命中活跃度，同分保持原顺序）。改写 preferredSpellings 提供排名前 50 条活跃词条（macOS 与 iOS 一致，与选用哪个改写服务无关，且不剔除仅从 Nano 排除的词条）。
+- **FR-013**：Fun-ASR Nano hotwords：在动态排序后的活跃词条中排除用户标记为“从 Nano 排除”的词，再依次选入，跳过会使逗号拼接后的总长度超过 400 个字符的词条，最多选 50 个。
+- **FR-014**：其他 macOS 本地引擎的转写 prompt：Parakeet（FluidAudio）提供排好序的活跃词条逗号拼接；Apple Speech 提供与 FR-013 相同的选择结果，以便运行时回退到 Nano 时仍有热词。各引擎是否、怎样使用，见[转写引擎与模型准备](transcription-engines.md) spec。
+- **FR-015**：iOS 开启个人词典时向 Apple Speech 提供排名前 100 条活跃词条作为转写提示。
+- **FR-016**：会议转写不使用词典。（当前行为）
 
 **启用开关**
 
-- **FR-016**：启用开关默认开启，只保存在本机，不随 iCloud 同步。
-- **FR-017**：关闭开关不删除任何词条；关闭时停止自动学习的规则见 [修正学习](correction-learning.md) FR-009。
+- **FR-017**：启用开关默认开启，只保存在本机，不随 iCloud 同步。
+- **FR-018**：关闭开关不删除任何词条；关闭时停止自动学习的规则见 [修正学习](correction-learning.md) FR-009。
 
 **iCloud 同步与冲突**
 
-- **FR-018**：词条列表和来源信息必须同时写入本机缓存和 iCloud 键值存储；每次修改后都写入整份列表。
-- **FR-019**：读取时云端存在词条数组（包括空数组）就以云端为准并刷新本机缓存；云端不存在时使用本机缓存。明确的空云端数组按删除处理。
-- **FR-020**：收到 iCloud 外部变更通知且涉及词典键时，用云端整份列表替换本机缓存，并通知界面刷新。
-- **FR-021**：冲突以 iCloud 键值存储最后写入的整份列表为准，不做逐条合并。（待产品确认）
-- **FR-022**：macOS 与 iOS 共用同一 iCloud 键值存储标识（Release 为 `$(TeamIdentifierPrefix)NaichengDeng.Stet`，Debug 另加 `.Debug` 后缀），同一 Apple 账号下的 Mac 与 iPhone 自动同步个人词典；首次切换到共享标识时对本机缓存与云端已有词条执行一次增量合并（保留手动来源优先），此后遵守云端清空语义。
+- **FR-019**：词条列表和来源信息必须同时写入本机缓存和 iCloud 键值存储；每次修改后都写入整份列表。
+- **FR-020**：读取时云端存在词条数组（包括空数组）就以云端为准并刷新本机缓存；云端不存在时使用本机缓存。明确的空云端数组按删除处理。
+- **FR-021**：收到 iCloud 外部变更通知且涉及词典键时，用云端整份列表替换本机缓存，并通知界面刷新。
+- **FR-022**：冲突以 iCloud 键值存储最后写入的整份列表为准，不做逐条合并。（待产品确认）
+- **FR-023**：macOS 与 iOS 共用同一 iCloud 键值存储标识（Release 为 `$(TeamIdentifierPrefix)NaichengDeng.Stet`，Debug 另加 `.Debug` 后缀），同一 Apple 账号下的 Mac 与 iPhone 自动同步个人词典；首次切换到共享标识时对本机缓存与云端已有词条执行一次增量合并（保留手动来源优先），此后遵守云端清空语义。
 
 **数据去向**
 
-- **FR-023**：词条会出现在发给用户选定改写服务的请求中，也会交给本机转写引擎；除此之外只经 iCloud 键值存储同步，不发送到其他服务。
+- **FR-024**：词条会出现在发给用户选定改写服务的请求中，也会交给本机转写引擎；除此之外只经 iCloud 键值存储同步，不发送到其他服务。
 
 ### 关键实体
 
@@ -149,27 +150,26 @@
 
 - **SC-001**：添加、删除、清空在同一 iCloud 键值存储的设备间同步后结果一致；清空后被旧缓存复活的词条数为 0。
 - **SC-002**：词典关闭时，转写 prompt 与改写请求中出现的词条数为 0。
-- **SC-003**：Nano hotwords 任何时候不超过 50 个词条、400 个字符，且手动词条优先。
+- **SC-003**：Nano hotwords 任何时候不超过 50 个词条、400 个字符；改写 preferredSpellings 不超过 50 个活跃词条；30 天未使用的自动词条不进入两者。
 - **SC-004**：查重键相同的词条在列表中最多出现一次。
 
 ## 假设
 
 - iCloud 键值存储的系统总容量约 1 MB；800,000 字节的导入上限为此预留余量。
 - iCloud 未登录或不可用时，词典仅在本机工作。
-- iOS 键盘扩展不读取词典。
+- 词条活跃度统计仅存本机 `dictionary.termStats.v1`，不随 iCloud 同步。
 
 ## 待产品确认
 
-1. **冲突策略**：当前整份列表后写覆盖（FR-021），离线并发修改会丢失一方。可选方向：保持；改为按词条合并（需定义删除的表示）。
+1. **冲突策略**：当前整份列表后写覆盖（FR-022），离线并发修改会丢失一方。可选方向：保持；改为按词条合并（需定义删除的表示）。
 2. **容量上限**：手动添加不检查 800,000 字节上限（FR-008），超出系统容量时同步会失败且无提示。可选方向：所有写入统一检查上限；保持。
 3. **iOS 管理能力**：iOS 没有启用开关、编辑、清空和来源显示（FR-006）。可选方向：补齐；保持精简。
-4. **改写词条无上限**：改写会收到全部词条（FR-011），大词典会显著加长改写请求。可选方向：保持；设上限或按相关性筛选。
 
 ## 与当前实现的已知差异（非规范，供评审）
 
 以下记录当前实现的关键细节，不代表产品决定。
 
-- 两端按构建配置共用 iCloud 键值存储标识（见 FR-022）（[macOS entitlements](../../StetMac/Stet.entitlements)、[iOS entitlements](../../StetMobile/StetMobile/StetMobile.entitlements)），两端通过 [DictionaryModel](../../Packages/StetEngine/Sources/StetCore/DictionaryModel.swift) 互相同步，首次升级时执行一次 `dictionary.kvs.unifiedMergeV1` 合并。
+- 两端按构建配置共用 iCloud 键值存储标识（见 FR-023）（[macOS entitlements](../../StetMac/Stet.entitlements)、[iOS entitlements](../../StetMobile/StetMobile/StetMobile.entitlements)），两端通过 [DictionaryModel](../../Packages/StetEngine/Sources/StetCore/DictionaryModel.swift) 互相同步，首次升级时执行一次 `dictionary.kvs.unifiedMergeV1` 合并。
 - 冲突处理是整份覆盖：[DictionaryModel](../../Packages/StetEngine/Sources/StetCore/DictionaryModel.swift) 的 `updateRecords` 每次写整份数组，外部变更通知时整份替换本机缓存。
 - 手动添加（`addEntries`）不检查 `maximumStoredUTF8ByteCount`，只有 `importEntries` 检查。
 - Parakeet 收到全部词条的 prompt，但 [FluidAudioTranscriptionService](../../StetMac/Core/FluidAudio/FluidAudioTranscriptionService.swift) 的 `transcribe` 没有使用 prompt 参数；Apple Speech 同样忽略 prompt。词条选择见 [DictationPipelineFactory](../../StetMac/Core/DictationPipeline/DictationPipelineFactory.swift) 的 `makeTranscriptionPrompt` 和 [FunASRNanoHotwordPrompt](../../Packages/StetEngine/Sources/StetCore/FunASRNanoHotwordPrompt.swift)。

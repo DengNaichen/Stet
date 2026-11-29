@@ -13,6 +13,7 @@
         @Published private(set) var isEnabled = true
         @Published private(set) var records: [GlossaryEntry] = []
         @Published private(set) var hotwordReviewTerms: [String] = []
+        @Published private(set) var dormantAutomaticEntries: [String] = []
         var entries: [String] { records.map(\.term) }
 
         func source(for term: String) -> GlossaryEntry.Source {
@@ -60,7 +61,7 @@
                 queue: .main
             ) { [weak self] _ in
                 guard let self else { return }
-                self.records = self.dictionaryModel.loadRecords()
+                self.refreshRecords()
             }
             self.reviewObserver = NotificationCenter.default.addObserver(
                 forName: .hotwordLearningReviewDidChange,
@@ -82,8 +83,23 @@
 
         func load() {
             isEnabled = dictionaryModel.loadIsEnabled()
-            records = dictionaryModel.loadRecords()
+            refreshRecords()
             hotwordReviewTerms = hotwordReviewStore.pendingTerms()
+        }
+
+        func keepDormantEntry(_ term: String) {
+            _ = dictionaryModel.promoteToManual(term)
+            refreshRecords()
+        }
+
+        func cleanUpDormantEntries() {
+            _ = dictionaryModel.removeDormantAutomaticEntries()
+            refreshRecords()
+        }
+
+        private func refreshRecords() {
+            records = dictionaryModel.loadRecords()
+            dormantAutomaticEntries = dictionaryModel.loadDormantAutomaticRecords().map(\.term)
         }
 
         func excludeHotwordSuggestions(_ terms: [String]) {
@@ -105,7 +121,7 @@
             guard canAddDraftEntries else { return }
 
             _ = dictionaryModel.addEntries(from: draft)
-            records = dictionaryModel.loadRecords()
+            refreshRecords()
             draft = ""
         }
 
@@ -124,17 +140,18 @@
             }
             dictionaryModel.saveEntries(updated)
             _ = dictionaryModel.addEntries(from: text)
-            records = dictionaryModel.loadRecords()
+            refreshRecords()
         }
 
         func removeEntry(_ entry: String) {
             _ = dictionaryModel.removeEntry(entry)
-            records = dictionaryModel.loadRecords()
+            refreshRecords()
         }
 
         func clearEntries() {
             dictionaryModel.clear()
             records = []
+            dormantAutomaticEntries = []
         }
 
         func exportCSVData() -> Data {
@@ -153,7 +170,7 @@
                 let text = try DictionaryModel.importText(from: data)
                 let format = DictionaryImportFormat.inferred(from: url)
                 let result = try dictionaryModel.importEntries(from: text, format: format)
-                records = dictionaryModel.loadRecords()
+                refreshRecords()
                 importAlert = .success(added: result.addedCount, skipped: result.skippedCount)
             } catch let error as DictionaryImportError {
                 importAlert = .failure(

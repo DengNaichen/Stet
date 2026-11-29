@@ -55,8 +55,16 @@
                 )
             let interactionSoundPlayer = InteractionSoundPlayer()
             MacDictationCompletionNotificationService.shared.installDelegateIfNeeded()
+            let dictionaryModel = settingsStore.dictionaryModel
             let workflowController = MacDictationWorkflowController(
-                dictationViewModel: DictationViewModel(session: DictationSession(speechService: speechService)),
+                dictationViewModel: DictationViewModel(
+                    session: DictationSession(
+                        speechService: speechService,
+                        recordDictionaryHits: { text in
+                            _ = dictionaryModel.recordTranscriptHits(in: text)
+                        }
+                    )
+                ),
                 captureCoordinator: captureCoordinator,
                 mediaPlaybackController: mediaPlaybackController,
                 systemAudioMuting: systemAudioMuting,

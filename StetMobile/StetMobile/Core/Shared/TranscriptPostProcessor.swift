@@ -60,13 +60,15 @@ final class SettingsTranscriptPostProcessor: TranscriptPostProcessing {
 
     func processWithOutcome(_ transcript: String) async -> TranscriptPostProcessOutcome {
         guard let configuration = settingsStore.configurationIfEnabled() else {
+            dictionary.recordTranscriptHits(in: transcript)
             return TranscriptPostProcessOutcome(text: transcript, didRewrite: false)
         }
 
-        let preferredSpellings = dictionary.loadIsEnabled() ? dictionary.loadEntries() : []
+        let preferredSpellings = dictionary.loadIsEnabled() ? dictionary.loadRewritePreferredSpellings() : []
         let result = await executor.execute(
             configuration: configuration,
             request: .cleanup(transcript, audience: .human, preferredSpellings: preferredSpellings))
+        dictionary.recordTranscriptHits(in: result.text)
         return TranscriptPostProcessOutcome(
             text: result.text, didRewrite: result.didRewrite, durationMs: result.durationMs)
     }

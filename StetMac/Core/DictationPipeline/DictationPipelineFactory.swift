@@ -78,20 +78,28 @@ struct DictationPipelineFactory: Sendable {
 
             transcriptionLanguageCode = snapshot.transcriptionPrimaryLanguage
             preferredSpellings = direct.preferredSpellings
-            let records =
+            let rawRecords =
                 snapshot.personalDictionaryRecords.isEmpty
                 ? FunASRNanoHotwordPrompt.records(from: preferredSpellings)
                 : snapshot.personalDictionaryRecords
+            let rankedRecords = DictionaryTermRanker.rankedActiveRecords(
+                from: rawRecords,
+                stats: snapshot.personalDictionaryTermStats
+            )
             let excludedHotwordKeys = Set(HotwordLearningReviewStore().excludedTerms().map { $0.lowercased() })
-            let injectableRecords = records.filter { !excludedHotwordKeys.contains($0.term.lowercased()) }
+            let injectableRecords = rankedRecords.filter { !excludedHotwordKeys.contains($0.term.lowercased()) }
             injectedHotwords =
                 snapshot.transcriptionEngine == .funASRNano
-                ? FunASRNanoHotwordPrompt.selectedRecords(from: injectableRecords).map {
+                ? FunASRNanoHotwordPrompt.selectedRecords(
+                    from: injectableRecords,
+                    preservingOrder: true
+                ).map {
                     HotwordLearningTerm(term: $0.term, source: $0.source)
                 } : []
             promptProvider = Self.makePromptProvider(
                 records: injectableRecords,
-                engine: snapshot.transcriptionEngine
+                engine: snapshot.transcriptionEngine,
+                preservingOrder: true
             )
             usesAudienceAwareLocalPrompts = true
 
@@ -130,11 +138,12 @@ struct DictationPipelineFactory: Sendable {
 
     nonisolated static func makeTranscriptionPrompt(
         records: [GlossaryEntry],
-        engine: StoredTranscriptionEngine
+        engine: StoredTranscriptionEngine,
+        preservingOrder: Bool = false
     ) -> String? {
         switch engine {
         case .funASRNano:
-            return FunASRNanoHotwordPrompt.makePrompt(from: records)
+            return FunASRNanoHotwordPrompt.makePrompt(from: records, preservingOrder: preservingOrder)
         case .fluidAudio:
             guard !records.isEmpty else { return nil }
             return records.map(\.term).joined(separator: ", ")
@@ -142,15 +151,22 @@ struct DictationPipelineFactory: Sendable {
             // Apple Speech does not consume prompts, but using Nano's prompt here
             // preserves dictionary/hotword behavior when Apple Speech falls back
             // to Fun-ASR Nano at runtime.
-            return FunASRNanoHotwordPrompt.makePrompt(from: records)
+            return FunASRNanoHotwordPrompt.makePrompt(from: records, preservingOrder: preservingOrder)
         }
     }
 
     private nonisolated static func makePromptProvider(
         records: [GlossaryEntry],
-        engine: StoredTranscriptionEngine
+        engine: StoredTranscriptionEngine,
+        preservingOrder: Bool = false
     ) -> (@Sendable () async -> String?)? {
-        guard let prompt = makeTranscriptionPrompt(records: records, engine: engine) else {
+        guard
+            let prompt = makeTranscriptionPrompt(
+                records: records,
+                engine: engine,
+                preservingOrder: preservingOrder
+            )
+        else {
             return nil
         }
 
