@@ -124,6 +124,8 @@
             let settings = settingsSnapshot
             if settings.shouldPauseMediaDuringDictation {
                 mediaPlaybackController.pausePlaybackIfNeeded()
+                // Capture can save startup buffers before the session enters .listening.
+                systemAudioMuting?.activateMuteIfNeeded()
             }
 
             let shouldDelayActivationForPrompt = settings.interactionSoundsEnabled
@@ -314,15 +316,6 @@
                 mediaResumeTask = nil
             }
 
-            // Keep the heavy system mute out of launch/startup work.
-            // External playback is paused earlier; the tap is only activated once
-            // capture is actually live.
-            if settingsSnapshot.shouldPauseMediaDuringDictation,
-                matchesListeningState(newState)
-            {
-                _ = systemAudioMuting?.activateMuteIfNeeded()
-            }
-
             if previousState.isCaptureInFlight,
                 !newState.isCaptureInFlight
             {
@@ -346,7 +339,7 @@
                 }
 
                 guard !Task.isCancelled,
-                    !matchesListeningState(dictationViewModel.state)
+                    !dictationViewModel.state.isCaptureInFlight
                 else {
                     return
                 }
@@ -359,14 +352,6 @@
 
         private static func countWords(in text: String) -> Int {
             DictationWordCounter.displayUnits(in: text)
-        }
-
-        private func matchesListeningState(_ state: DictationState) -> Bool {
-            if case .listening = state {
-                return true
-            }
-
-            return false
         }
     }
 #endif

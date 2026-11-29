@@ -24,9 +24,11 @@
     private final class TestSystemAudioMuting: SystemAudioMuting {
         private(set) var activateCallCount = 0
         private(set) var restoreCallCount = 0
+        var onActivate: (() -> Void)?
 
         func activateMuteIfNeeded() -> Bool {
             activateCallCount += 1
+            onActivate?()
             return true
         }
 
@@ -205,9 +207,11 @@
             subject.viewModel.send(.resetTapped)
         }
 
-        @Test func stateTransitionsActivateAndRestoreSystemAudioMuteWhenConfigured() async {
+        @Test(arguments: [false, true])
+        func systemAudioMuteActivatesBeforeCaptureAndRestoresAfterStop(interactionSoundsEnabled: Bool) async {
             let defaults = TestSupport.makeUserDefaults()
             defaults.set(true, forKey: MacPreferences.pauseMediaDuringDictation)
+            defaults.set(interactionSoundsEnabled, forKey: MacPreferences.interactionSoundsEnabled)
             let speechService = ControllableSpeechService()
             await speechService.setStopBehavior(.suspended)
             let systemAudioMuting = TestSystemAudioMuting()
@@ -217,11 +221,16 @@
                 systemAudioMuting: systemAudioMuting
             )
 
+            var stateAtMuteActivation: DictationState?
+            systemAudioMuting.onActivate = { [viewModel = subject.viewModel] in
+                stateAtMuteActivation = viewModel.state
+            }
+
             subject.controller.startDictationCapture(source: .hotkey) {}
-            #expect(systemAudioMuting.activateCallCount == 0)
             #expect(await TestSupport.eventually { subject.viewModel.state == .listening })
             subject.controller.handleStateTransition(from: .starting, to: .listening)
-            #expect(await TestSupport.eventually { systemAudioMuting.activateCallCount == 1 })
+            #expect(stateAtMuteActivation == .idle)
+            #expect(systemAudioMuting.activateCallCount == 1)
 
             subject.viewModel.send(.stopTapped)
             subject.controller.handleStateTransition(from: .listening, to: .processing)
