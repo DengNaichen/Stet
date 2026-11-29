@@ -9,7 +9,7 @@ nonisolated enum KeyboardDiagnosticLog {
         subsystem: Bundle.main.bundleIdentifier ?? "NaichengDeng.StetMobile.StetKeyboard",
         category: "KeyboardDiag"
     )
-    private static let lock = NSLock()
+    private static let writer = DispatchQueue(label: "Stet.KeyboardDiagnostics", qos: .utility)
     private static let maxBytes = 64 * 1024
 
     static var fileURL: URL? {
@@ -20,26 +20,21 @@ nonisolated enum KeyboardDiagnosticLog {
     }
 
     static func record(_ event: String) {
-        logger.notice("\(event, privacy: .public)")
-        guard let fileURL else { return }
-        let timestamp = ISO8601DateFormatter().string(from: Date())
-        let line = "\(timestamp) \(event)\n"
-        guard let data = line.data(using: .utf8) else { return }
-
-        lock.withLock {
+        let date = Date()
+        writer.async {
+            logger.notice("\(event, privacy: .public)")
+            guard let fileURL else { return }
+            let timestamp = date.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+            let data = Data("\(timestamp) \(event)\n".utf8)
             let directory = fileURL.deletingLastPathComponent()
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 
-            if let existing = try? Data(contentsOf: fileURL) {
-                var combined = existing
-                combined.append(data)
-                if combined.count > maxBytes {
-                    combined = combined.suffix(maxBytes / 2)
-                }
-                try? combined.write(to: fileURL, options: .atomic)
-            } else {
-                try? data.write(to: fileURL, options: .atomic)
+            var combined = (try? Data(contentsOf: fileURL)) ?? Data()
+            combined.append(data)
+            if combined.count > maxBytes {
+                combined = combined.suffix(maxBytes / 2)
             }
+            try? combined.write(to: fileURL, options: .atomic)
         }
     }
 }

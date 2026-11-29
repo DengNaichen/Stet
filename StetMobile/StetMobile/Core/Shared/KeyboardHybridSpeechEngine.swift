@@ -1,12 +1,19 @@
 import Foundation
-import Speech
 import StetCore
 
-/// Keyboard-side hybrid speech engine:
-/// 1. Attempts iOS 26 `SpeechAnalyzer` (`AppleSpeechDictationEngine`), including per-bundle-ID
-///    `AssetInventory.reserve(locale:)` when needed.
-/// 2. If `SpeechAnalyzer` / `AssetInventory` is unavailable in the keyboard extension sandbox,
-///    transparently falls back to `LegacySFSpeechDictationEngine` (`SFSpeechRecognizer`).
+typealias KeyboardAudioHandler = @MainActor (Result<ASRAudioFrame, any Error>) -> Void
+
+@MainActor
+protocol KeyboardAudioCapturing: AnyObject {
+    func prepare() async throws
+    func start(generation: UUID, handler: @escaping KeyboardAudioHandler) async throws
+    func stop(generation: UUID)
+    func reset() async throws
+    func teardown()
+}
+
+/// Owns the WebKit microphone and FIFO for a keyboard turn. Only a ready recognizer may
+/// advance the FIFO cursor, so a failed SpeechAnalyzer startup can hand off at sample zero.
 @MainActor
 final class KeyboardHybridSpeechEngine: @MainActor ASREngine, MobileASREngineFailureReporting,
     MobileASREngineRoutingReporting
@@ -17,112 +24,172 @@ final class KeyboardHybridSpeechEngine: @MainActor ASREngine, MobileASREngineFai
     var onVolumeUpdate: ((Float) -> Void)?
 
     private let settingsStore: SpeechRecognitionSettingsStore
-    private let audioCapture: any ASRAudioCapturing
+    private let audioCapture: any KeyboardAudioCapturing
     private let analyzerEngine: AppleSpeechDictationEngine
     private let legacyEngine: LegacySFSpeechDictationEngine
+    private let resolveTargets: @MainActor () async throws -> SpeechRecognitionSettingsStore.PreparedRoutingTargets
+    private let configuration: AppleSpeechDictationEngine.Configuration
+    private let backendStartupTimeout: Duration
     private let resultContinuation: AsyncStream<ASRResult>.Continuation
     private let failureContinuation: AsyncStream<MobileASREngineFailure>.Continuation
 
-    private enum ActiveBackend {
+    private enum Backend {
         case analyzer
         case legacy
     }
 
-    private var activeBackend: ActiveBackend?
+    private final class Session {
+        let id: String
+        let generation = UUID()
+        let startedAt = ProcessInfo.processInfo.systemUptime
+        let fifo: AudioSessionFIFO
+        let language: SpeechRecognitionLanguage
+        var backendID: String { generation.uuidString }
+        var backend: Backend?
+        var backendTask: Task<Void, Never>?
+        var backendWatchdog: Task<Void, any Error>?
+        var firstFrameWatchdog: Task<Void, any Error>?
+        var nextVolumeUpdate = ContinuousClock.now
+        var didReturnFromStart = false
+        var isStopped = false
+        var failure: (any Error)?
+
+        init(id: String, fifo: AudioSessionFIFO, language: SpeechRecognitionLanguage) {
+            self.id = id
+            self.fifo = fifo
+            self.language = language
+        }
+
+        func record(_ stage: String, at uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+            let elapsed = Int(((uptime - startedAt) * 1_000).rounded())
+            KeyboardDiagnosticLog.record("kbd_start session=\(id.prefix(8)) ms=\(elapsed) \(stage)")
+        }
+    }
+
+    private var activeSession: Session?
     private var forwardTasks: [Task<Void, Never>] = []
     private var isTornDown = false
+    private var telemetryBySession: [String: DictationRoutingTelemetry] = [:]
 
     init(
         settingsStore: SpeechRecognitionSettingsStore,
-        dictionary: any DictionaryTermsProviding = AppGroupDictionaryReader(),
-        audioCapture: any ASRAudioCapturing
+        dictionary: (any DictionaryTermsProviding)? = nil,
+        audioCapture: any KeyboardAudioCapturing,
+        recognitionBackend: (any AppleSpeechRecognitionBackend)? = nil,
+        legacyRecognition: LegacySFSpeechDictationEngine.OpenRecognition? = nil,
+        configuration: AppleSpeechDictationEngine.Configuration = .default,
+        backendStartupTimeout: Duration = .seconds(15),
+        resolveTargets: (@MainActor () async throws -> SpeechRecognitionSettingsStore.PreparedRoutingTargets)? = nil
     ) {
         self.settingsStore = settingsStore
         self.audioCapture = audioCapture
+        self.configuration = configuration
+        self.backendStartupTimeout = backendStartupTimeout
+        self.resolveTargets =
+            resolveTargets ?? {
+                try await settingsStore.prepareRoutingTargets(
+                    allowsDownload: false, allowSecondaryDownload: false, reservePrimaryIfNeeded: true)
+            }
         self.analyzerEngine = AppleSpeechDictationEngine(
             settingsStore: settingsStore,
-            audioCapture: audioCapture,
-            allowsAssetDownload: false
+            audioCapture: nil,
+            allowsAssetDownload: false,
+            recognitionBackend: recognitionBackend,
+            configuration: configuration
         )
         self.legacyEngine = LegacySFSpeechDictationEngine(
-            settingsStore: settingsStore,
-            dictionary: dictionary,
-            audioCapture: audioCapture
-        )
+            dictionary: dictionary ?? AppGroupDictionaryReader(), openRecognition: legacyRecognition)
         (resultStream, resultContinuation) = AsyncStream.makeStream()
         (failureStream, failureContinuation) = AsyncStream.makeStream()
-
-        analyzerEngine.onVolumeUpdate = { [weak self] level in
-            self?.onVolumeUpdate?(level)
-        }
-        legacyEngine.onVolumeUpdate = { [weak self] level in
-            self?.onVolumeUpdate?(level)
-        }
-
-        startForwardingStreams()
+        forwardStreams(from: .analyzer, results: analyzerEngine.resultStream, failures: analyzerEngine.failureStream)
+        forwardStreams(from: .legacy, results: legacyEngine.resultStream, failures: legacyEngine.failureStream)
     }
 
     func prepare() async throws {
         guard !isTornDown else { throw CancellationError() }
         try await audioCapture.prepare()
-        await logEnvironmentDiagnostics()
     }
 
     func start(sessionId: String) async throws {
+        try Task.checkCancellation()
         guard !isTornDown else { throw CancellationError() }
         cancel()
+        let session = Session(
+            id: sessionId, fifo: configuration.makeAudioFIFO(), language: settingsStore.selectedLanguage)
+        activeSession = session
+        session.record("capture_requested")
 
-        let analyzerReady = await tryPrepareAnalyzerAssetInExtension()
-        try Task.checkCancellation()
-        if analyzerReady {
-            do {
-                activeBackend = .analyzer
-                try await analyzerEngine.start(sessionId: sessionId)
-                KeyboardDiagnosticLog.record("hybrid_start backend=SpeechAnalyzer session=\(sessionId.prefix(8))")
-                return
-            } catch {
-                KeyboardDiagnosticLog.record(
-                    "hybrid_analyzer_start_failed error=\(error.localizedDescription)"
-                )
-                analyzerEngine.cancel()
-                try Task.checkCancellation()
-                activeBackend = nil
+        // The MainActor capture call submits WebKit startup before yielding on a warm page.
+        // Backend work runs across that suspension and can also run while a cold page loads.
+        session.backendTask = Task { [weak self, weak session] in
+            guard let self, let session else { return }
+            await self.startBackend(for: session)
+        }
+        session.backendWatchdog = Task { [weak self, weak session, backendStartupTimeout] in
+            try await Task.sleep(for: backendStartupTimeout)
+            guard let session else { return }
+            self?.fail(session, error: AppleSpeechDictationEngine.EngineError.analyzerStartTimedOut)
+        }
+
+        do {
+            try await audioCapture.start(generation: session.generation) { [weak self, weak session] result in
+                guard let session else { return }
+                self?.receive(result, for: session)
+            }
+            try Task.checkCancellation()
+        } catch {
+            if let failure = session.failure { throw failure }
+            guard session.isStopped, !Task.isCancelled, error is CancellationError else {
+                if activeSession === session { cancel() }
+                throw error
             }
         }
 
-        KeyboardDiagnosticLog.record("hybrid_fallback backend=SFSpeechRecognizer session=\(sessionId.prefix(8))")
-        activeBackend = .legacy
-        do {
-            try await legacyEngine.start(sessionId: sessionId)
-        } catch {
-            activeBackend = nil
-            KeyboardDiagnosticLog.record("hybrid_legacy_start_failed error=\(error.localizedDescription)")
-            throw error
+        guard activeSession === session else {
+            if let failure = session.failure { throw failure }
+            throw CancellationError()
+        }
+        session.didReturnFromStart = true
+        guard !session.isStopped else { return }
+        session.record("capture_ready")
+        if !session.fifo.hasReceivedFrames {
+            session.firstFrameWatchdog = Task { [weak self, weak session, configuration] in
+                try await Task.sleep(for: configuration.firstFrameTimeout)
+                guard let session, !session.fifo.hasReceivedFrames else { return }
+                self?.fail(session, error: AppleSpeechDictationEngine.EngineError.noAudioFrames)
+            }
         }
     }
 
     func stop() {
-        switch activeBackend {
-        case .analyzer:
-            analyzerEngine.stop()
-        case .legacy:
-            legacyEngine.stop()
-        case nil:
-            audioCapture.stop()
-        }
+        guard let session = activeSession, !session.isStopped else { return }
+        session.isStopped = true
+        audioCapture.stop(generation: session.generation)
+        session.fifo.sealEnd()
+        session.firstFrameWatchdog?.cancel()
+        if session.backend == .analyzer { analyzerEngine.stop() }
+        KeyboardDiagnosticLog.record(
+            "kbd_capture_sealed session=\(session.id.prefix(8)) samples=\(session.fifo.totalReceivedSamples) peak=\(session.fifo.peakUnconsumedSamples)"
+        )
     }
 
     func cancel() {
-        switch activeBackend {
+        guard let session = activeSession else { return }
+        activeSession = nil
+        audioCapture.stop(generation: session.generation)
+        session.backendTask?.cancel()
+        session.backendWatchdog?.cancel()
+        session.firstFrameWatchdog?.cancel()
+        session.fifo.abort()
+        switch session.backend {
         case .analyzer: analyzerEngine.cancel()
         case .legacy: legacyEngine.cancel()
         case nil: break
         }
-        activeBackend = nil
     }
 
     func routingTelemetry(for sessionId: String) -> DictationRoutingTelemetry? {
-        analyzerEngine.routingTelemetry(for: sessionId) ?? legacyEngine.routingTelemetry(for: sessionId)
+        telemetryBySession[sessionId]
     }
 
     func resetAudio() async throws {
@@ -133,115 +200,138 @@ final class KeyboardHybridSpeechEngine: @MainActor ASREngine, MobileASREngineFai
     func teardown() {
         guard !isTornDown else { return }
         isTornDown = true
-        for task in forwardTasks {
-            task.cancel()
-        }
+        cancel()
+        forwardTasks.forEach { $0.cancel() }
         forwardTasks.removeAll()
-        activeBackend = nil
+        audioCapture.teardown()
         analyzerEngine.teardown()
         legacyEngine.teardown()
         resultContinuation.finish()
         failureContinuation.finish()
     }
 
-    // MARK: - Private
-
-    private func startForwardingStreams() {
-        let analyzerResults = analyzerEngine.resultStream
-        let legacyResults = legacyEngine.resultStream
-        let analyzerFailures = analyzerEngine.failureStream
-        let legacyFailures = legacyEngine.failureStream
-
-        forwardTasks = [
-            Task { @MainActor [weak self] in
-                for await result in analyzerResults {
-                    guard !Task.isCancelled else { break }
-                    if result.isFinal { self?.activeBackend = nil }
-                    self?.resultContinuation.yield(result)
-                }
-            },
-            Task { @MainActor [weak self] in
-                for await result in legacyResults {
-                    guard !Task.isCancelled else { break }
-                    if result.isFinal { self?.activeBackend = nil }
-                    self?.resultContinuation.yield(result)
-                }
-            },
-            Task { @MainActor [weak self] in
-                for await failure in analyzerFailures {
-                    guard !Task.isCancelled else { break }
-                    self?.activeBackend = nil
-                    KeyboardDiagnosticLog.record("analyzer_runtime_failure message=\(failure.message)")
-                    self?.failureContinuation.yield(failure)
-                }
-            },
-            Task { @MainActor [weak self] in
-                for await failure in legacyFailures {
-                    guard !Task.isCancelled else { break }
-                    self?.activeBackend = nil
-                    KeyboardDiagnosticLog.record("legacy_runtime_failure message=\(failure.message)")
-                    self?.failureContinuation.yield(failure)
-                }
-            },
-        ]
-    }
-
-    private func tryPrepareAnalyzerAssetInExtension() async -> Bool {
-        let language = settingsStore.selectedLanguage
-        do {
-            let locale = try await settingsStore.resolvedLocale()
-            let initialStatus = await Self.moduleStatus(locale: locale)
-            let reserved = await AssetInventory.reservedLocales.map(\.identifier)
-            KeyboardDiagnosticLog.record(
-                "asset_check lang=\(language.rawValue) backend=SpeechTranscriber status=\(Self.describe(initialStatus)) reserved=\(reserved.joined(separator: ","))"
-            )
-            if initialStatus == .installed {
-                return true
+    private func receive(_ result: Result<ASRAudioFrame, any Error>, for session: Session) {
+        guard activeSession === session, !session.isStopped else { return }
+        switch result {
+        case .success(let frame):
+            guard !frame.samples.isEmpty else { return }
+            let isFirst = !session.fifo.hasReceivedFrames
+            guard session.fifo.append(frame.samples) else {
+                fail(session, error: AudioSessionFIFO.FIFOError.backlogExceeded)
+                return
             }
-            if initialStatus == .supported {
-                do {
-                    let didReserve = try await AssetInventory.reserve(locale: locale)
-                    let afterReserve = await Self.moduleStatus(locale: locale)
-                    KeyboardDiagnosticLog.record(
-                        "asset_reserve locale=\(locale.identifier) ok=\(didReserve) after=\(Self.describe(afterReserve))"
-                    )
-                    if afterReserve == .installed {
-                        return true
-                    }
-                } catch {
-                    KeyboardDiagnosticLog.record("asset_reserve_failed error=\(error.localizedDescription)")
-                }
+            if isFirst {
+                session.firstFrameWatchdog?.cancel()
+                let receivedAt = ProcessInfo.processInfo.systemUptime
+                Task { session.record("first_pcm", at: receivedAt) }
             }
-            return false
-        } catch {
-            KeyboardDiagnosticLog.record("asset_resolve_failed error=\(error.localizedDescription)")
-            return false
+            let now = ContinuousClock.now
+            if now >= session.nextVolumeUpdate {
+                session.nextVolumeUpdate = now + configuration.volumeThrottleInterval
+                onVolumeUpdate?(frame.level)
+            }
+        case .failure(let error):
+            fail(session, error: error)
         }
     }
 
-    private func logEnvironmentDiagnostics() async {
-        let language = settingsStore.selectedLanguage
-        let sfAuth = SFSpeechRecognizer.authorizationStatus().rawValue
-        let sfRecognizer = SFSpeechRecognizer(locale: Locale(identifier: language.localeIdentifier))
-        let sfAvailable = sfRecognizer?.isAvailable ?? false
-        let sfOnDevice = sfRecognizer?.supportsOnDeviceRecognition ?? false
-        KeyboardDiagnosticLog.record(
-            "env_prepare lang=\(language.rawValue) backend=SpeechTranscriber sf_auth=\(sfAuth) sf_avail=\(sfAvailable) sf_on_device=\(sfOnDevice)"
+    private func startBackend(for session: Session) async {
+        do {
+            let targets = try await resolveTargets()
+            guard activeSession === session, !Task.isCancelled else { return }
+            session.record("targets_ready")
+            session.backend = .analyzer
+            try analyzerEngine.startBuffered(
+                sessionId: session.backendID,
+                startedAt: session.startedAt,
+                targets: targets,
+                fifo: session.fifo,
+                onReady: { [weak session] in
+                    session?.backendWatchdog?.cancel()
+                    session?.record("backend_ready backend=SpeechAnalyzer")
+                },
+                onStartupFailure: { [weak self, weak session] error in
+                    guard let self, let session else { return }
+                    session.backendTask = Task { [weak self, weak session] in
+                        guard let session else { return }
+                        await self?.startLegacy(for: session, analyzerError: error)
+                    }
+                }
+            )
+        } catch {
+            await startLegacy(for: session, analyzerError: error)
+        }
+    }
+
+    private func startLegacy(for session: Session, analyzerError: any Error) async {
+        guard activeSession === session, !Task.isCancelled else { return }
+        session.record("fallback error=\(analyzerError.localizedDescription)")
+        session.backend = .legacy
+        do {
+            try await legacyEngine.start(
+                sessionId: session.backendID, language: session.language, startedAt: session.startedAt,
+                fifo: session.fifo)
+            guard activeSession === session else { return }
+            session.backendWatchdog?.cancel()
+            session.record("backend_ready backend=SFSpeechRecognizer")
+        } catch {
+            fail(session, error: error)
+        }
+    }
+
+    private func fail(_ session: Session, error: any Error) {
+        guard activeSession === session else { return }
+        session.failure = error
+        session.record("failed error=\(error.localizedDescription)")
+        cancel()
+        if session.didReturnFromStart {
+            failureContinuation.yield(
+                MobileASREngineFailure(sessionId: session.id, message: error.localizedDescription))
+        }
+    }
+
+    private func forwardStreams(
+        from backend: Backend, results: AsyncStream<ASRResult>, failures: AsyncStream<MobileASREngineFailure>
+    ) {
+        forwardTasks.append(
+            Task { [weak self] in
+                for await result in results {
+                    guard let self, let session = self.activeSession,
+                        session.backendID == result.sessionId, session.backend == backend
+                    else { continue }
+                    if result.isFinal {
+                        self.recordTelemetry(for: session)
+                        self.cancel()
+                    }
+                    self.resultContinuation.yield(
+                        ASRResult(
+                            sessionId: session.id, text: result.text, isFinal: result.isFinal, metrics: result.metrics)
+                    )
+                }
+            }
+        )
+        forwardTasks.append(
+            Task { [weak self] in
+                for await failure in failures {
+                    guard let self, let session = self.activeSession,
+                        session.backendID == failure.sessionId, session.backend == backend
+                    else { continue }
+                    self.fail(session, error: BackendFailure(message: failure.message))
+                }
+            }
         )
     }
 
-    private static func moduleStatus(locale: Locale) async -> AssetInventory.Status {
-        let modules = [AppleSpeechModule.speech(locale: locale, mode: .streaming)]
-        return await AssetInventory.status(forModules: modules)
+    private func recordTelemetry(for session: Session) {
+        let telemetry =
+            analyzerEngine.routingTelemetry(for: session.backendID)
+            ?? legacyEngine.routingTelemetry(for: session.backendID)
+        if telemetryBySession.count >= 16 { telemetryBySession.removeAll() }
+        telemetryBySession[session.id] = telemetry
     }
 
-    private static func describe(_ status: AssetInventory.Status) -> String {
-        switch status {
-        case .installed: "installed"
-        case .supported: "supported"
-        case .downloading: "downloading"
-        case .unsupported: "unsupported"
-        @unknown default: "unknown"
-        }
+    private struct BackendFailure: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
     }
 }

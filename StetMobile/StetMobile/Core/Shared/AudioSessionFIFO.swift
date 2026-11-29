@@ -246,6 +246,7 @@ nonisolated final class AudioSessionFIFO: @unchecked Sendable {
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 let immediate: Result<Snapshot, any Error>? = lock.withLock {
+                    if Task.isCancelled { return .failure(CancellationError()) }
                     if let error = terminalError {
                         return .failure(error)
                     }
@@ -279,6 +280,7 @@ nonisolated final class AudioSessionFIFO: @unchecked Sendable {
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 let immediate: Result<[Float]?, any Error>? = lock.withLock {
+                    if Task.isCancelled { return .failure(CancellationError()) }
                     if let error = terminalError {
                         return .failure(error)
                     }

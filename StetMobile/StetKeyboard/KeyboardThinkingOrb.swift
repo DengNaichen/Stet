@@ -120,6 +120,7 @@ private struct KeyboardThinkingOrbEngine {
     private var fromPoses: [KeyboardThinkingOrbDotPose]
 
     private(set) var mode: KeyboardThinkingOrbMode = .idle
+    private var isEnteringListeningFromSearching = false
     private var hasAppliedInitialMode = false
     private var elapsedTime = 0.0
     private var modeChangedAt = -100.0
@@ -147,6 +148,7 @@ private struct KeyboardThinkingOrbEngine {
             fromColor = currentColor
             modeChangedAt = elapsedTime
         }
+        isEnteringListeningFromSearching = mode == .searching && newMode == .listening
         mode = newMode
     }
 
@@ -169,11 +171,18 @@ private struct KeyboardThinkingOrbEngine {
 
         let since = elapsedTime - modeChangedAt
         let isDone = mode == .done
-        let dur =
-            reduceMotion
-            ? KeyboardThinkingOrbPreset.reducedMorphDuration
-            : (isDone ? 0.450 : KeyboardThinkingOrbPreset.morphDuration)
-        let stag = reduceMotion ? 0.0 : (isDone ? 0.0010 : KeyboardThinkingOrbPreset.staggerSeconds)
+        let dur: Double
+        let stag: Double
+        if isEnteringListeningFromSearching {
+            dur = 0.110
+            stag = 0
+        } else {
+            dur =
+                reduceMotion
+                ? KeyboardThinkingOrbPreset.reducedMorphDuration
+                : (isDone ? 0.450 : KeyboardThinkingOrbPreset.morphDuration)
+            stag = reduceMotion ? 0.0 : (isDone ? 0.0010 : KeyboardThinkingOrbPreset.staggerSeconds)
+        }
 
         let tc = min(1.0, max(0.0, since / dur))
         let ec = KeyboardThinkingOrbEasing.calm(tc)

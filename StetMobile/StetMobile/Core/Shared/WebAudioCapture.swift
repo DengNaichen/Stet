@@ -53,9 +53,10 @@ nonisolated enum WebAudioPCMDecoder {
 /// invisible 1×1 `WKWebView` that runs `navigator.mediaDevices.getUserMedia` in WebKit's own
 /// WebContent/GPU processes.
 ///
-/// The `AudioContext` is created lazily on `start(handler:)` and closed on `stop()`, so merely
+/// The `AudioContext` is created on demand and closed on stop, so merely
 /// displaying the keyboard never grabs audio focus or switches Bluetooth routes.
-nonisolated final class WebAudioCapture: NSObject, ASRAudioCapturing, @unchecked Sendable {
+@MainActor
+final class WebAudioCapture: NSObject, KeyboardAudioCapturing {
     static let sampleRate: Double = ASRAudioFrame.sampleRate
 
     private static let logger = Logger(
@@ -65,25 +66,31 @@ nonisolated final class WebAudioCapture: NSObject, ASRAudioCapturing, @unchecked
     private static let messageHandlerName = "capture"
     private static let secureContextBaseURL = URL(string: "https://keyboard-dictation.invalid/")!
 
-    private let gateLock = NSLock()
-    private var frameHandler: ASRAudioFrameHandler?
+    private final class Capture {
+        let generation: UUID
+        let handler: KeyboardAudioHandler
+        var startWaiter: CheckedContinuation<Void, any Error>?
+        var didRequestStart = false
 
-    @MainActor private var webView: WKWebView?
-    @MainActor private var isAttached = false
-    @MainActor private var isPageReady = false
-    @MainActor private var isCapturing = false
-    @MainActor private var heartbeatTimer: Timer?
-    @MainActor private var readyWaiters: [UUID: CheckedContinuation<Void, any Error>] = [:]
-    @MainActor private var startWaiters: [UUID: CheckedContinuation<Void, any Error>] = [:]
+        init(generation: UUID, handler: @escaping KeyboardAudioHandler) {
+            self.generation = generation
+            self.handler = handler
+        }
+    }
 
-    @MainActor
+    private var webView: WKWebView?
+    private var pageID = UUID()
+    private var isPageReady = false
+    private var activeCapture: Capture?
+    private var heartbeatTimer: Timer?
+    private var readyWaiters: [UUID: CheckedContinuation<Void, any Error>] = [:]
+
     func attach(to parentView: UIView) {
         if let existing = webView {
             if existing.superview !== parentView {
                 parentView.addSubview(existing)
                 parentView.sendSubviewToBack(existing)
             }
-            isAttached = true
             return
         }
 
@@ -105,291 +112,181 @@ nonisolated final class WebAudioCapture: NSObject, ASRAudioCapturing, @unchecked
         parentView.sendSubviewToBack(view)
 
         webView = view
-        isAttached = true
-        isPageReady = false
         loadCapturePage(in: view)
     }
 
     func prepare() async throws {
-        try await waitForPageReady(timeoutSeconds: 5.0)
+        try await waitForPageReady(id: UUID())
     }
 
-    func start(handler: @escaping ASRAudioFrameHandler) async throws {
-        try gateLock.withLock {
-            guard frameHandler == nil else {
-                throw ASRAudioCaptureError.consumerAlreadyActive
-            }
-            frameHandler = handler
+    private func waitForPageReady(id waiterID: UUID) async throws {
+        try Task.checkCancellation()
+        guard webView != nil else { throw WebAudioCaptureError.notAttached }
+        if isPageReady { return }
+
+        let timeout = Task { [weak self] in
+            try await Task.sleep(for: .seconds(5))
+            self?.readyWaiters.removeValue(forKey: waiterID)?.resume(throwing: WebAudioCaptureError.webViewNotReady)
         }
+        defer { timeout.cancel() }
+
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                readyWaiters[waiterID] = continuation
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.readyWaiters.removeValue(forKey: waiterID)?.resume(throwing: CancellationError())
+            }
+        }
+    }
+
+    func start(generation: UUID, handler: @escaping KeyboardAudioHandler) async throws {
+        try Task.checkCancellation()
+        guard activeCapture == nil else { throw ASRAudioCaptureError.consumerAlreadyActive }
+        let capture = Capture(generation: generation, handler: handler)
+        activeCapture = capture
 
         do {
-            try await waitForPageReady(timeoutSeconds: 5.0)
-            try await startWebCapture(timeoutSeconds: 6.0)
-        } catch {
-            clearFrameHandler()
-            Task { @MainActor [weak self] in
-                self?.stopWebCaptureOnMain()
+            try await waitForPageReady(id: generation)
+            try Task.checkCancellation()
+            guard activeCapture === capture else { throw CancellationError() }
+            guard let webView else { throw WebAudioCaptureError.notAttached }
+
+            let timeout = Task { [weak self, weak capture] in
+                try await Task.sleep(for: .seconds(6))
+                guard capture?.startWaiter != nil else { return }
+                self?.finishCapture(generation: generation, error: WebAudioCaptureError.startTimedOut)
             }
+            defer { timeout.cancel() }
+
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { continuation in
+                    capture.startWaiter = continuation
+                    capture.didRequestStart = true
+                    startHeartbeat(generation: generation)
+                    let script = "startCapture('\(generation.uuidString)', '\(pageID.uuidString)'); 0"
+                    webView.evaluateJavaScript(script) { [weak self] _, error in
+                        guard let error else { return }
+                        self?.finishCapture(
+                            generation: generation,
+                            error: WebAudioCaptureError.captureFailed(error.localizedDescription)
+                        )
+                    }
+                }
+            } onCancel: {
+                Task { @MainActor [weak self] in
+                    self?.stop(generation: generation)
+                }
+            }
+            try Task.checkCancellation()
+            guard activeCapture === capture else { throw CancellationError() }
+        } catch {
+            stop(generation: generation)
             throw error
         }
     }
 
-    func stop() {
-        clearFrameHandler()
-        Task { @MainActor [weak self] in
-            self?.stopWebCaptureOnMain()
-        }
+    func stop(generation: UUID) {
+        finishCapture(generation: generation, error: CancellationError())
     }
 
     func reset() async throws {
-        clearFrameHandler()
-        await MainActor.run {
-            self.stopWebCaptureOnMain()
-            self.isPageReady = false
-            if let webView = self.webView {
-                self.loadCapturePage(in: webView)
-            }
-        }
-        try await waitForPageReady(timeoutSeconds: 5.0)
+        if let activeCapture { stop(generation: activeCapture.generation) }
+        if let webView { loadCapturePage(in: webView) }
+        try await prepare()
     }
 
     func teardown() {
-        clearFrameHandler()
-        Task { @MainActor [weak self] in
-            self?.teardownOnMain()
-        }
-    }
-
-    // MARK: - Private Synchronization
-
-    private func clearFrameHandler() {
-        gateLock.withLock {
-            frameHandler = nil
-        }
-    }
-
-    private func deliver(_ result: Result<ASRAudioFrame, ASRAudioCaptureError>) {
-        let handler = gateLock.withLock { frameHandler }
-        handler?(result)
-    }
-
-    @MainActor
-    private func loadCapturePage(in webView: WKWebView) {
-        webView.loadHTMLString(Self.captureHTML, baseURL: Self.secureContextBaseURL)
-    }
-
-    private func waitForPageReady(timeoutSeconds: Double) async throws {
-        let alreadyReady = await MainActor.run { () -> Bool in
-            guard isAttached, webView != nil else { return false }
-            return isPageReady
-        }
-        if alreadyReady { return }
-
-        let attached = await MainActor.run { isAttached && webView != nil }
-        guard attached else {
-            throw WebAudioCaptureError.notAttached
-        }
-
-        let waiterID = UUID()
-        try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
-                Task { @MainActor [weak self] in
-                    guard let self else {
-                        continuation.resume(throwing: CancellationError())
-                        return
-                    }
-                    if self.isPageReady {
-                        continuation.resume()
-                        return
-                    }
-                    self.readyWaiters[waiterID] = continuation
-                    Task { @MainActor [weak self] in
-                        try? await Task.sleep(for: .seconds(timeoutSeconds))
-                        self?.failReadyWaiter(id: waiterID, error: WebAudioCaptureError.webViewNotReady)
-                    }
-                }
-            }
-        } onCancel: {
-            Task { @MainActor [weak self] in
-                self?.failReadyWaiter(id: waiterID, error: CancellationError())
-            }
-        }
-    }
-
-    private func startWebCapture(timeoutSeconds: Double) async throws {
-        let waiterID = UUID()
-        try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
-                Task { @MainActor [weak self] in
-                    guard let self, let webView = self.webView, self.isPageReady else {
-                        continuation.resume(throwing: WebAudioCaptureError.webViewNotReady)
-                        return
-                    }
-                    self.isCapturing = true
-                    self.startWaiters[waiterID] = continuation
-                    self.startHeartbeatTimer()
-
-                    webView.evaluateJavaScript("startCapture(); 0") { [weak self] _, error in
-                        guard let error else { return }
-                        Task { @MainActor [weak self] in
-                            self?.handleStartFailureOnMain(
-                                reason: error.localizedDescription
-                            )
-                        }
-                    }
-
-                    Task { @MainActor [weak self] in
-                        try? await Task.sleep(for: .seconds(timeoutSeconds))
-                        self?.failStartWaiter(id: waiterID, error: WebAudioCaptureError.startTimedOut)
-                    }
-                }
-            }
-        } onCancel: {
-            Task { @MainActor [weak self] in
-                self?.failStartWaiter(id: waiterID, error: CancellationError())
-                self?.stopWebCaptureOnMain()
-            }
-        }
-    }
-
-    @MainActor
-    private func startHeartbeatTimer() {
-        heartbeatTimer?.invalidate()
-        heartbeatTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self, self.isCapturing else { return }
-                self.webView?.evaluateJavaScript("captureHeartbeat(); 0", completionHandler: nil)
-            }
-        }
-    }
-
-    @MainActor
-    private func stopHeartbeatTimer() {
-        heartbeatTimer?.invalidate()
-        heartbeatTimer = nil
-    }
-
-    @MainActor
-    private func stopWebCaptureOnMain() {
-        stopHeartbeatTimer()
-        let wasCapturing = isCapturing
-        isCapturing = false
-        failAllStartWaiters(error: CancellationError())
-        if wasCapturing {
-            webView?.evaluateJavaScript("stopCapture(); 0", completionHandler: nil)
-        }
-    }
-
-    @MainActor
-    private func teardownOnMain() {
-        stopWebCaptureOnMain()
-        failAllReadyWaiters(error: CancellationError())
+        if let activeCapture { stop(generation: activeCapture.generation) }
+        resolveReadyWaiters(with: .failure(CancellationError()))
         if let webView {
             webView.stopLoading()
             webView.configuration.userContentController.removeScriptMessageHandler(forName: Self.messageHandlerName)
             webView.removeFromSuperview()
         }
         webView = nil
-        isAttached = false
+        pageID = UUID()
         isPageReady = false
     }
 
-    @MainActor
-    private func failReadyWaiter(id: UUID, error: any Error) {
-        guard let continuation = readyWaiters.removeValue(forKey: id) else { return }
-        continuation.resume(throwing: error)
+    private func loadCapturePage(in webView: WKWebView) {
+        isPageReady = false
+        pageID = UUID()
+        webView.loadHTMLString(Self.captureHTML(pageID: pageID), baseURL: Self.secureContextBaseURL)
     }
 
-    @MainActor
-    private func failAllReadyWaiters(error: any Error) {
+    private func startHeartbeat(generation: UUID) {
+        heartbeatTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.activeCapture?.generation == generation else { return }
+                self.webView?.evaluateJavaScript(
+                    "captureHeartbeat('\(generation.uuidString)'); 0", completionHandler: nil)
+            }
+        }
+    }
+
+    private func finishCapture(generation: UUID, error: any Error) {
+        guard let capture = activeCapture, capture.generation == generation else { return }
+        activeCapture = nil
+        readyWaiters.removeValue(forKey: generation)?.resume(throwing: error)
+        heartbeatTimer?.invalidate()
+        heartbeatTimer = nil
+        if capture.didRequestStart {
+            webView?.evaluateJavaScript("stopCapture('\(generation.uuidString)'); 0", completionHandler: nil)
+        }
+        if let waiter = capture.startWaiter {
+            capture.startWaiter = nil
+            waiter.resume(throwing: error)
+        } else if !(error is CancellationError) {
+            capture.handler(.failure(error))
+        }
+    }
+
+    private func resolveReadyWaiters(with result: Result<Void, any Error>) {
         let waiters = readyWaiters.values
         readyWaiters.removeAll()
         for waiter in waiters {
-            waiter.resume(throwing: error)
+            waiter.resume(with: result)
         }
     }
 
-    @MainActor
-    private func resolveAllReadyWaiters() {
-        let waiters = readyWaiters.values
-        readyWaiters.removeAll()
-        for waiter in waiters {
-            waiter.resume()
-        }
-    }
-
-    @MainActor
-    private func failStartWaiter(id: UUID, error: any Error) {
-        guard let continuation = startWaiters.removeValue(forKey: id) else { return }
-        continuation.resume(throwing: error)
-    }
-
-    @MainActor
-    private func failAllStartWaiters(error: any Error) {
-        let waiters = startWaiters.values
-        startWaiters.removeAll()
-        for waiter in waiters {
-            waiter.resume(throwing: error)
-        }
-    }
-
-    @MainActor
-    private func resolveAllStartWaiters() {
-        let waiters = startWaiters.values
-        startWaiters.removeAll()
-        for waiter in waiters {
-            waiter.resume()
-        }
-    }
-
-    @MainActor
-    private func handleStartFailureOnMain(reason: String) {
-        stopHeartbeatTimer()
-        isCapturing = false
-        let error = WebAudioCaptureError.captureFailed(reason)
-        if !startWaiters.isEmpty {
-            failAllStartWaiters(error: error)
-        } else {
-            deliver(.failure(.audioUnavailable))
-            clearFrameHandler()
-        }
-    }
-
-    @MainActor
     fileprivate func handleScriptMessage(_ body: Any) {
-        guard let message = body as? [String: Any], let type = message["type"] as? String else {
+        guard let message = body as? [String: Any],
+            message["pageID"] as? String == pageID.uuidString,
+            let type = message["type"] as? String
+        else { return }
+
+        if type == "ready" {
+            isPageReady = true
+            resolveReadyWaiters(with: .success(()))
+            KeyboardDiagnosticLog.record("web_audio_page_ready")
             return
         }
+        guard let capture = activeCapture, capture.didRequestStart,
+            message["generation"] as? String == capture.generation.uuidString
+        else { return }
 
         switch type {
-        case "ready":
-            isPageReady = true
-            Self.logger.debug("event=web_audio_page_ready")
-            KeyboardDiagnosticLog.record("web_audio_page_ready")
-            resolveAllReadyWaiters()
-
         case "started":
-            let rate = (message["sampleRate"] as? NSNumber)?.doubleValue ?? 0
-            Self.logger.info("event=web_audio_capture_started native_sample_rate=\(rate, privacy: .public)")
-            KeyboardDiagnosticLog.record("web_audio_started native_rate=\(Int(rate))")
-            resolveAllStartWaiters()
+            guard let waiter = capture.startWaiter else { return }
+            capture.startWaiter = nil
+            waiter.resume()
+            let rate = (message["sampleRate"] as? NSNumber)?.intValue ?? 0
+            KeyboardDiagnosticLog.record(
+                "web_audio_started generation=\(capture.generation.uuidString.prefix(8)) native_rate=\(rate)")
 
         case "audio":
-            guard isCapturing,
-                let base64 = message["data"] as? String
-            else { return }
+            guard let base64 = message["data"] as? String else { return }
             let rms = (message["rms"] as? NSNumber)?.floatValue ?? 0
             if let frame = WebAudioPCMDecoder.decodeFrame(base64PCM: base64, rms: rms) {
-                deliver(.success(frame))
+                capture.handler(.success(frame))
             }
 
         case "interrupted", "failed":
             let reason = message["reason"] as? String ?? "unknown"
-            Self.logger.error(
-                "event=web_audio_capture_\(type, privacy: .public) reason=\(reason, privacy: .public)"
-            )
+            finishCapture(generation: capture.generation, error: WebAudioCaptureError.captureFailed(reason))
             KeyboardDiagnosticLog.record("web_audio_\(type) reason=\(reason)")
-            handleStartFailureOnMain(reason: reason)
 
         default:
             break
@@ -398,10 +295,14 @@ nonisolated final class WebAudioCapture: NSObject, ASRAudioCapturing, @unchecked
 
     // MARK: - Inline Capture Page
 
-    private static let captureHTML = """
+    private static func captureHTML(pageID: UUID) -> String {
+        """
         <!doctype html><html><body><script>
         const targetRate = \(Int(sampleRate));
-        const post = message => window.webkit.messageHandlers.\(messageHandlerName).postMessage(message);
+        const pageID = '\(pageID.uuidString)';
+        const post = message => window.webkit.messageHandlers.\(messageHandlerName).postMessage({
+          ...message, pageID,
+        });
         const encode = samples => {
           const bytes = new Uint8Array(samples.buffer, 0, samples.length * 2);
           let binary = '';
@@ -411,12 +312,18 @@ nonisolated final class WebAudioCapture: NSObject, ASRAudioCapturing, @unchecked
           return btoa(binary);
         };
         let lastHeartbeat = performance.now();
-        window.captureHeartbeat = () => { lastHeartbeat = performance.now(); };
-        let activeCleanup = () => {};
-        window.stopCapture = () => { activeCleanup(); };
-        window.addEventListener('pagehide', () => { activeCleanup(); });
-        window.startCapture = async () => {
-          activeCleanup();
+        let active;
+        window.captureHeartbeat = generation => {
+          if (active?.generation === generation) lastHeartbeat = performance.now();
+        };
+        window.stopCapture = generation => {
+          if (active?.generation === generation) active.cleanup();
+        };
+        window.addEventListener('pagehide', () => { active?.cleanup(); });
+        window.startCapture = async (generation, requestedPage) => {
+          if (requestedPage !== pageID) return;
+          active?.cleanup();
+          const send = message => post({ ...message, generation });
           let stopping = false, stream, context, source, processor, sink, watchdog;
           const audioSession = navigator.audioSession;
           const previousType = audioSession?.type ?? 'auto';
@@ -433,14 +340,14 @@ nonisolated final class WebAudioCapture: NSObject, ASRAudioCapturing, @unchecked
               audioSession.onstatechange = null;
               try { audioSession.type = previousType; } catch (_) {}
             }
-            if (activeCleanup === cleanup) { activeCleanup = () => {}; }
+            if (active?.generation === generation) active = undefined;
           };
           const interrupted = reason => {
             if (stopping) return;
             cleanup();
-            post({ type: 'interrupted', reason });
+            send({ type: 'interrupted', reason });
           };
-          activeCleanup = cleanup;
+          active = { generation, cleanup };
           try {
             try { if (audioSession) audioSession.type = 'play-and-record'; } catch (_) {}
             stream = await navigator.mediaDevices.getUserMedia({
@@ -452,7 +359,7 @@ nonisolated final class WebAudioCapture: NSObject, ASRAudioCapturing, @unchecked
             track.onended = () => interrupted('track-ended');
             context = new AudioContext({ latencyHint: 'interactive' });
             await context.resume();
-            if (stopping) { cleanup(); return; }
+            if (stopping) return;
             processor = context.createScriptProcessor(1024, 1, 1);
             sink = context.createGain();
             sink.gain.value = 0;
@@ -491,27 +398,27 @@ nonisolated final class WebAudioCapture: NSObject, ASRAudioCapturing, @unchecked
                 }
               }
               if (written > 0) {
-                post({
+                send({
                   type: 'audio',
                   data: encode(output.subarray(0, written)),
                   rms: Math.sqrt(energy / input.length),
                 });
               }
             };
-            post({ type: 'started', sampleRate: context.sampleRate });
+            send({ type: 'started', sampleRate: context.sampleRate });
           } catch (error) {
             if (stopping) return;
             cleanup();
-            post({ type: 'failed', reason: (error?.name ?? 'Error') + ': ' + (error?.message ?? String(error)) });
+            send({ type: 'failed', reason: (error?.name ?? 'Error') + ': ' + (error?.message ?? String(error)) });
           }
         };
         post({ type: 'ready' });
         </script></body></html>
         """
+    }
 }
 
 extension WebAudioCapture: WKUIDelegate, WKNavigationDelegate {
-    @MainActor
     func webView(
         _ webView: WKWebView,
         requestMediaCapturePermissionFor origin: WKSecurityOrigin,
@@ -519,15 +426,19 @@ extension WebAudioCapture: WKUIDelegate, WKNavigationDelegate {
         type: WKMediaCaptureType,
         decisionHandler: @escaping (WKPermissionDecision) -> Void
     ) {
-        decisionHandler(type == .microphone ? .grant : .deny)
+        decisionHandler(type == .microphone && activeCapture?.didRequestStart == true ? .grant : .deny)
     }
 
-    @MainActor
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         Self.logger.error("event=web_content_process_terminated")
         KeyboardDiagnosticLog.record("web_audio_process_terminated")
-        isPageReady = false
-        handleStartFailureOnMain(reason: "web content process terminated")
+        guard self.webView === webView else { return }
+        if let capture = activeCapture {
+            finishCapture(
+                generation: capture.generation,
+                error: WebAudioCaptureError.captureFailed("web content process terminated")
+            )
+        }
         loadCapturePage(in: webView)
     }
 }
