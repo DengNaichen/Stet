@@ -1,8 +1,8 @@
 import Foundation
 import OSLog
 
-/// Lightweight, size-capped diagnostic log persisted in the shared App Group container so
-/// keyboard extension runtime issues can be inspected from a connected device via `devicectl`.
+/// Lightweight, size-capped diagnostic log persisted under `Library/Caches` inside the shared
+/// App Group container so keyboard extension runtime issues can be inspected via `devicectl`.
 /// Never log transcripts, dictionary entries, or credentials here.
 nonisolated enum KeyboardDiagnosticLog {
     private static let logger = Logger(
@@ -13,7 +13,10 @@ nonisolated enum KeyboardDiagnosticLog {
     private static let maxBytes = 64 * 1024
 
     static var fileURL: URL? {
-        StetMobileAppGroup.containerURL?.appendingPathComponent("keyboard_diag.log")
+        StetMobileAppGroup.containerURL?
+            .appendingPathComponent("Library", isDirectory: true)
+            .appendingPathComponent("Caches", isDirectory: true)
+            .appendingPathComponent("keyboard_diag.log")
     }
 
     static func record(_ event: String) {

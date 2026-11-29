@@ -219,15 +219,9 @@ final class KeyboardHybridSpeechEngine: @MainActor ASREngine, MobileASREngineFai
 
     private static func moduleStatus(
         locale: Locale,
-        backend: SpeechTranscriberBackend
+        backend: AppleSpeechTranscriberBackend
     ) async -> AssetInventory.Status {
-        let modules: [any SpeechModule] =
-            switch backend {
-            case .speechTranscriber:
-                [SpeechTranscriber(locale: locale, preset: .progressiveTranscription)]
-            case .dictationTranscriber:
-                [DictationTranscriber(locale: locale, preset: .progressiveLongDictation)]
-            }
+        let modules = AppleSpeechModule(locale: locale, backend: backend, mode: .streaming).modules
         return await AssetInventory.status(forModules: modules)
     }
 

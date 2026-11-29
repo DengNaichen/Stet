@@ -17,6 +17,10 @@ enum StetMobileAppGroup {
         "dictionary.entries.provenance.v1",
         "dictionary.enabled",
     ]
+    private static let legacyPrefixesToMigrate: [String] = [
+        "rewrite.model.",
+        "rewrite.thinkingLevel.",
+    ]
 
     static var defaults: UserDefaults {
         UserDefaults(suiteName: identifier) ?? .standard
@@ -39,6 +43,12 @@ enum StetMobileAppGroup {
             guard shared.object(forKey: key) == nil, let value = legacy.object(forKey: key) else {
                 continue
             }
+            shared.set(value, forKey: key)
+        }
+        for (key, value) in legacy.dictionaryRepresentation() {
+            guard legacyPrefixesToMigrate.contains(where: { key.hasPrefix($0) }),
+                shared.object(forKey: key) == nil
+            else { continue }
             shared.set(value, forKey: key)
         }
         shared.set(true, forKey: migrationMarkerKey)

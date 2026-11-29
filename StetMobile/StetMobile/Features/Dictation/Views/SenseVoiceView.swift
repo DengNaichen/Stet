@@ -5,7 +5,7 @@ struct SenseVoiceView: View {
     @ObservedObject var viewModel: SenseVoiceViewModel
     @ObservedObject private var timingStore = DictationTimingStore.shared
     var languageLabel: String?
-    var speechAssetStatus: SpeechAssetStatus = .installed
+    var speechAssetStatus: AppleSpeechAssetStatus = .installed
     var isRewriteEnabled: Bool = false
     var onOpenSettings: (() -> Void)?
 
@@ -253,7 +253,7 @@ struct SenseVoiceView: View {
                     .buttonBorderShape(.capsule)
                     .controlSize(.regular)
 
-                    if !speechAssetStatus.isReady, let onOpenSettings {
+                    if !speechAssetStatus.isInstalled, let onOpenSettings {
                         Button("Speech Settings") {
                             onOpenSettings()
                         }
@@ -271,11 +271,11 @@ struct SenseVoiceView: View {
                     .background(Color(.tertiarySystemFill), in: Circle())
 
                 VStack(spacing: 6) {
-                    Text(viewModel.state == .recording ? "Listening…" : "Ready to Dictate")
+                    Text(emptyHeadlineText)
                         .font(.headline)
                         .foregroundStyle(.primary)
 
-                    Text("Tap the orb below to test here, or switch to the Stet keyboard in any app.")
+                    Text(emptySubtitleText)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -433,6 +433,19 @@ struct SenseVoiceView: View {
         }
     }
 
+    private var emptyHeadlineText: String {
+        switch viewModel.state {
+        case .recording:
+            "Listening…"
+        default:
+            "Ready to Dictate"
+        }
+    }
+
+    private var emptySubtitleText: String {
+        "Tap the orb below to test here, or switch to the Stet keyboard in any app."
+    }
+
     private var statusHeadline: String {
         switch viewModel.state {
         case .loading:
@@ -453,7 +466,7 @@ struct SenseVoiceView: View {
     }
 
     private var emptyStateGuidance: String {
-        if !speechAssetStatus.isReady {
+        if !speechAssetStatus.isInstalled {
             return "Download the on-device speech model in Settings, or tap Retry after granting microphone access."
         }
         return "Check microphone permission in iOS Settings and tap Retry."
