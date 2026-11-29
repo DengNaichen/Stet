@@ -296,20 +296,25 @@ struct AutoLanguageRoutingTests {
     }
 
     @MainActor
-    @Test func autoLIDRoutesToEnglishAndDeliversBufferedAndLiveSamplesInOrder() async throws {
+    @Test(arguments: [false, true])
+    func autoLIDRoutesToEnglishAndDeliversBufferedAndLiveSamplesInOrder(initialGuessIsChinese: Bool) async throws {
         let suiteName = "EngineAutoLIDEnglishTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let capture = FakeCapture()
         let backend = FakeRecognitionBackend(finalTextByLocale: ["en-US": "hello from auto route"])
-        let lid = FakeLanguageIdentifier(
-            scores: SpokenLanguageScores(
-                logProbabilitiesByCode: ["en": log(0.98), "zh": log(0.005)],
-                fbankMs: 0.2,
-                inferenceMs: 5.0
-            )
+        let englishScores = SpokenLanguageScores(
+            logProbabilitiesByCode: ["en": log(0.98), "zh": log(0.005)],
+            fbankMs: 0.2,
+            inferenceMs: 5.0
         )
+        let chineseScores = SpokenLanguageScores(
+            logProbabilitiesByCode: ["zh": log(0.98), "en": log(0.005)],
+            fbankMs: 0.2,
+            inferenceMs: 5.0
+        )
+        let lid = FakeLanguageIdentifier(scores: initialGuessIsChinese ? chineseScores : englishScores)
 
         let engine = AppleSpeechDictationEngine(
             settingsStore: SpeechRecognitionSettingsStore(defaults: defaults),
@@ -337,16 +342,26 @@ struct AutoLanguageRoutingTests {
         var results = engine.resultStream.makeAsyncIterator()
         try await engine.start(sessionId: "s-en")
 
-        // Emit 1.2s of active speech (> 1.0s early lock) with tagged amplitudes encoding sample index.
-        let totalSamples = 19_200
-        let frameSize = 1_600
-        for offset in stride(from: 0, to: totalSamples, by: frameSize) {
-            let samples: [Float] = (0..<frameSize).map { i in
-                let idx = offset + i
-                // High-energy speech wave with unique monotone offset encoding sample identity.
-                return 0.2 + Float(idx) * 1e-6
+        // Tag amplitudes by sample index so the test can also check prefix replay.
+        var totalSamples = 0
+        func emitSamples(upTo end: Int) {
+            let frameSize = 1_600
+            for offset in stride(from: totalSamples, to: end, by: frameSize) {
+                let samples = (offset..<(offset + frameSize)).map { 0.2 + Float($0) * 1e-6 }
+                capture.emit(samples: samples, level: 0.6)
             }
-            capture.emit(samples: samples, level: 0.6)
+            totalSamples = end
+        }
+
+        emitSamples(upTo: 19_200)  // 1.2 seconds
+        if initialGuessIsChinese {
+            let firstInferenceDeadline = ContinuousClock.now + .seconds(2)
+            while lid.identifyCallCount == 0, ContinuousClock.now < firstInferenceDeadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            try #require(lid.identifyCallCount > 0)
+            lid.setScores(englishScores)
+            emitSamples(upTo: 41_600)  // 2.6 seconds
         }
 
         // Wait until LID runs and backend session is created, then stream 0.2s more live audio.
@@ -607,7 +622,8 @@ private final class FakeCapture: ASRAudioCapturing, @unchecked Sendable {
 private final class FakeLanguageIdentifier: SpokenLanguageIdentifying, @unchecked Sendable {
     private let lock = NSLock()
     private var scores: SpokenLanguageScores
-    private(set) var identifyCallCount = 0
+    private var callCount = 0
+    var identifyCallCount: Int { lock.withLock { callCount } }
     private var isSlow = false
     var isModelAvailable: Bool = true
 
@@ -628,7 +644,7 @@ private final class FakeLanguageIdentifier: SpokenLanguageIdentifying, @unchecke
 
     func identify(samples _: [Float]) async throws -> SpokenLanguageScores {
         let (shouldDelay, scores) = lock.withLock {
-            identifyCallCount += 1
+            callCount += 1
             return (isSlow, scores)
         }
         if shouldDelay {

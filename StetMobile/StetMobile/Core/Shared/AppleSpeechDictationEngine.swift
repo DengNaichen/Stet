@@ -678,8 +678,8 @@ final class AppleSpeechDictationEngine:
         let policy = configuration.routingPolicy
         let maxWindowSamples = Int(policy.maxLIDWindowSeconds * ASRAudioFrame.sampleRate)
         let deadline = ContinuousClock.now + .seconds(policy.wallClockDeadlineSeconds)
-        var didAttemptEarlyLock = false
-        var lastScores: SpokenLanguageScores?
+        var earlyChecks = [policy.earlyLockSpeechSeconds, policy.recheckSpeechSeconds][...]
+        var lastInference: (sampleCount: Int, scores: SpokenLanguageScores)?
 
         while true {
             try Task.checkCancellation()
@@ -701,14 +701,19 @@ final class AppleSpeechDictationEngine:
                         reachedWallClock && !snapshot.isSealed
                         ? .wallClockDeadlineFallback
                         : .insufficientSpeechFallback
-                    return RouteOutcome(target: targets.primary, reason: reason, scores: lastScores)
+                    return RouteOutcome(target: targets.primary, reason: reason, scores: lastInference?.scores)
                 }
 
                 do {
-                    let scores = try await runLIDWithBudget(
-                        samples: window,
-                        budget: snapshot.isSealed ? configuration.lidStopBudget : .seconds(1)
-                    )
+                    let scores: SpokenLanguageScores
+                    if let lastInference, lastInference.sampleCount == snapshot.totalReceivedSamples {
+                        scores = lastInference.scores
+                    } else {
+                        scores = try await runLIDWithBudget(
+                            samples: window,
+                            budget: snapshot.isSealed ? configuration.lidStopBudget : .seconds(1)
+                        )
+                    }
                     let decision = policy.evaluate(
                         primary: targets.primary.language,
                         secondary: secondary.language,
@@ -726,17 +731,19 @@ final class AppleSpeechDictationEngine:
                 } catch is CancellationError {
                     throw CancellationError()
                 } catch EngineError.lidTimedOut {
-                    return RouteOutcome(target: targets.primary, reason: .lidTimeoutFallback, scores: lastScores)
+                    return RouteOutcome(
+                        target: targets.primary, reason: .lidTimeoutFallback, scores: lastInference?.scores)
                 } catch {
-                    return RouteOutcome(target: targets.primary, reason: .lidFailedFallback, scores: lastScores)
+                    return RouteOutcome(
+                        target: targets.primary, reason: .lidFailedFallback, scores: lastInference?.scores)
                 }
             }
 
-            if !didAttemptEarlyLock, activity.activeSpeechSeconds >= policy.earlyLockSpeechSeconds {
-                didAttemptEarlyLock = true
+            if let nextCheck = earlyChecks.first, activity.activeSpeechSeconds >= nextCheck {
+                earlyChecks = earlyChecks.drop { $0 <= activity.activeSpeechSeconds }
                 do {
                     let scores = try await runLIDWithBudget(samples: window, budget: configuration.lidStopBudget)
-                    lastScores = scores
+                    lastInference = (snapshot.totalReceivedSamples, scores)
                     if let earlyDecision = policy.evaluate(
                         primary: targets.primary.language,
                         secondary: secondary.language,
@@ -754,10 +761,9 @@ final class AppleSpeechDictationEngine:
                     }
                 } catch is CancellationError {
                     throw CancellationError()
-                } catch EngineError.lidTimedOut {
-                    return RouteOutcome(target: targets.primary, reason: .lidTimeoutFallback, scores: lastScores)
                 } catch {
-                    return RouteOutcome(target: targets.primary, reason: .lidFailedFallback, scores: lastScores)
+                    // An optional early check can fail or time out while the model warms up.
+                    // Keep collecting audio for the next check or the final decision.
                 }
             }
 

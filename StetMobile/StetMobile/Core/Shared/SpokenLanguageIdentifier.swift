@@ -310,8 +310,10 @@ nonisolated struct LanguageRoutingDecision: Sendable, Equatable {
 nonisolated struct LanguageRoutingPolicy: Sendable {
     /// Minimum active speech needed before a final (e.g. stop-triggered) routing decision can switch away from primary.
     let minActiveSpeechForDecision: Double
-    /// Active speech target for optional early lock if confidence is extreme.
+    /// First opportunity to switch to the secondary language with strong evidence.
     let earlyLockSpeechSeconds: Double
+    /// Recheck ambiguous results before committing to the primary language.
+    let recheckSpeechSeconds: Double
     /// Active speech target for full streaming decision lock.
     let standardLockSpeechSeconds: Double
     /// Maximum audio window passed into LID (seconds after onset).
@@ -324,15 +326,16 @@ nonisolated struct LanguageRoutingPolicy: Sendable {
     let chinesePrimaryEnglishThreshold: Double
     /// General conditional probability threshold for non-Chinese primary pairs.
     let defaultSecondaryThreshold: Double
-    /// Extreme conditional probability threshold for early lock at `earlyLockSpeechSeconds`.
+    /// Confidence required for an early lock.
     let earlyLockThreshold: Double
 
     static let `default` = LanguageRoutingPolicy(
         minActiveSpeechForDecision: 0.35,
         earlyLockSpeechSeconds: 1.0,
-        standardLockSpeechSeconds: 1.5,
-        maxLIDWindowSeconds: 2.0,
-        wallClockDeadlineSeconds: 2.5,
+        recheckSpeechSeconds: 2.5,
+        standardLockSpeechSeconds: 4.0,
+        maxLIDWindowSeconds: 5.5,
+        wallClockDeadlineSeconds: 5.5,
         minCandidatePairMass: 0.02,
         chinesePrimaryEnglishThreshold: 0.85,
         defaultSecondaryThreshold: 0.80,
@@ -412,7 +415,7 @@ nonisolated struct LanguageRoutingPolicy: Sendable {
                     activeSpeechSeconds: activeSpeechSeconds
                 )
             }
-            if pSecondaryGivenPair <= (1.0 - earlyLockThreshold) {
+            if activeSpeechSeconds >= recheckSpeechSeconds, pPrimary >= earlyLockThreshold {
                 return LanguageRoutingDecision(
                     selectedLanguage: primary,
                     reason: .earlyLockPrimary,
