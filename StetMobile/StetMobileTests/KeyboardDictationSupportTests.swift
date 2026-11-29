@@ -2,6 +2,7 @@ import Foundation
 import StetCore
 import SwiftData
 import Testing
+import UIKit
 @testable import StetMobile
 
 struct KeyboardDictationSupportTests {
@@ -193,6 +194,82 @@ struct KeyboardDictationSupportTests {
 
         hardware.emit(.success(ASRAudioFrame(samples: [0.5], level: 0.8)))
         #expect(received == 1)
+    }
+
+    @Test func returnKeyPresentationMapsHostReturnKeyTypes() {
+        #expect(KeyboardReturnKeyPresentation.title(for: .send) == "send")
+        #expect(KeyboardReturnKeyPresentation.title(for: .search) == "search")
+        #expect(KeyboardReturnKeyPresentation.title(for: .google) == "search")
+        #expect(KeyboardReturnKeyPresentation.title(for: .done) == "done")
+        #expect(KeyboardReturnKeyPresentation.title(for: .go) == "go")
+        #expect(KeyboardReturnKeyPresentation.title(for: .next) == "next")
+        #expect(KeyboardReturnKeyPresentation.title(for: .default) == "return")
+        #expect(KeyboardReturnKeyPresentation.title(for: nil) == "return")
+    }
+
+    @Test func lastDictationUndoTrackerHandlesDeleteReconcileAndSafeConsume() {
+        var tracker = KeyboardLastDictationUndoTracker()
+        #expect(!tracker.canUndo)
+
+        tracker.recordInsertion("   ")
+        #expect(!tracker.canUndo)
+
+        tracker.recordInsertion("你好😀!")
+        #expect(tracker.canUndo)
+
+        tracker.handleManualBackwardDelete()
+        #expect(tracker.lastInsertedText == "你好😀")
+
+        // Still matches when host exposes trailing window or full prefix.
+        tracker.reconcile(documentContextBeforeInput: "prefix 你好😀")
+        #expect(tracker.canUndo)
+        tracker.reconcile(documentContextBeforeInput: "好😀")
+        #expect(tracker.canUndo)
+
+        // Consumes grapheme count when context still matches.
+        #expect(tracker.consumeUndoDeleteCount(documentContextBeforeInput: "prefix 你好😀") == 3)
+        #expect(!tracker.canUndo)
+
+        // Invalidates safely when user moves the cursor elsewhere.
+        tracker.recordInsertion("hello")
+        tracker.reconcile(documentContextBeforeInput: "somewhere else")
+        #expect(!tracker.canUndo)
+
+        tracker.recordInsertion("world")
+        #expect(tracker.consumeUndoDeleteCount(documentContextBeforeInput: "different") == 0)
+        #expect(!tracker.canUndo)
+    }
+
+    @Test func cursorTrackpadWaitsForThresholdAndTracksIncrementalSteps() {
+        var trackpad = KeyboardCursorTrackpad(activationThreshold: 10, pointsPerCharacter: 12)
+        #expect(!trackpad.isActive)
+
+        #expect(trackpad.update(translationX: 9) == 0)
+        #expect(!trackpad.isActive)
+
+        #expect(trackpad.update(translationX: 10) == 0)
+        #expect(trackpad.isActive)
+
+        #expect(trackpad.update(translationX: 22) == 1)
+        #expect(trackpad.update(translationX: 35) == 1)
+        #expect(trackpad.update(translationX: 20) == -2)
+        #expect(trackpad.update(translationX: -22) == -1)
+
+        trackpad.reset()
+        #expect(!trackpad.isActive)
+        #expect(trackpad.update(translationX: -22) == -1)
+    }
+
+    @Test func wingKeysAndLanguageSwitchAdaptPunctuationWhileKeepingHalfWidthSymbols() {
+        #expect(KeyboardWingKeys.leftSymbols == ["/", "@", "#", "-"])
+        #expect(KeyboardWingKeys.rightPunctuation(for: .chineseSimplified) == ["，", "。", "？"])
+        #expect(KeyboardWingKeys.rightPunctuation(for: .englishUS) == [",", ".", "?"])
+        #expect(KeyboardWingKeys.rightPunctuation(for: .japanese) == ["、", "。", "？"])
+
+        #expect(KeyboardLanguageSwitch.shortBadge(for: .chineseSimplified) == "中")
+        #expect(KeyboardLanguageSwitch.shortBadge(for: .englishUS) == "EN")
+        #expect(KeyboardLanguageSwitch.nextLanguage(after: .chineseSimplified) == .englishUS)
+        #expect(KeyboardLanguageSwitch.nextLanguage(after: .englishUS) == .chineseSimplified)
     }
 }
 
