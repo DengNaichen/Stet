@@ -5,6 +5,7 @@
         @ObservedObject var openAIViewModel: MacOpenAISettingsViewModel
         var scrollTarget: MacSettingsTargetSection? = nil
         var scrollTrigger: Int = 0
+        var onOpenOverview: (() -> Void)? = nil
 
         @StateObject private var audioViewModel = MacAudioSettingsViewModel()
 
@@ -22,8 +23,11 @@
                 LinearHairlineDivider()
                     .padding(.vertical, 2)
 
-                MacRefineSettingsSections(viewModel: openAIViewModel)
-                    .id(MacSettingsTargetSection.aiRefine)
+                MacRefineSettingsSections(
+                    viewModel: openAIViewModel,
+                    onOpenOverview: onOpenOverview
+                )
+                .id(MacSettingsTargetSection.aiRefine)
             }
             .task {
                 audioViewModel.onAppear()

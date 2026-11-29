@@ -9,17 +9,20 @@ public struct AnthropicRewriteService: TextRewriteService {
     private let model: String
     private let baseURL: URL
     private let session: URLSession
+    private let usageRecorder: any APIUsageRecording
 
     public nonisolated init(
         apiKey: String,
         model: String,
         baseURL: URL = URL(string: "https://api.anthropic.com/v1/messages")!,
-        session: URLSession
+        session: URLSession,
+        usageRecorder: any APIUsageRecording = APIUsageStore.shared
     ) {
         self.apiKey = apiKey
         self.model = model
         self.baseURL = baseURL
         self.session = session
+        self.usageRecorder = usageRecorder
     }
 
     public func prewarm(_ request: TextRewriteRequest) async {
@@ -86,7 +89,15 @@ public struct AnthropicRewriteService: TextRewriteService {
         }
 
         do {
-            return try StructuredRewriteOutputDecoder.decodeText(from: text)
+            let decoded = try StructuredRewriteOutputDecoder.decodeText(from: text)
+            APIUsageParser.recordSuccess(
+                to: usageRecorder,
+                responseData: data,
+                provider: .anthropic,
+                modelID: model,
+                feature: .rewrite
+            )
+            return decoded
         } catch StructuredRewriteOutputError.emptyText {
             throw AnthropicError.missingContent
         } catch {

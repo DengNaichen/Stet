@@ -89,6 +89,7 @@ import StetAI
 
     struct MacRefineSettingsSections: View {
         @ObservedObject var viewModel: MacOpenAISettingsViewModel
+        var onOpenOverview: (() -> Void)? = nil
         @State private var apiKeySheet: APIKeySheetItem?
         @State private var isEditingEndpoint = false
         @State private var credentialError: String?
@@ -150,6 +151,16 @@ import StetAI
 
                         apiKeyStatusRow(for: .custom)
 
+                        if case .supported = viewModel.balanceCapability(for: .custom),
+                            viewModel.hasAPIKey(for: .custom)
+                        {
+                            balanceRow(for: .custom)
+                        }
+
+                        if onOpenOverview != nil {
+                            spendShortcutRow
+                        }
+
                         LinearSettingRow("Connection Settings") {
                             Button("Edit Connection…") { isEditingEndpoint = true }
                                 .buttonStyle(.bordered)
@@ -163,6 +174,12 @@ import StetAI
                     ) {
                         apiKeyStatusRow(for: provider)
 
+                        balanceRow(for: provider)
+
+                        if onOpenOverview != nil {
+                            spendShortcutRow
+                        }
+
                         LinearSettingRow("Credentials") {
                             HStack(spacing: 8) {
                                 apiKeyActions(for: provider)
@@ -170,6 +187,9 @@ import StetAI
                         }
                     }
                 }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .stetAPIUsageDidChange)) { _ in
+                viewModel.refreshUsageSummaryText()
             }
             .macSettingsSheet(
                 isPresented: Binding(
@@ -236,6 +256,104 @@ import StetAI
                         showDot: viewModel.hasAPIKey(for: provider)
                     )
                 }
+            }
+        }
+
+        @ViewBuilder
+        private func balanceRow(for provider: DictationProvider) -> some View {
+            switch viewModel.balanceCapability(for: provider) {
+            case .supported(_, let billingURL):
+                LinearSettingRow(
+                    "Account balance",
+                    subtitleText: balanceSubtitle(for: provider)
+                ) {
+                    HStack(spacing: 8) {
+                        if let snap = viewModel.providerBalanceState.snapshot, snap.provider == provider {
+                            Text(
+                                verbatim: APIUsageDashboardSummary.formatMoney(
+                                    snap.totalBalance, currency: snap.currency)
+                            )
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(
+                                (!snap.isAvailable || snap.totalBalance <= 0)
+                                    ? MacUI.Foreground.error
+                                    : (snap.isLowBalance ? MacUI.Foreground.warning : MacUI.Foreground.primary)
+                            )
+                        } else if viewModel.providerBalanceState.isLoading {
+                            Text("Checking…")
+                                .font(MacUI.LinearTypography.rowSubtitle)
+                                .foregroundStyle(MacUI.LinearSurfaces.mutedInk)
+                        } else {
+                            Text("—")
+                                .font(MacUI.LinearTypography.code)
+                                .foregroundStyle(MacUI.LinearSurfaces.mutedInk)
+                        }
+
+                        if viewModel.hasAPIKey(for: provider) {
+                            Button {
+                                viewModel.refreshBalanceIfSupported(force: true)
+                            } label: {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 11, weight: .medium))
+                            }
+                            .buttonStyle(.bordered)
+                            .disabled(viewModel.providerBalanceState.isLoading)
+                            .help("Refresh balance")
+                        }
+
+                        Button("Billing ↗") {
+                            NSWorkspace.shared.open(billingURL)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+
+            case .unsupported(let reason, let billingURL):
+                LinearSettingRow(
+                    "Account balance",
+                    subtitleText: reason
+                ) {
+                    if let billingURL {
+                        Button("Open Billing ↗") {
+                            NSWorkspace.shared.open(billingURL)
+                        }
+                        .buttonStyle(.bordered)
+                    } else {
+                        LinearBadge(text: "Not exposed", tint: MacUI.Foreground.secondaryColor)
+                    }
+                }
+            }
+        }
+
+        private func balanceSubtitle(for provider: DictationProvider) -> String? {
+            guard viewModel.hasAPIKey(for: provider) else { return nil }
+            if let snap = viewModel.providerBalanceState.snapshot, snap.provider == provider {
+                if let granted = snap.grantedBalance, granted > 0, let topped = snap.toppedUpBalance {
+                    return
+                        "\(APIUsageDashboardSummary.formatMoney(topped, currency: snap.currency)) topped up · \(APIUsageDashboardSummary.formatMoney(granted, currency: snap.currency)) granted"
+                }
+                if let used = snap.keyUsed, let limit = snap.keyLimit {
+                    return
+                        "\(APIUsageDashboardSummary.formatMoney(used, currency: snap.currency)) / \(APIUsageDashboardSummary.formatMoney(limit, currency: snap.currency))"
+                }
+                return nil
+            }
+            if case .failed(let message, _) = viewModel.providerBalanceState {
+                return message
+            }
+            return nil
+        }
+
+        private var spendShortcutRow: some View {
+            LinearSettingRow(
+                "Usage",
+                subtitleText: viewModel.todayUsageSummaryText
+            ) {
+                Button("Overview →") {
+                    onOpenOverview?()
+                }
+                .buttonStyle(.bordered)
             }
         }
 

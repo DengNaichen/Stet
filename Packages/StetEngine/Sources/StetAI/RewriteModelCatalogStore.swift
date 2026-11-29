@@ -3,25 +3,75 @@ import Foundation
 import os
 import StetCore
 
+public struct RewriteModelPricing: Codable, Sendable, Equatable, Hashable {
+    public let currency: String
+    public let inputPerMillion: Double
+    public let cachedInputPerMillion: Double
+    public let outputPerMillion: Double
+    public let thinkingPerMillion: Double?
+
+    public init(
+        currency: String,
+        inputPerMillion: Double,
+        cachedInputPerMillion: Double,
+        outputPerMillion: Double,
+        thinkingPerMillion: Double? = nil
+    ) {
+        self.currency = currency
+        self.inputPerMillion = inputPerMillion
+        self.cachedInputPerMillion = cachedInputPerMillion
+        self.outputPerMillion = outputPerMillion
+        self.thinkingPerMillion = thinkingPerMillion
+    }
+
+    public var isValid: Bool {
+        let code = currency.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard code.count == 3, code.allSatisfy(\.isASCII), code.allSatisfy(\.isLetter) else { return false }
+        let rates = [inputPerMillion, cachedInputPerMillion, outputPerMillion, thinkingPerMillion ?? 0]
+        return rates.allSatisfy { $0.isFinite && $0 >= 0 }
+    }
+
+    public func estimatedCost(
+        inputTokens: Int,
+        cachedInputTokens: Int,
+        outputTokens: Int,
+        thinkingTokens: Int
+    ) -> Double {
+        let thinkingRate = thinkingPerMillion ?? outputPerMillion
+        return (Double(max(0, inputTokens)) / 1_000_000.0) * inputPerMillion
+            + (Double(max(0, cachedInputTokens)) / 1_000_000.0) * cachedInputPerMillion
+            + (Double(max(0, outputTokens)) / 1_000_000.0) * outputPerMillion
+            + (Double(max(0, thinkingTokens)) / 1_000_000.0) * thinkingRate
+    }
+
+    public func estimatedCacheSavings(cachedInputTokens: Int) -> Double {
+        let discountPerMillion = max(0, inputPerMillion - cachedInputPerMillion)
+        return (Double(max(0, cachedInputTokens)) / 1_000_000.0) * discountPerMillion
+    }
+}
+
 public struct RewriteModelDescriptor: Codable, Identifiable, Sendable, Equatable, Hashable {
     public let id: String
     public let displayName: String
     public let enabled: Bool
     public let thinkingLevels: [RewriteThinkingLevel]?
     public let defaultThinkingLevel: RewriteThinkingLevel?
+    public let pricing: RewriteModelPricing?
 
     public init(
         id: String,
         displayName: String,
         enabled: Bool,
         thinkingLevels: [RewriteThinkingLevel]? = nil,
-        defaultThinkingLevel: RewriteThinkingLevel? = nil
+        defaultThinkingLevel: RewriteThinkingLevel? = nil,
+        pricing: RewriteModelPricing? = nil
     ) {
         self.id = id
         self.displayName = displayName
         self.enabled = enabled
         self.thinkingLevels = thinkingLevels
         self.defaultThinkingLevel = defaultThinkingLevel
+        self.pricing = pricing
     }
 }
 
@@ -86,6 +136,7 @@ public struct RewriteModelCatalog: Codable, Sendable, Equatable {
                         && levels.count <= RewriteThinkingLevel.allCases.count
                         && ((levels.isEmpty && model.defaultThinkingLevel == nil)
                             || model.defaultThinkingLevel.map(levels.contains) == true)
+                        && (model.pricing?.isValid ?? true)
                 }),
                 provider.models.contains(where: { $0.id == provider.defaultModelID && $0.enabled })
             else { throw RewriteModelCatalogError.invalid }
@@ -104,6 +155,14 @@ public struct RewriteModelCatalog: Codable, Sendable, Equatable {
 
     public func model(for provider: DictationProvider, modelID: String) -> RewriteModelDescriptor? {
         availableModels(for: provider).first { $0.id == modelID }
+    }
+
+    public func pricing(for provider: DictationProvider, modelID: String) -> RewriteModelPricing? {
+        guard let descriptor = self.provider(provider) else { return nil }
+        if let exact = descriptor.models.first(where: { $0.id == modelID })?.pricing {
+            return exact
+        }
+        return descriptor.models.first(where: { $0.id == descriptor.defaultModelID })?.pricing
     }
 
     public func availableThinkingLevels(for provider: DictationProvider, modelID: String?) -> [RewriteThinkingLevel] {

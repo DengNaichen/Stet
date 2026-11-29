@@ -57,6 +57,9 @@
         @Published var discoveredCustomModels: [String] = []
         @Published var customModelProbeState: ModelProbeState = .idle
         @Published var selectedModelID = ""
+        @Published private(set) var providerBalanceState: MacProviderBalanceLoadState = .idle
+        @Published private(set) var todayUsageSummaryText = "No API calls recorded today"
+        @Published private(set) var activeProviderHealth: APIProviderHealthState?
         var selectedThinkingLevel: RewriteThinkingLevel {
             get {
                 catalogStore.catalog.resolvedThinkingLevel(
@@ -75,20 +78,27 @@
         private let modelProbe: any OpenAICompatibleModelProbing
         private let credentialValidator: any ProviderCredentialValidating
         private let catalogStore: RewriteModelCatalogStore
+        private let balanceService: any ProviderBalanceFetching
+        private let apiUsageStore: APIUsageStore
         private var catalogStateCancellable: AnyCancellable?
         private var hasLoadedState = false
         private var catalogCancellable: AnyCancellable?
+        private var balanceRefreshTask: Task<Void, Never>?
 
         init(
             settingsStore: DictationSettingsStore = DictationSettingsStore(),
             modelProbe: any OpenAICompatibleModelProbing = OpenAICompatibleModelProbe(),
             credentialValidator: any ProviderCredentialValidating = ProviderCredentialValidationService(),
-            catalogStore: RewriteModelCatalogStore = .shared
+            catalogStore: RewriteModelCatalogStore = .shared,
+            balanceService: any ProviderBalanceFetching = ProviderBalanceService(),
+            apiUsageStore: APIUsageStore = .shared
         ) {
             self.settingsStore = settingsStore
             self.modelProbe = modelProbe
             self.credentialValidator = credentialValidator
             self.catalogStore = catalogStore
+            self.balanceService = balanceService
+            self.apiUsageStore = apiUsageStore
             catalogCancellable = catalogStore.$catalog
                 .dropFirst()
                 .sink { [weak self] catalog in
@@ -97,6 +107,7 @@
                         catalog.resolvedModelID(
                             for: rewriteProvider,
                             preferredID: settingsStore.loadSelectedModelID(for: rewriteProvider)) ?? ""
+                    refreshUsageSummaryText()
                     objectWillChange.send()
                 }
             catalogStateCancellable = catalogStore.$refreshState
@@ -104,6 +115,10 @@
                 .sink { [weak self] _ in
                     self?.objectWillChange.send()
                 }
+        }
+
+        deinit {
+            balanceRefreshTask?.cancel()
         }
 
         var catalogRefreshState: RewriteModelCatalogStore.RefreshState { catalogStore.refreshState }
@@ -146,6 +161,87 @@
             }
 
             hasLoadedState = true
+            refreshUsageSummaryText()
+            refreshBalanceIfSupported(force: false)
+        }
+
+        func balanceCapability(for provider: DictationProvider) -> ProviderBalanceCapability {
+            balanceService.capability(for: provider, customBaseURL: provider == .custom ? customBaseURL : nil)
+        }
+
+        func refreshUsageSummaryText() {
+            let provider = rewriteProvider
+            activeProviderHealth = apiUsageStore.providerHealth(for: provider)
+            let summary = APIUsageSummaryBuilder.build(
+                buckets: apiUsageStore.allBuckets(),
+                provider: provider,
+                activeModelID: provider == .custom ? customModelID : selectedModelID,
+                catalog: catalogStore.catalog,
+                period: .today,
+                deviceScope: .all,
+                chartDays: 1
+            )
+            if summary.callCount == 0 {
+                todayUsageSummaryText = "No API calls recorded today"
+                return
+            }
+            var parts: [String] = []
+            if let spend = summary.estimatedSpend, let currency = summary.currency {
+                parts.append("Today \(APIUsageDashboardSummary.formatMoney(spend, currency: currency))")
+            } else {
+                parts.append("Today \(summary.callCount) calls")
+            }
+            if summary.totalInputTokens > 0 {
+                parts.append(String(format: "%.1f%% cached", summary.cacheHitRate * 100))
+            }
+            parts.append("\(APIUsageDashboardSummary.formatTokens(summary.totalTokens)) tokens")
+            todayUsageSummaryText = parts.joined(separator: " · ")
+        }
+
+        func refreshBalanceIfSupported(force: Bool = true) {
+            let provider = rewriteProvider
+            let capability = balanceCapability(for: provider)
+            guard case .supported = capability else {
+                balanceRefreshTask?.cancel()
+                if case .unsupported(let reason, let billingURL) = capability {
+                    providerBalanceState = .unsupported(reason: reason, billingURL: billingURL)
+                }
+                return
+            }
+
+            let key = apiKey(for: provider).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !key.isEmpty else {
+                balanceRefreshTask?.cancel()
+                providerBalanceState = .idle
+                return
+            }
+
+            if !force, let existing = providerBalanceState.snapshot,
+                existing.provider == provider,
+                Date().timeIntervalSince(existing.fetchedAt) < 300
+            {
+                return
+            }
+
+            let previous = providerBalanceState.snapshot?.provider == provider ? providerBalanceState.snapshot : nil
+            providerBalanceState = .loading(previous: previous)
+            balanceRefreshTask?.cancel()
+            let service = balanceService
+            let customURL = provider == .custom ? customBaseURL : nil
+            balanceRefreshTask = Task { [weak self] in
+                do {
+                    let snapshot = try await service.fetchBalance(
+                        for: provider,
+                        apiKey: key,
+                        customBaseURL: customURL
+                    )
+                    guard !Task.isCancelled, let self, self.rewriteProvider == provider else { return }
+                    self.providerBalanceState = .loaded(snapshot)
+                } catch {
+                    guard !Task.isCancelled, let self, self.rewriteProvider == provider else { return }
+                    self.providerBalanceState = .failed(message: "Balance unavailable", previous: previous)
+                }
+            }
         }
 
         func credentialPreview(for provider: DictationProvider) -> String {
@@ -170,6 +266,13 @@
             let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
             try settingsStore.saveAPIKey(trimmed, for: provider)
             setAPIKey(trimmed, for: provider)
+            if !trimmed.isEmpty {
+                apiUsageStore.clearProviderHealth(for: provider)
+            }
+            if provider == rewriteProvider {
+                refreshUsageSummaryText()
+                refreshBalanceIfSupported(force: true)
+            }
         }
 
         func storeCustomEndpoint(baseURL: String, modelID: String, key: String, models: [String]) throws {
@@ -378,6 +481,8 @@
                     rewriteProvider = .custom
                 }
                 selectedModelID = effectiveModelID(for: rewriteProvider)
+                refreshUsageSummaryText()
+                refreshBalanceIfSupported(force: false)
             }
         }
 

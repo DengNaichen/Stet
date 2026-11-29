@@ -499,6 +499,7 @@
 
     struct MacSettingsDetailView: View {
         @ObservedObject var state: MacSettingsNavigationState
+        var onOpenOverview: (() -> Void)? = nil
 
         var body: some View {
             selectedContent(for: state.activeTab)
@@ -535,7 +536,8 @@
                 MacSpeechAndRefineSettingsView(
                     openAIViewModel: state.openAISettingsViewModel,
                     scrollTarget: state.effectiveTargetSection,
-                    scrollTrigger: state.navigationRevision
+                    scrollTrigger: state.navigationRevision,
+                    onOpenOverview: onOpenOverview
                 )
             case .mcp:
                 MacMCPSettingsView()
