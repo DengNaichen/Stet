@@ -697,7 +697,7 @@ private extension DictationTimingRecord {
         case .lidTimeoutFallback, .wallClockDeadlineFallback: return "Language detection timed out"
         case .insufficientSpeechFallback: return "Too little speech to identify the language"
         case .lowCandidateMassFallback: return "Low confidence in the configured languages"
-        case .outsideRoutingPairFallback: return "Audio did not match either routing language"
+        case .outsideRoutingPairFallback: return "No language match. Used the primary language."
         case .earlyLockPrimary, .earlyLockSecondary: return "Language selected early"
         case .finalPrimary, .finalSecondary: return nil
         }

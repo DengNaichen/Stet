@@ -677,93 +677,82 @@ final class AppleSpeechDictationEngine:
 
         let policy = configuration.routingPolicy
         let maxWindowSamples = Int(policy.maxLIDWindowSeconds * ASRAudioFrame.sampleRate)
+        let recentWindowSamples = Int(policy.recheckSpeechSeconds * ASRAudioFrame.sampleRate)
         let deadline = ContinuousClock.now + .seconds(policy.wallClockDeadlineSeconds)
         var earlyChecks = [policy.earlyLockSpeechSeconds, policy.recheckSpeechSeconds][...]
-        var lastInference: (sampleCount: Int, scores: SpokenLanguageScores)?
+        var didCheckStandardWindow = false
+        var prefersRecentAudio = false
+        var lastInference: (endSample: Int, windowSize: Int, scores: SpokenLanguageScores)?
 
         while true {
             try Task.checkCancellation()
             try checkActive(token: token)
 
             let snapshot = fifo.currentPrefixSnapshot()
-            let (window, activity) = activityDetector.extractLIDWindow(
+            let (prefixWindow, activity) = activityDetector.extractLIDWindow(
                 from: snapshot.samples,
                 maxWindowSamples: maxWindowSamples
             )
-
             let reachedStandardWindow = activity.activeSpeechSeconds >= policy.standardLockSpeechSeconds
-            let reachedWallClock = ContinuousClock.now >= deadline
-            let isFinalAttempt = snapshot.isSealed || reachedStandardWindow || reachedWallClock
+            let isTerminal = snapshot.isSealed || ContinuousClock.now >= deadline
+            let isFinalAttempt = isTerminal || (reachedStandardWindow && !didCheckStandardWindow)
+            let earlyCheckReady = earlyChecks.first.map { activity.activeSpeechSeconds >= $0 } ?? false
 
-            if isFinalAttempt {
-                if activity.activeSpeechSeconds < policy.minActiveSpeechForDecision {
-                    let reason: LanguageRoutingReason =
-                        reachedWallClock && !snapshot.isSealed
-                        ? .wallClockDeadlineFallback
-                        : .insufficientSpeechFallback
-                    return RouteOutcome(target: targets.primary, reason: reason, scores: lastInference?.scores)
-                }
-
-                do {
-                    let scores: SpokenLanguageScores
-                    if let lastInference, lastInference.sampleCount == snapshot.totalReceivedSamples {
-                        scores = lastInference.scores
-                    } else {
-                        scores = try await runLIDWithBudget(
-                            samples: window,
-                            budget: snapshot.isSealed ? configuration.lidStopBudget : .seconds(1)
-                        )
-                    }
-                    let decision = policy.evaluate(
-                        primary: targets.primary.language,
-                        secondary: secondary.language,
-                        scores: scores,
-                        activeSpeechSeconds: activity.activeSpeechSeconds,
-                        isFinalWindow: true
-                    )
-                    let chosenTarget =
-                        decision?.selectedLanguage == secondary.language ? secondary : targets.primary
-                    return RouteOutcome(
-                        target: chosenTarget,
-                        reason: decision?.reason ?? .finalPrimary,
-                        scores: scores
-                    )
-                } catch is CancellationError {
-                    throw CancellationError()
-                } catch EngineError.lidTimedOut {
-                    return RouteOutcome(
-                        target: targets.primary, reason: .lidTimeoutFallback, scores: lastInference?.scores)
-                } catch {
-                    return RouteOutcome(
-                        target: targets.primary, reason: .lidFailedFallback, scores: lastInference?.scores)
-                }
-            }
-
-            if let nextCheck = earlyChecks.first, activity.activeSpeechSeconds >= nextCheck {
+            if isFinalAttempt || earlyCheckReady {
+                didCheckStandardWindow = didCheckStandardWindow || reachedStandardWindow
                 earlyChecks = earlyChecks.drop { $0 <= activity.activeSpeechSeconds }
-                do {
-                    let scores = try await runLIDWithBudget(samples: window, budget: configuration.lidStopBudget)
-                    lastInference = (snapshot.totalReceivedSamples, scores)
-                    if let earlyDecision = policy.evaluate(
-                        primary: targets.primary.language,
-                        secondary: secondary.language,
-                        scores: scores,
-                        activeSpeechSeconds: activity.activeSpeechSeconds,
-                        isFinalWindow: false
-                    ) {
-                        let chosenTarget =
-                            earlyDecision.selectedLanguage == secondary.language ? secondary : targets.primary
-                        return RouteOutcome(
-                            target: chosenTarget,
-                            reason: earlyDecision.reason,
-                            scores: scores
-                        )
+                // A third-language guess can be dominated by the opening audio. Recheck a
+                // recent window as more speech arrives; the FIFO still retains all audio for ASR.
+                let window = prefersRecentAudio ? Array(prefixWindow.suffix(recentWindowSamples)) : prefixWindow
+                let activeSpeechSeconds =
+                    window.count == prefixWindow.count
+                    ? activity.activeSpeechSeconds
+                    : activityDetector.analyze(samples: window).activeSpeechSeconds
+
+                if activeSpeechSeconds >= policy.minActiveSpeechForDecision {
+                    do {
+                        let scores: SpokenLanguageScores
+                        if let lastInference,
+                            lastInference.endSample == snapshot.totalReceivedSamples,
+                            lastInference.windowSize == window.count
+                        {
+                            scores = lastInference.scores
+                        } else {
+                            let budget =
+                                isFinalAttempt && !snapshot.isSealed ? .seconds(1) : configuration.lidStopBudget
+                            scores = try await runLIDWithBudget(samples: window, budget: budget)
+                            lastInference = (snapshot.totalReceivedSamples, window.count, scores)
+                        }
+
+                        let matchesPair = scores.matchesRoutingPair(
+                            primary: targets.primary.language, secondary: secondary.language)
+                        prefersRecentAudio = prefersRecentAudio || !matchesPair
+                        if (isTerminal || matchesPair),
+                            let decision = policy.evaluate(
+                                primary: targets.primary.language,
+                                secondary: secondary.language,
+                                scores: scores,
+                                activeSpeechSeconds: activeSpeechSeconds,
+                                isFinalWindow: isFinalAttempt
+                            )
+                        {
+                            let target = decision.selectedLanguage == secondary.language ? secondary : targets.primary
+                            return RouteOutcome(target: target, reason: decision.reason, scores: scores)
+                        }
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        if isTerminal {
+                            let reason: LanguageRoutingReason =
+                                (error as? EngineError) == .lidTimedOut ? .lidTimeoutFallback : .lidFailedFallback
+                            return RouteOutcome(target: targets.primary, reason: reason, scores: lastInference?.scores)
+                        }
+                        // Leave a failed check open for later audio or the final decision.
                     }
-                } catch is CancellationError {
-                    throw CancellationError()
-                } catch {
-                    // An optional early check can fail or time out while the model warms up.
-                    // Keep collecting audio for the next check or the final decision.
+                } else if isTerminal {
+                    let reason: LanguageRoutingReason =
+                        snapshot.isSealed ? .insufficientSpeechFallback : .wallClockDeadlineFallback
+                    return RouteOutcome(target: targets.primary, reason: reason, scores: lastInference?.scores)
                 }
             }
 

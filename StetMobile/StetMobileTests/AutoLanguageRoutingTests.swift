@@ -391,6 +391,64 @@ struct AutoLanguageRoutingTests {
     }
 
     @MainActor
+    @Test func thirdLanguageGuessWaitsForLaterEnglishAndReplaysAllAudio() async throws {
+        let capture = FakeCapture()
+        let backend = FakeRecognitionBackend(finalTextByLocale: ["en-US": "later English", "zh-CN": "中文"])
+        let lid = FakeLanguageIdentifier(
+            scores: SpokenLanguageScores(
+                logProbabilitiesByCode: ["tr": log(0.95), "en": log(0.049), "zh": log(0.001)],
+                fbankMs: 0.1,
+                inferenceMs: 1
+            )
+        )
+        let engine = AppleSpeechDictationEngine(
+            settingsStore: SpeechRecognitionSettingsStore(),
+            audioCapture: capture,
+            recognitionBackend: backend,
+            languageIdentifier: lid,
+            routingTargetsResolver: { _ in
+                .init(
+                    primary: .init(language: .chineseSimplified, locale: Locale(identifier: "zh-CN")),
+                    secondary: .init(language: .englishUS, locale: Locale(identifier: "en-US"))
+                )
+            }
+        )
+        defer { engine.teardown() }
+        var results = engine.resultStream.makeAsyncIterator()
+        try await engine.start(sessionId: "third-language")
+
+        // The third-language guess persists past the normal four-second decision point.
+        var emitted = 0
+        for (index, end) in [19_200, 41_600, 65_600].enumerated() {
+            capture.emit(samples: [Float](repeating: 0.25, count: end - emitted), level: 0.6)
+            emitted = end
+            let deadline = ContinuousClock.now + .seconds(2)
+            while lid.identifyCallCount <= index, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            try #require(lid.identifyCallCount == index + 1)
+        }
+
+        lid.setScores(
+            SpokenLanguageScores(
+                logProbabilitiesByCode: ["en": log(0.98), "zh": log(0.01)],
+                fbankMs: 0.1,
+                inferenceMs: 1
+            )
+        )
+        let tailSamples = 9_600
+        capture.emit(samples: [Float](repeating: 0.3, count: tailSamples), level: 0.6)
+        engine.stop()
+
+        let final = try #require(await nextFinalResult(&results))
+        #expect(final.text == "later English")
+        #expect(backend.createdLocales == ["en-US"])
+        #expect(backend.sessions.first?.fedSamples.count == emitted + tailSamples)
+        #expect(lid.lastInferenceSampleCount == 40_000)
+        #expect(engine.routingTelemetry(for: "third-language")?.routingReason == .finalSecondary)
+    }
+
+    @MainActor
     @Test func shortUtteranceStopStillRoutesToEnglishAndZeroSampleStopCompletesEmpty() async throws {
         let suiteName = "EngineShortStopTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
@@ -625,6 +683,8 @@ private final class FakeLanguageIdentifier: SpokenLanguageIdentifying, @unchecke
     private var callCount = 0
     var identifyCallCount: Int { lock.withLock { callCount } }
     private var isSlow = false
+    private var sampleCount = 0
+    var lastInferenceSampleCount: Int { lock.withLock { sampleCount } }
     var isModelAvailable: Bool = true
 
     init(scores: SpokenLanguageScores) {
@@ -642,9 +702,10 @@ private final class FakeLanguageIdentifier: SpokenLanguageIdentifying, @unchecke
         lock.withLock { isSlow = true }
     }
 
-    func identify(samples _: [Float]) async throws -> SpokenLanguageScores {
+    func identify(samples: [Float]) async throws -> SpokenLanguageScores {
         let (shouldDelay, scores) = lock.withLock {
             callCount += 1
+            sampleCount = samples.count
             return (isSlow, scores)
         }
         if shouldDelay {

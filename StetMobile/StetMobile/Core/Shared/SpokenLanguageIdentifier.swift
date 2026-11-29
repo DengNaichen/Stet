@@ -268,8 +268,13 @@ nonisolated struct SpokenLanguageScores: Sendable, Equatable {
         return exp(logProb)
     }
 
-    fileprivate var strongestLanguageCode: String? {
+    private var strongestLanguageCode: String? {
         logProbabilitiesByCode.max { $0.value < $1.value }?.key
+    }
+
+    func matchesRoutingPair(primary: SpeechRecognitionLanguage, secondary: SpeechRecognitionLanguage) -> Bool {
+        let strongestLanguage = strongestLanguageCode
+        return strongestLanguage == primary.voxLinguaCode || strongestLanguage == secondary.voxLinguaCode
     }
 
     var detectedLanguageCode: String? {
@@ -390,8 +395,7 @@ nonisolated struct LanguageRoutingPolicy: Sendable {
         }
 
         // Relative scores alone can favor a weak secondary when another language dominates.
-        let strongestLanguage = scores.strongestLanguageCode
-        guard strongestLanguage == primaryCode || strongestLanguage == secondaryCode else {
+        guard scores.matchesRoutingPair(primary: primary, secondary: secondary) else {
             guard isFinalWindow else { return nil }
             return LanguageRoutingDecision(
                 selectedLanguage: primary,
