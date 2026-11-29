@@ -5,17 +5,21 @@ nonisolated public struct ASRResult: Sendable {
     public let text: String
     public let isFinal: Bool
     public let metrics: ASRMetrics?
+    /// BCP-47 language the recognizer ran with, when known.
+    public let languageCode: String?
 
     public init(
         sessionId: String,
         text: String,
         isFinal: Bool,
-        metrics: ASRMetrics? = nil
+        metrics: ASRMetrics? = nil,
+        languageCode: String? = nil
     ) {
         self.sessionId = sessionId
         self.text = text
         self.isFinal = isFinal
         self.metrics = metrics
+        self.languageCode = languageCode
     }
 }
 

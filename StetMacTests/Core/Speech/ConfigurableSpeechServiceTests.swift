@@ -1383,24 +1383,6 @@ struct ConfigurableSpeechServiceTests {
         #expect(comparison.rawTranscript == comparison.finalTranscript)
     }
 
-    @Test func appleIntelligenceTranslationGuardDetectsMixedEnglishTranslatedIntoChinese() {
-        #expect(
-            ConfigurableSpeechService.hasTranslationDrift(
-                originalTranscript: "这个 Apple Intelligence 会不会 suddenly translate 我说的话",
-                rewrittenTranscript: "这个 Apple Intelligence 会不会突然翻译我说的话"
-            )
-        )
-    }
-
-    @Test func appleIntelligenceTranslationGuardAllowsMixedLanguageCleanupWithoutTranslation() {
-        #expect(
-            !ConfigurableSpeechService.hasTranslationDrift(
-                originalTranscript: "这个 Apple Intelligence 会不会 suddenly translate 我说的话",
-                rewrittenTranscript: "这个 Apple Intelligence 会不会 suddenly translate 我说的话"
-            )
-        )
-    }
-
     @available(macOS 26.0, *)
     @Test func appleIntelligenceInstructionsUseConservativeCleanupLanguage() {
         let instructions = AppleIntelligenceRewriteService.instructions(

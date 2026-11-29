@@ -303,6 +303,48 @@ struct DictationSessionCoordinatorTests {
 
         await fixture.coordinator.shutdown()
     }
+    @Test
+    func finalTextWithoutRewriteNormalizesPunctuationStripsPeriodAndRecordsDictionaryHits() async throws {
+        let recorder = SpyDictationActivityRecorder()
+        let postProcessor = FakeTranscriptPostProcessor()
+        let fixture = makeFixture(postProcessor: postProcessor, activityRecorder: recorder)
+        var events = fixture.coordinator.events.makeAsyncIterator()
+        try await startAndBecomeReady(fixture, events: &events)
+        try await beginTranscribing(fixture, sessionId: "session-ios-3", events: &events)
+
+        fixture.engine.emitFinal(sessionId: "session-ios-3", text: " 你好,世界. ", languageCode: "zh-CN")
+        expectCompleted(try await nextEvent(&events), sessionId: "session-ios-3", text: "你好，世界")
+
+        #expect(recorder.records.first?.rawText == " 你好,世界. ")
+        #expect(recorder.records.first?.llmText == nil)
+        #expect(recorder.records.first?.finalText == "你好，世界")
+        #expect(postProcessor.dictionaryHitTexts == ["你好，世界"])
+
+        await fixture.coordinator.shutdown()
+    }
+
+    @Test
+    func rewrittenFinalTextPassesLanguageKeepsPunctuationWidthAndStripsPeriod() async throws {
+        let recorder = SpyDictationActivityRecorder()
+        let postProcessor = FakeTranscriptPostProcessor { _ in "Ship it, 好的." }
+        let fixture = makeFixture(postProcessor: postProcessor, activityRecorder: recorder)
+        var events = fixture.coordinator.events.makeAsyncIterator()
+        try await startAndBecomeReady(fixture, events: &events)
+        try await beginTranscribing(fixture, sessionId: "session-ios-4", events: &events)
+
+        fixture.engine.emitFinal(sessionId: "session-ios-4", text: "ship it 好的", languageCode: "en-US")
+        guard case .rewriting(sessionId: "session-ios-4") = try await nextEvent(&events) else {
+            Issue.record("Expected rewriting event")
+            return
+        }
+        expectCompleted(try await nextEvent(&events), sessionId: "session-ios-4", text: "Ship it, 好的")
+
+        #expect(postProcessor.rewriteLanguageCodes == ["en-US"])
+        #expect(recorder.records.first?.llmText == "Ship it, 好的")
+        #expect(postProcessor.dictionaryHitTexts == ["Ship it, 好的"])
+
+        await fixture.coordinator.shutdown()
+    }
 }
 
 @MainActor
@@ -507,9 +549,20 @@ private final class FakeASREngine: ASREngine, MobileASREngineFailureReporting {
         suspendedStartContinuation = nil
     }
 
-    func emitFinal(sessionId: String, text: String, metrics: ASRMetrics? = nil) {
+    func emitFinal(
+        sessionId: String,
+        text: String,
+        metrics: ASRMetrics? = nil,
+        languageCode: String? = nil
+    ) {
         resultContinuation.yield(
-            ASRResult(sessionId: sessionId, text: text, isFinal: true, metrics: metrics)
+            ASRResult(
+                sessionId: sessionId,
+                text: text,
+                isFinal: true,
+                metrics: metrics,
+                languageCode: languageCode
+            )
         )
     }
 
@@ -540,6 +593,8 @@ private final class FakeMicrophonePermissionProvider: MicrophonePermissionProvid
 @MainActor
 private final class FakeTranscriptPostProcessor: TranscriptPostProcessing {
     private let rewrite: ((String) async -> String)?
+    private(set) var rewriteLanguageCodes: [String?] = []
+    private(set) var dictionaryHitTexts: [String] = []
 
     var isAvailable: Bool { rewrite != nil }
 
@@ -547,8 +602,16 @@ private final class FakeTranscriptPostProcessor: TranscriptPostProcessing {
         self.rewrite = rewrite
     }
 
-    func process(_ transcript: String) async -> String {
-        await rewrite?(transcript) ?? transcript
+    func processWithOutcome(_ transcript: String, languageCode: String?) async -> TranscriptPostProcessOutcome {
+        rewriteLanguageCodes.append(languageCode)
+        guard let rewrite else {
+            return TranscriptPostProcessOutcome(text: transcript, didRewrite: false)
+        }
+        return TranscriptPostProcessOutcome(text: await rewrite(transcript), didRewrite: true)
+    }
+
+    func recordDictionaryHits(in finalText: String) {
+        dictionaryHitTexts.append(finalText)
     }
 }
 

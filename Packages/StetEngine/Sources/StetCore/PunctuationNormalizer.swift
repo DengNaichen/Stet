@@ -10,7 +10,7 @@ import Foundation
 /// 1. Checking the **immediate character context** around each punctuation mark.
 /// 2. Using the detected **language code** as a tiebreaker when context
 ///    is ambiguous (e.g. punctuation at string boundaries or surrounded by spaces).
-enum PunctuationNormalizer {
+public enum PunctuationNormalizer {
 
     // MARK: - Public
 
@@ -22,7 +22,7 @@ enum PunctuationNormalizer {
     ///   - languageCode: Detected language code (e.g. `"zh"`, `"ja"`, `"ko"`, `"en"`).
     ///     `nil` falls back to context-only normalization.
     /// - Returns: Text with punctuation widths corrected.
-    static func normalize(_ text: String, languageCode: String?) -> String {
+    public static func normalize(_ text: String, languageCode: String?) -> String {
         guard !text.isEmpty else { return text }
 
         let chars = Array(text)

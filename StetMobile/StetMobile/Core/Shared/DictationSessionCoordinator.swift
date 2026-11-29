@@ -404,7 +404,12 @@ final class DictationSessionCoordinator: DictationSessionCoordinating {
                 draft.localFinalizeMs = Self.elapsedMilliseconds(since: stopAt)
                 timingDraft = draft
             }
-            finalize(sessionId: sessionId, text: result.text, metrics: result.metrics)
+            finalize(
+                sessionId: sessionId,
+                text: result.text,
+                languageCode: result.languageCode,
+                metrics: result.metrics
+            )
         } else {
             continuation.yield(.partialTranscript(sessionId: sessionId, text: result.text))
         }
@@ -421,12 +426,15 @@ final class DictationSessionCoordinator: DictationSessionCoordinating {
     private func finalize(
         sessionId: String,
         text: String,
+        languageCode: String?,
         metrics: ASRMetrics?
     ) {
         guard activeSessionId == sessionId else { return }
 
         guard !text.isEmpty, postProcessor.isAvailable else {
-            complete(sessionId: sessionId, rawText: text, llmText: nil, text: text, metrics: metrics)
+            let finalText = TranscriptFinalizer.finalize(
+                text, languageCode: languageCode, punctuationWidth: .normalize)
+            complete(sessionId: sessionId, rawText: text, llmText: nil, text: finalText, metrics: metrics)
             return
         }
 
@@ -446,7 +454,7 @@ final class DictationSessionCoordinator: DictationSessionCoordinating {
             }
 
             let rewriteStartedAt = ProcessInfo.processInfo.systemUptime
-            let outcome = await self.postProcessor.processWithOutcome(text)
+            let outcome = await self.postProcessor.processWithOutcome(text, languageCode: languageCode)
             if var draft = self.timingDraft, draft.sessionId == sessionId {
                 draft.rewriteMs = Self.elapsedMilliseconds(since: rewriteStartedAt)
                 self.timingDraft = draft
@@ -456,11 +464,14 @@ final class DictationSessionCoordinator: DictationSessionCoordinating {
                 !Task.isCancelled,
                 self.activeSessionId == sessionId
             else { return }
+            // iOS rewrite is always a cloud provider, which formats punctuation itself.
+            let finalText = TranscriptFinalizer.finalize(
+                outcome.text, languageCode: languageCode, punctuationWidth: .preserve)
             self.complete(
                 sessionId: sessionId,
                 rawText: text,
-                llmText: outcome.didRewrite ? outcome.text : nil,
-                text: outcome.text,
+                llmText: outcome.didRewrite ? finalText : nil,
+                text: finalText,
                 metrics: metrics
             )
         }
@@ -486,6 +497,9 @@ final class DictationSessionCoordinator: DictationSessionCoordinating {
         )
 
         recordCompletedTiming(sessionId: sessionId, metrics: metrics)
+        if !text.isEmpty {
+            postProcessor.recordDictionaryHits(in: text)
+        }
         activeSessionId = nil
         pendingStopAfterStart = false
         timingDraft = nil

@@ -117,14 +117,15 @@
 
 - **FR-016**：未配置云端改写（改写关闭、无可用配置或使用 Apple Intelligence）时，按语言与上下文统一中英文标点的全角 / 半角；配置了云端改写时不做这一步。
 - **FR-017**：无论是否改写，最终文本去掉末尾的一个句号（“。”或“.”），避免粘贴到 AI 工具时带多余句号（待产品确认）。整理后为空时按“引擎返回空文字”处理。
+- 两端共用 [`TranscriptFinalizer`](../../Packages/StetEngine/Sources/StetCore/TranscriptFinalizer.swift) 执行 FR-016、FR-017。
 
 ### iOS 差异
 
 两端使用[共享执行器](../../Packages/StetEngine/Sources/StetAI/CloudRewriteExecutor.swift)创建服务。预热和实际请求共用持久的临时 URLSession；执行结果记录模型、思考档位、耗时及错误，失败时携带原文。
 
 - **FR-018**：iOS 的改写开关默认关闭。开关打开且所选服务商有密钥（自定义端点须有地址和模型 ID）时改写；iOS 不提供 Apple Intelligence。
-- **FR-019**：iOS 改写请求只包含原文与词典词条（词典开启时），audience 固定为“面向人”，不带应用名称和语言代码；改写期间会话处于“改写中”阶段。
-- **FR-020**：iOS 改写失败时同样回退原文（FR-014），不做 FR-016、FR-017 的整理。
+- **FR-019**：iOS 改写请求包含原文、词典词条（词典开启时）和识别时使用的语言代码，audience 固定为“面向人”；键盘扩展拿不到宿主应用，因此不带应用名称。改写期间会话处于“改写中”阶段。
+- **FR-020**：iOS 改写失败时同样回退原文（FR-014），并与 macOS 一样执行 FR-016、FR-017 的整理；iOS 改写服务均为云端服务商，因此改写配置可用时不做全角 / 半角统一。
 
 ### 关键实体
 
@@ -161,8 +162,7 @@
 
 - 当前没有外部应用可识别时（`AppBranchMonitor.shared.currentApp` 为空），macOS 传给改写的 audience 是“面向 AI / 编程工具”，而不是 FR-007 对“未提供 audience”规定的“面向人”（[ConfigurableSpeechService](../../StetMac/Core/Speech/ConfigurableSpeechService.swift) 的默认 `audienceProvider`）。
 - Fun-ASR Nano 的转写结果不带语言代码，改写请求使用主要转写语言（默认 `en`）作为“语言锁定”（[ConfigurableSpeechService](../../StetMac/Core/Speech/ConfigurableSpeechService.swift) 的 `stopRecording`；[FunASRNanoTranscriptionService](../../StetMac/Core/FunASR/FunASRNanoTranscriptionService.swift) 返回 `languageCode: nil`），可能与实际口述语言不符。
-- 标点全角 / 半角整理按“配置的改写服务商”判断，而不是本次是否真的改写：配置了云端服务但改写失败回退时，原文不经过整理（[ConfigurableSpeechService](../../StetMac/Core/Speech/ConfigurableSpeechService.swift) 的 `shouldApplyManualPunctuationCleanup`），与 FR-016 的表述一致但可能不是意图。
+- 标点全角 / 半角整理按“配置的改写服务商”判断，而不是本次是否真的改写：配置了云端服务但改写失败回退时，原文不经过整理（[TranscriptFinalizer](../../Packages/StetEngine/Sources/StetCore/TranscriptFinalizer.swift) 的 `PunctuationWidth.forRewriteProvider`；iOS 按改写配置是否可用判断），与 FR-016 的表述一致但可能不是意图。
 - 提示词中编号有重复（“面向 AI”版本有两条第 7 条），输出格式规则引用的“rule 8”并不是编号列表规则（“面向人”版本的列表规则是第 6 条，“面向 AI”版本是第 7 条），“面向 AI”版本中引用的“rules 4 and 5”也已错位（[TextRewriteService](../../Packages/StetEngine/Sources/StetRewrite/TextRewriteService.swift) 的 `baseSystemPrompt`）。
-- 代码中有检测 Apple Intelligence“翻译漂移”的函数，但没有调用方（[ConfigurableSpeechService](../../StetMac/Core/Speech/ConfigurableSpeechService.swift) 的 `hasTranslationDrift`）。
 - 改写预热在录音开始约 1 秒后触发：云端服务通过共享 `URLSession` 请求 `/models` 预热连接（[OpenAIRewriteService](../../Packages/StetEngine/Sources/StetAI/OpenAIRewriteService.swift)、[AnthropicRewriteService](../../Packages/StetEngine/Sources/StetAI/AnthropicRewriteService.swift)、[GoogleRewriteService](../../Packages/StetEngine/Sources/StetAI/GoogleRewriteService.swift) 的 `prewarm`），而 Apple Intelligence 的预热实现仍为空操作（[AppleIntelligenceRewriteService](../../StetMac/Core/Rewrite/AppleIntelligenceRewriteService.swift) 的 `prewarm`；[TextRewriteService](../../Packages/StetEngine/Sources/StetRewrite/TextRewriteService.swift) 的默认实现）。
 - 重试规则见 [CloudRewriteRetryExecutor](../../Packages/StetEngine/Sources/StetAI/CloudRewriteRetryExecutor.swift)、[AnthropicRewriteService](../../Packages/StetEngine/Sources/StetAI/AnthropicRewriteService.swift)、[GoogleRewriteService](../../Packages/StetEngine/Sources/StetAI/GoogleRewriteService.swift)；OpenAI 兼容服务的 60 秒超时与结构化输出见 [OpenAIRewriteService](../../Packages/StetEngine/Sources/StetAI/OpenAIRewriteService.swift)；输出解析见 [StructuredRewriteOutput](../../Packages/StetEngine/Sources/StetRewrite/StructuredRewriteOutput.swift)；缺 key 时跳过改写见 [DictationExecutionRoute](../../StetMac/Core/DictationPipeline/DictationExecutionRoute.swift)，[测试](../../StetMacTests/Core/DictationPipeline/DictationPipelineTests.swift) 允许缺 key 回退；iOS 见 [TranscriptPostProcessor](../../StetMobile/StetMobile/Core/Shared/TranscriptPostProcessor.swift) 与 [RewriteSettingsStore](../../StetMobile/StetMobile/Core/Shared/RewriteSettingsStore.swift)；以上与本 spec 一致。

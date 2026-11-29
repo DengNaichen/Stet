@@ -41,6 +41,9 @@ struct KeyboardCaptureFirstTests {
         #expect(capture.stopped == [attempt.generation])
         #expect(targets.calls == 1)
         #expect(engine.routingTelemetry(for: "ordered")?.routingReason == .singleLanguageBypass)
+        let orderedLanguage = engine.routingTelemetry(for: "ordered")?.routedLanguageCode
+        #expect(orderedLanguage != nil)
+        #expect(result.languageCode == orderedLanguage)
     }
 
     @Test(arguments: [false, true])
@@ -78,6 +81,9 @@ struct KeyboardCaptureFirstTests {
         #expect(capture.started == [attempt.generation])
         #expect(capture.stopped == [attempt.generation])
         #expect(engine.routingTelemetry(for: "fallback")?.routingReason == .legacyRecognizerFallback)
+        let fallbackLanguage = engine.routingTelemetry(for: "fallback")?.routedLanguageCode
+        #expect(fallbackLanguage != nil)
+        #expect(result.languageCode == fallbackLanguage)
     }
 
     @Test
