@@ -1,4 +1,5 @@
 import Foundation
+import StetAI
 import StetCore
 import SwiftData
 import Testing
@@ -136,6 +137,7 @@ struct KeyboardDictationSupportTests {
         #expect(queue.drainAll().isEmpty)
     }
 
+    @MainActor
     @Test func appGroupMigrationCopiesLegacySettingsOnceWithoutOverwritingSharedValues() throws {
         let legacySuite = "StetLegacyDefaults.\(UUID().uuidString)"
         let sharedSuite = "StetSharedDefaults.\(UUID().uuidString)"
@@ -146,8 +148,19 @@ struct KeyboardDictationSupportTests {
             shared.removePersistentDomain(forName: sharedSuite)
         }
 
+        let catalog = RewriteModelCatalogSource(.bundled)
+        let secrets = SharedKeychainSecretStore.iOS()
+        let oldRewrite = RewriteSettingsStore(
+            defaults: legacy, keys: .iOS, secretStore: secrets, supportedProviders: [.openAI, .deepSeek],
+            catalogSource: catalog)
+        let keyboardRewrite = RewriteSettingsStore(
+            defaults: shared, keys: .iOS, secretStore: secrets, supportedProviders: [.openAI, .deepSeek],
+            catalogSource: catalog)
         legacy.set("ja-JP", forKey: "dictation.speechRecognitionLanguage")
-        legacy.set(true, forKey: "rewrite.enabled")
+        oldRewrite.isRewriteEnabled = false
+        oldRewrite.selectedProvider = .deepSeek
+        let modelID = try #require(catalog.snapshot().provider(.deepSeek)?.defaultModelID)
+        legacy.set(" \(modelID) ", forKey: RewriteSettingsKeys.legacyIOSModel)
         legacy.set(["Stet", "Raycast"], forKey: "dictionary.entries")
         shared.set("en-US", forKey: "dictation.speechRecognitionLanguage")
 
@@ -155,17 +168,21 @@ struct KeyboardDictationSupportTests {
 
         // Existing shared value must be preserved; missing keys are copied from legacy.
         #expect(shared.string(forKey: "dictation.speechRecognitionLanguage") == "en-US")
-        #expect(shared.bool(forKey: "rewrite.enabled") == true)
+        #expect(!keyboardRewrite.isRewriteEnabled)
         #expect(shared.stringArray(forKey: "dictionary.entries") == ["Stet", "Raycast"])
+
+        keyboardRewrite.migrateLegacyModelIfNeeded()
+        #expect(keyboardRewrite.selectedProvider == .deepSeek)
+        #expect(keyboardRewrite.selection.preferredModelID == modelID)
 
         let reader = AppGroupDictionaryReader(defaults: shared)
         #expect(reader.loadIsEnabled() == true)
         #expect(reader.loadEntries() == ["Stet", "Raycast"])
 
         // Subsequent legacy edits do not overwrite shared values after migration marker is set.
-        legacy.set(false, forKey: "rewrite.enabled")
+        oldRewrite.isRewriteEnabled = true
         StetMobileAppGroup.migrateLegacyStandardDefaultsIfNeeded(from: legacy, to: shared)
-        #expect(shared.bool(forKey: "rewrite.enabled") == true)
+        #expect(!keyboardRewrite.isRewriteEnabled)
     }
 
     @Test func onDemandCaptureDoesNotStartHardwareDuringPrepareAndStopsImmediately() async throws {

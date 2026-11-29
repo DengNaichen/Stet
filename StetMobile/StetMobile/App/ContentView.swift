@@ -50,7 +50,7 @@ struct ContentView: View {
                     viewModel: viewModel,
                     languageLabel: rewriteSettingsViewModel.languageSummaryLabel,
                     speechAssetStatus: rewriteSettingsViewModel.speechAssetStatus,
-                    isRewriteEnabled: rewriteSettingsViewModel.settingsStore.isRewriteEnabled,
+                    isRewriteEnabled: rewriteSettingsViewModel.isRewriteEnabled,
                     onOpenSettings: {
                         appViewModel.selectedTab = .settings
                     }
@@ -89,14 +89,14 @@ struct ContentView: View {
 
 #if DEBUG
     #Preview {
-        let store = RewriteSettingsStore()
+        let store = StetMobileAppGroup.makeRewriteSettings()
         let coordinator = PreviewDictationSessionCoordinator()
         let dictationViewModel = SenseVoiceViewModel(coordinator: coordinator)
         ContentView(
             appViewModel: AppViewModel(dictationViewModel: dictationViewModel),
             viewModel: dictationViewModel,
             rewriteSettingsViewModel: RewriteSettingsViewModel(
-                settingsStore: store
+                settingsStore: store, speechSettingsStore: SpeechRecognitionSettingsStore()
             )
         )
     }

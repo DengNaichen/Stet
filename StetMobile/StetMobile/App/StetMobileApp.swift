@@ -1,9 +1,9 @@
+import StetAI
 import StetCore
 import SwiftUI
 
 @main
 struct StetMobileApp: App {
-    @StateObject private var rewriteSettingsStore: RewriteSettingsStore
     @StateObject private var speechSettingsStore: SpeechRecognitionSettingsStore
     @StateObject private var rewriteSettingsViewModel: RewriteSettingsViewModel
     @StateObject private var appViewModel: AppViewModel
@@ -18,7 +18,8 @@ struct StetMobileApp: App {
         StetMobileAppGroup.migrateLegacyStandardDefaultsIfNeeded()
 
         let dictionaryModel = DictionaryModel(defaults: StetMobileAppGroup.defaults)
-        let store = RewriteSettingsStore(defaults: StetMobileAppGroup.defaults)
+        let store = StetMobileAppGroup.makeRewriteSettings()
+        store.migrateLegacyModelIfNeeded()
         let speechSettingsStore = SpeechRecognitionSettingsStore(defaults: StetMobileAppGroup.defaults)
         let recorder = SyncedDictationActivityRecorder()
         let dependencies = StetMobileComposition.makeDependencies(
@@ -47,7 +48,6 @@ struct StetMobileApp: App {
 
         self.activityRecorder = recorder
         self.sharedDictionaryModel = dictionaryModel
-        _rewriteSettingsStore = StateObject(wrappedValue: store)
         _speechSettingsStore = StateObject(wrappedValue: speechSettingsStore)
         _rewriteSettingsViewModel = StateObject(wrappedValue: settingsViewModel)
         _viewModel = StateObject(wrappedValue: dictationViewModel)

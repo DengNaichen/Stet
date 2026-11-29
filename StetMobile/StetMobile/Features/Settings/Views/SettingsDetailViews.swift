@@ -131,7 +131,7 @@ struct AIRewriteSettingsDetailView: View {
     var body: some View {
         Form {
             Section {
-                Toggle(isOn: $viewModel.settingsStore.isRewriteEnabled) {
+                Toggle(isOn: $viewModel.isRewriteEnabled) {
                     SettingsRowLabel("AI Polish & Rewrite", systemImage: "sparkles")
                 }
                 .tint(MobileLinearPalette.accentAmber)
@@ -143,7 +143,7 @@ struct AIRewriteSettingsDetailView: View {
                 )
             }
 
-            if viewModel.settingsStore.isRewriteEnabled {
+            if viewModel.isRewriteEnabled {
                 providerAndModelSection
                 apiKeySection
             }
@@ -158,7 +158,7 @@ struct AIRewriteSettingsDetailView: View {
 
     private var providerAndModelSection: some View {
         Section("Provider & Model") {
-            Picker(selection: $viewModel.settingsStore.selectedProvider) {
+            Picker(selection: $viewModel.selectedProvider) {
                 ForEach(viewModel.availableProviders) { provider in
                     Text(
                         viewModel.isProviderEnabled(provider)
@@ -170,35 +170,32 @@ struct AIRewriteSettingsDetailView: View {
             } label: {
                 SettingsRowLabel("Provider", systemImage: "cloud")
             }
-            .onChange(of: viewModel.settingsStore.selectedProvider) {
-                viewModel.onProviderChanged()
-            }
 
-            if viewModel.settingsStore.selectedProvider == .custom {
+            if viewModel.selectedProvider == .custom {
                 TextField(
                     "https://api.example.com/v1",
-                    text: $viewModel.settingsStore.customBaseURL
+                    text: $viewModel.customBaseURL
                 )
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .keyboardType(.URL)
 
-                if !viewModel.settingsStore.discoveredCustomModels.isEmpty {
-                    Picker("Model", selection: $viewModel.settingsStore.customModelID) {
-                        ForEach(viewModel.settingsStore.discoveredCustomModels, id: \.self) { modelID in
+                if !viewModel.discoveredCustomModels.isEmpty {
+                    Picker("Model", selection: $viewModel.customModelID) {
+                        ForEach(viewModel.discoveredCustomModels, id: \.self) { modelID in
                             Text(modelID).tag(modelID)
                         }
-                        if !viewModel.settingsStore.discoveredCustomModels.contains(
-                            viewModel.settingsStore.customModelID),
-                            !viewModel.settingsStore.customModelID.isEmpty
+                        if !viewModel.discoveredCustomModels.contains(
+                            viewModel.customModelID),
+                            !viewModel.customModelID.isEmpty
                         {
-                            Text(viewModel.settingsStore.customModelID).tag(
-                                viewModel.settingsStore.customModelID)
+                            Text(viewModel.customModelID).tag(
+                                viewModel.customModelID)
                         }
                     }
                 }
 
-                TextField("Model ID", text: $viewModel.settingsStore.customModelID)
+                TextField("Model ID", text: $viewModel.customModelID)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
             } else {
@@ -282,25 +279,28 @@ struct AIRewriteSettingsDetailView: View {
     private var apiKeySection: some View {
         Section {
             SecureField(
-                viewModel.settingsStore.selectedProvider.apiKeyPlaceholder,
-                text: $viewModel.apiKeyInput
+                viewModel.selectedProvider.apiKeyPlaceholder,
+                text: Binding(
+                    get: { viewModel.credentials.apiKeyInput },
+                    set: { viewModel.credentials.apiKeyInput = $0 }
+                )
             )
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
-            .onSubmit { viewModel.saveAPIKey() }
+            .onSubmit { viewModel.credentials.saveAPIKey() }
 
             Button {
-                Task { await viewModel.validateCredential() }
+                Task { await viewModel.credentials.validate(saveOnSuccess: true) }
             } label: {
                 HStack {
                     Text("Verify & Save Key")
                     Spacer()
-                    validationIndicator(viewModel.validationState)
+                    validationIndicator(viewModel.credentials.validationState)
                 }
             }
-            .disabled(viewModel.validationState == .validating)
+            .disabled(viewModel.credentials.validationState == .validating)
 
-            if case .failed(let message) = viewModel.validationState {
+            if case .failed(let message) = viewModel.credentials.validationState {
                 Text(message)
                     .font(.footnote)
                     .foregroundStyle(.red)
@@ -313,7 +313,7 @@ struct AIRewriteSettingsDetailView: View {
     }
 
     @ViewBuilder
-    private func validationIndicator(_ state: RewriteSettingsViewModel.ValidationState) -> some View {
+    private func validationIndicator(_ state: RewriteCredentialEditor.ValidationState) -> some View {
         switch state {
         case .idle:
             EmptyView()

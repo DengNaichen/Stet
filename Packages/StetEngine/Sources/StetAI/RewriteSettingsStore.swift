@@ -205,14 +205,24 @@ public struct RewriteSettingsStore: @unchecked Sendable {
         let selection = selection(in: catalog)
         return Snapshot(
             isEnabled: isRewriteEnabled, selection: selection,
-            configuration: configuration(for: selection, in: catalog)
+            configuration: configuration(
+                for: selection, in: catalog, customEndpoint: customConnection(for: selection.provider))
         )
     }
 
-    public func configurationIfEnabled() -> RewriteProviderConfiguration? {
+    public func configurationIfEnabled() -> RewriteProviderConfiguration? { prewarmConfiguration()?() }
+
+    /// Captures the provider and catalog for prewarming. Calling the returned resolver
+    /// performs model preference and Keychain reads on the caller's executor.
+    public func prewarmConfiguration() -> (@Sendable () -> RewriteProviderConfiguration?)? {
         guard isRewriteEnabled else { return nil }
         let catalog = catalogSource.snapshot()
-        return configuration(for: selection(in: catalog), in: catalog)
+        let provider = provider(in: catalog)
+        let endpoint = customConnection(for: provider)
+        return {
+            configuration(
+                for: selection(in: catalog, provider: provider), in: catalog, customEndpoint: endpoint)
+        }
     }
 
     // The iOS host app invokes this after importing standard defaults into the App Group.
@@ -232,15 +242,20 @@ public struct RewriteSettingsStore: @unchecked Sendable {
         }
     }
 
-    private func configuration(for selection: Selection, in catalog: RewriteModelCatalog)
-        -> RewriteProviderConfiguration?
-    {
+    private func customConnection(for provider: DictationProvider) -> RewriteCustomEndpoint {
+        guard provider == .custom else { return RewriteCustomEndpoint() }
+        return RewriteCustomEndpoint(baseURL: customBaseURL, modelID: customModelID)
+    }
+
+    private func configuration(
+        for selection: Selection, in catalog: RewriteModelCatalog, customEndpoint: RewriteCustomEndpoint
+    ) -> RewriteProviderConfiguration? {
         let provider = selection.provider
         let key = provider == .appleIntelligence ? "" : (try? loadAPIKey(for: provider)) ?? ""
         return DictationProviderConfigurationResolver.resolve(
             provider: provider, apiKey: key, preferredModelID: selection.resolvedModelID,
-            preferredThinkingLevel: selection.thinkingLevel, customBaseURL: customBaseURL,
-            customModelID: customModelID, catalog: catalog
+            preferredThinkingLevel: selection.thinkingLevel, customBaseURL: customEndpoint.baseURL,
+            customModelID: customEndpoint.modelID, catalog: catalog
         )
     }
 
