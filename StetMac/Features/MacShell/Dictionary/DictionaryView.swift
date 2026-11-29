@@ -58,6 +58,44 @@
                     }
                 }
 
+                if !viewModel.hotwordReviewTerms.isEmpty {
+                    LinearSectionGroup("Hot Words to Review") {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(
+                                "These words were recognized without hot-word assistance. Excluding them frees Nano injection slots while keeping them in your personal dictionary and rewrite preferences."
+                            )
+                            .font(MacUI.LinearTypography.rowSubtitle)
+                            .foregroundStyle(MacUI.Foreground.secondary)
+
+                            ForEach(viewModel.hotwordReviewTerms, id: \.self) { term in
+                                HStack {
+                                    Text(term)
+                                        .font(MacUI.LinearTypography.rowTitle)
+                                    Spacer()
+                                    Button("Keep") { viewModel.keepHotwordSuggestions([term]) }
+                                        .buttonStyle(.bordered)
+                                    Button("Exclude from Nano") { viewModel.excludeHotwordSuggestions([term]) }
+                                        .buttonStyle(.bordered)
+                                }
+                            }
+
+                            HStack {
+                                Spacer()
+                                Button("Keep All") {
+                                    viewModel.keepHotwordSuggestions(viewModel.hotwordReviewTerms)
+                                }
+                                .buttonStyle(.bordered)
+                                Button("Exclude All from Nano") {
+                                    viewModel.excludeHotwordSuggestions(viewModel.hotwordReviewTerms)
+                                }
+                                .buttonStyle(.bordered)
+                            }
+                        }
+                        .padding(.horizontal, MacUI.LinearMetrics.rowHorizontalPadding)
+                        .padding(.vertical, 10)
+                    }
+                }
+
                 LinearSectionGroup("Current Entries") {
                     HStack(spacing: 8) {
                         Text("\(viewModel.entries.count) words and phrases")
