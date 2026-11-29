@@ -6,7 +6,7 @@ description: 发布 Stet macOS 正式版本或候选版本，处理版本号、�
 # Stet macOS Release
 
 正式产物由 GitHub Actions 构建、签名、公证和发布。命令从仓库根执行。
-本 skill 不覆盖 iOS 发布。只准备版本或修改发布文档时，不触发 tag push 或 workflow。
+iOS TestFlight 见文末[iOS TestFlight](#ios-testflight)。只准备版本或修改发布文档时，不触发 tag push 或 workflow。
 
 ## 执行前
 
@@ -61,3 +61,15 @@ description: 发布 Stet macOS 正式版本或候选版本，处理版本号、�
   最终重签和打包由 [scripts/release-macos-github.sh](../../../scripts/release-macos-github.sh) 负责，发布由 [scripts/publish-github-release.sh](../../../scripts/publish-github-release.sh) 负责。
   排查具体嵌入组件时读取脚本当前列表。
 - CI 中 DMG 的 `spctl` 可能返回 `source=Insufficient Context`；结合公证和 `stapler validate` 结果判断。
+
+## iOS TestFlight
+
+iOS 由本机上传，不经过 GitHub Actions。在用户授权上传后，从干净且与 `origin/main`
+同步的主 checkout 运行 [release-ios-testflight.sh](../../../scripts/release-ios-testflight.sh)：
+
+- 默认把 StetMobile 所有 target 的 `CURRENT_PROJECT_VERSION` 加 1，提交并推送 main，再以 Release
+  archive，并通过 `xcodebuild -exportArchive` 直接上传 App Store Connect。`MARKETING_VERSION` 不变。
+- 上传失败且 build 号尚未被 App Store Connect 接收时，用 `--reuse-build` 以当前 build 重试；
+  已被接收（“redundant binary”）时不加参数重跑，脚本会再加 1。
+- 默认使用 Xcode 中登录的 Apple ID；设置 `ASC_KEY_ID`、`ASC_ISSUER_ID`、`ASC_KEY_PATH` 时改用 API key。
+- archive 与导出放在临时目录，脚本退出时删除。报告版本、build、源 commit；TestFlight 处理状态在 App Store Connect 查看。
