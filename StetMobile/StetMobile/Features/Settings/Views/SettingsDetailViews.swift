@@ -10,19 +10,6 @@ struct SpeechSettingsDetailView: View {
             Section {
                 Picker(
                     selection: Binding(
-                        get: { viewModel.selectedBackend },
-                        set: { viewModel.selectedBackend = $0 }
-                    )
-                ) {
-                    ForEach(AppleSpeechTranscriberBackend.allCases) { backend in
-                        Text(backend.displayName).tag(backend)
-                    }
-                } label: {
-                    SettingsRowLabel("Engine", systemImage: "cpu")
-                }
-
-                Picker(
-                    selection: Binding(
                         get: { viewModel.selectedLanguage },
                         set: { viewModel.selectedLanguage = $0 }
                     )
@@ -75,8 +62,6 @@ struct SpeechSettingsDetailView: View {
                 }
             } header: {
                 Text("On-Device Speech")
-            } footer: {
-                Text(viewModel.selectedBackend.subtitle)
             }
         }
         .navigationTitle("Speech")

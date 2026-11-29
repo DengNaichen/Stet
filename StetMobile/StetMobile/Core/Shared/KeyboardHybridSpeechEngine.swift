@@ -41,7 +41,6 @@ final class KeyboardHybridSpeechEngine: @MainActor ASREngine, MobileASREngineFai
         self.audioCapture = audioCapture
         self.analyzerEngine = AppleSpeechDictationEngine(
             settingsStore: settingsStore,
-            dictionary: dictionary,
             audioCapture: audioCapture,
             allowsAssetDownload: false
         )
@@ -123,7 +122,7 @@ final class KeyboardHybridSpeechEngine: @MainActor ASREngine, MobileASREngineFai
     }
 
     func routingTelemetry(for sessionId: String) -> DictationRoutingTelemetry? {
-        analyzerEngine.routingTelemetry(for: sessionId)
+        analyzerEngine.routingTelemetry(for: sessionId) ?? legacyEngine.routingTelemetry(for: sessionId)
     }
 
     func resetAudio() async throws {
@@ -189,13 +188,12 @@ final class KeyboardHybridSpeechEngine: @MainActor ASREngine, MobileASREngineFai
 
     private func tryPrepareAnalyzerAssetInExtension() async -> Bool {
         let language = settingsStore.selectedLanguage
-        let backend = settingsStore.selectedBackend
         do {
             let locale = try await settingsStore.resolvedLocale()
-            let initialStatus = await Self.moduleStatus(locale: locale, backend: backend)
+            let initialStatus = await Self.moduleStatus(locale: locale)
             let reserved = await AssetInventory.reservedLocales.map(\.identifier)
             KeyboardDiagnosticLog.record(
-                "asset_check lang=\(language.rawValue) backend=\(backend.rawValue) status=\(Self.describe(initialStatus)) reserved=\(reserved.joined(separator: ","))"
+                "asset_check lang=\(language.rawValue) backend=SpeechTranscriber status=\(Self.describe(initialStatus)) reserved=\(reserved.joined(separator: ","))"
             )
             if initialStatus == .installed {
                 return true
@@ -203,7 +201,7 @@ final class KeyboardHybridSpeechEngine: @MainActor ASREngine, MobileASREngineFai
             if initialStatus == .supported {
                 do {
                     let didReserve = try await AssetInventory.reserve(locale: locale)
-                    let afterReserve = await Self.moduleStatus(locale: locale, backend: backend)
+                    let afterReserve = await Self.moduleStatus(locale: locale)
                     KeyboardDiagnosticLog.record(
                         "asset_reserve locale=\(locale.identifier) ok=\(didReserve) after=\(Self.describe(afterReserve))"
                     )
@@ -223,21 +221,17 @@ final class KeyboardHybridSpeechEngine: @MainActor ASREngine, MobileASREngineFai
 
     private func logEnvironmentDiagnostics() async {
         let language = settingsStore.selectedLanguage
-        let backend = settingsStore.selectedBackend
         let sfAuth = SFSpeechRecognizer.authorizationStatus().rawValue
         let sfRecognizer = SFSpeechRecognizer(locale: Locale(identifier: language.localeIdentifier))
         let sfAvailable = sfRecognizer?.isAvailable ?? false
         let sfOnDevice = sfRecognizer?.supportsOnDeviceRecognition ?? false
         KeyboardDiagnosticLog.record(
-            "env_prepare lang=\(language.rawValue) backend=\(backend.rawValue) sf_auth=\(sfAuth) sf_avail=\(sfAvailable) sf_on_device=\(sfOnDevice)"
+            "env_prepare lang=\(language.rawValue) backend=SpeechTranscriber sf_auth=\(sfAuth) sf_avail=\(sfAvailable) sf_on_device=\(sfOnDevice)"
         )
     }
 
-    private static func moduleStatus(
-        locale: Locale,
-        backend: AppleSpeechTranscriberBackend
-    ) async -> AssetInventory.Status {
-        let modules = AppleSpeechModule(locale: locale, backend: backend, mode: .streaming).modules
+    private static func moduleStatus(locale: Locale) async -> AssetInventory.Status {
+        let modules = [AppleSpeechModule.speech(locale: locale, mode: .streaming)]
         return await AssetInventory.status(forModules: modules)
     }
 

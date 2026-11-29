@@ -7,7 +7,6 @@ nonisolated enum StetMobileAppGroup {
     private static let legacyKeysToMigrate: [String] = [
         "dictation.speechRecognitionLanguage",
         "dictation.speechSecondaryLanguage",
-        "dictation.speechTranscriberBackend",
         "rewrite.enabled",
         "rewrite.provider",
         "rewrite.model",

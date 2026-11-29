@@ -268,12 +268,17 @@ nonisolated struct SpokenLanguageScores: Sendable, Equatable {
         return exp(logProb)
     }
 
+    var detectedLanguageCode: String? {
+        logProbabilitiesByCode.max { $0.value < $1.value }?.key
+    }
+
     var totalInferenceMs: Double { fbankMs + inferenceMs }
 }
 
 nonisolated enum LanguageRoutingReason: String, Sendable, Equatable {
     case singleLanguageBypass
     case sameIdentifierBypass
+    case legacyRecognizerFallback
     case lidUnavailableFallback
     case lidFailedFallback
     case lidTimeoutFallback
@@ -444,13 +449,17 @@ nonisolated protocol SpokenLanguageIdentifying: AnyObject, Sendable {
 }
 
 nonisolated final class CoreMLSpokenLanguageIdentifier: SpokenLanguageIdentifying, @unchecked Sendable {
-    /// VoxLingua107 stable class indices for StetMobile's supported languages.
-    static let classIndexByCode: [String: Int] = [
-        "en": 20,
-        "ja": 45,
-        "ko": 51,
-        "zh": 106,
-    ]
+    // Output order of the SpeechBrain VoxLingua107 model used to build EcapaLid107.
+    private static let languageCodes = """
+        ab af am ar as az ba be bg bn bo br bs ca
+        ceb cs cy da de el en eo es et eu fa fi fo
+        fr gl gn gu gv ha haw hi hr ht hu hy ia id
+        is it iw ja jw ka kk km kn ko la lb ln lo
+        lt lv mg mi mk ml mn mr ms mt my ne nl nn
+        no oc pa pl ps pt ro ru sa sco sd si sk sl
+        sn so sq sr su sv sw ta te tg th tk tl tr
+        tt uk ur uz vi war yi yo zh
+        """.split(whereSeparator: \.isWhitespace).map(String.init)
 
     static let defaultModelFileName = "EcapaLid107.mlmodelc"
     static let defaultPackageFileName = "EcapaLid107.mlpackage"
@@ -531,17 +540,16 @@ nonisolated final class CoreMLSpokenLanguageIdentifier: SpokenLanguageIdentifyin
             let output = try loadedModel.model.prediction(from: provider)
             let t2 = ContinuousClock.now
 
-            guard let logits = output.featureValue(for: loadedModel.outputName)?.multiArrayValue else {
+            guard let logits = output.featureValue(for: loadedModel.outputName)?.multiArrayValue,
+                logits.count == Self.languageCodes.count
+            else {
                 throw IdentifierError.invalidModelOutput
             }
 
-            let count = logits.count
-            let pointer = logits.dataPointer.assumingMemoryBound(to: Float.self)
-            var scoresByCode: [String: Double] = [:]
-            scoresByCode.reserveCapacity(Self.classIndexByCode.count)
-            for (code, index) in Self.classIndexByCode where index < count {
-                scoresByCode[code] = Double(pointer[index])
-            }
+            let scoresByCode = Dictionary(
+                uniqueKeysWithValues: Self.languageCodes.enumerated().map { index, code in
+                    (code, logits[index].doubleValue)
+                })
 
             return SpokenLanguageScores(
                 logProbabilitiesByCode: scoresByCode,

@@ -587,9 +587,11 @@ final class DictationSessionCoordinator: DictationSessionCoordinating {
                 rewriteMs: draft.rewriteMs,
                 totalWaitMs: totalWaitMs,
                 routedLanguageCode: routingTelemetry?.routedLanguageCode,
+                detectedLanguageCode: routingTelemetry?.detectedLanguageCode,
                 routingReason: routingTelemetry?.routingReason.rawValue,
                 lidMs: routingTelemetry?.lidMs,
-                analyzerPrepareMs: routingTelemetry?.analyzerPrepareMs
+                analyzerPrepareMs: routingTelemetry?.analyzerPrepareMs,
+                analyzerFinalizeMs: routingTelemetry?.analyzerFinalizeMs
             )
         )
     }

@@ -94,7 +94,6 @@ private enum StetMobileComposition {
         let audioCapture = OnDemandASRAudioCapture(strategy: .builtInPreferred)
         let engine = AppleSpeechDictationEngine(
             settingsStore: speechSettingsStore,
-            dictionary: dictionaryModel,
             audioCapture: audioCapture,
             allowsAssetDownload: true
         )

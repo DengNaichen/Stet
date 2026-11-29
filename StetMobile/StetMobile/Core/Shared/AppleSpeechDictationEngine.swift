@@ -25,17 +25,14 @@ nonisolated struct AppleSpeechPartialUpdate: Sendable, Equatable {
 
 nonisolated protocol AppleSpeechRecognitionSession: AnyObject, Sendable {
     var updates: AsyncThrowingStream<AppleSpeechPartialUpdate, any Error> { get }
-    func start(hotwords: [String]) async throws
+    func start() async throws
     func feed(samples: [Float]) throws
     func finalizeAndFinish() async throws
     func cancelAndFinishNow() async
 }
 
 nonisolated protocol AppleSpeechRecognitionBackend: Sendable {
-    func makeSession(
-        locale: Locale,
-        backend: AppleSpeechTranscriberBackend
-    ) -> any AppleSpeechRecognitionSession
+    func makeSession(locale: Locale) -> any AppleSpeechRecognitionSession
 }
 
 @MainActor
@@ -46,11 +43,8 @@ protocol MobileASREngineRoutingReporting: AnyObject {
 // MARK: - Live Apple Speech Session (iOS 26 SpeechAnalyzer + .lingering)
 
 private final class LiveAppleSpeechBackend: AppleSpeechRecognitionBackend {
-    func makeSession(
-        locale: Locale,
-        backend: AppleSpeechTranscriberBackend
-    ) -> any AppleSpeechRecognitionSession {
-        LiveAppleSpeechSession(locale: locale, backend: backend)
+    func makeSession(locale: Locale) -> any AppleSpeechRecognitionSession {
+        LiveAppleSpeechSession(locale: locale)
     }
 }
 
@@ -58,7 +52,6 @@ private final class LiveAppleSpeechSession: AppleSpeechRecognitionSession, @unch
     let updates: AsyncThrowingStream<AppleSpeechPartialUpdate, any Error>
 
     private let locale: Locale
-    private let backend: AppleSpeechTranscriberBackend
     private let updatesContinuation: AsyncThrowingStream<AppleSpeechPartialUpdate, any Error>.Continuation
     private let lock = NSLock()
 
@@ -68,15 +61,14 @@ private final class LiveAppleSpeechSession: AppleSpeechRecognitionSession, @unch
     private var resultsTask: Task<Void, Never>?
     private var didFinishInputs = false
 
-    init(locale: Locale, backend: AppleSpeechTranscriberBackend) {
+    init(locale: Locale) {
         self.locale = locale
-        self.backend = backend
         (updates, updatesContinuation) = AsyncThrowingStream.makeStream()
     }
 
-    func start(hotwords: [String]) async throws {
-        let activeTranscriber = AppleSpeechModule(locale: locale, backend: backend, mode: .streaming)
-        let modules = activeTranscriber.modules
+    func start() async throws {
+        let transcriber = AppleSpeechModule.speech(locale: locale, mode: .streaming)
+        let modules = [transcriber]
 
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: modules) else {
             throw AppleSpeechDictationEngine.EngineError.audioFormatUnavailable
@@ -91,12 +83,6 @@ private final class LiveAppleSpeechSession: AppleSpeechRecognitionSession, @unch
         // and feeds chunks sequentially from a single pull cursor.
         let inputs = AsyncStream<AnalyzerInput>.makeStream(bufferingPolicy: .unbounded)
 
-        if case .dictation = activeTranscriber, !hotwords.isEmpty {
-            let context = AnalysisContext()
-            context.contextualStrings[.general] = Array(hotwords.prefix(100))
-            try await speechAnalyzer.setContext(context)
-        }
-
         do {
             try await speechAnalyzer.prepareToAnalyze(in: format)
             try await speechAnalyzer.start(inputSequence: inputs.stream)
@@ -108,27 +94,11 @@ private final class LiveAppleSpeechSession: AppleSpeechRecognitionSession, @unch
 
         let results = Task { [updatesContinuation] in
             do {
-                switch activeTranscriber {
-                case .speech(let speechTranscriber):
-                    for try await result in speechTranscriber.results {
-                        try Task.checkCancellation()
-                        updatesContinuation.yield(
-                            AppleSpeechPartialUpdate(
-                                text: String(result.text.characters),
-                                isFinal: result.isFinal
-                            )
-                        )
-                    }
-                case .dictation(let dictationTranscriber):
-                    for try await result in dictationTranscriber.results {
-                        try Task.checkCancellation()
-                        updatesContinuation.yield(
-                            AppleSpeechPartialUpdate(
-                                text: String(result.text.characters),
-                                isFinal: result.isFinal
-                            )
-                        )
-                    }
+                for try await result in transcriber.results {
+                    try Task.checkCancellation()
+                    updatesContinuation.yield(
+                        AppleSpeechPartialUpdate(text: String(result.text.characters), isFinal: result.isFinal)
+                    )
                 }
                 updatesContinuation.finish()
             } catch {
@@ -323,7 +293,6 @@ final class AppleSpeechDictationEngine:
     var onVolumeUpdate: ((Float) -> Void)?
 
     private let settingsStore: SpeechRecognitionSettingsStore
-    private let dictionary: any DictionaryTermsProviding
     private let allowsAssetDownload: Bool
     private let audioCapture: any ASRAudioCapturing
     private let recognitionBackend: any AppleSpeechRecognitionBackend
@@ -347,7 +316,6 @@ final class AppleSpeechDictationEngine:
 
     init(
         settingsStore: SpeechRecognitionSettingsStore,
-        dictionary: any DictionaryTermsProviding = AppGroupDictionaryReader(),
         audioCapture: (any ASRAudioCapturing)? = nil,
         allowsAssetDownload: Bool = true,
         recognitionBackend: (any AppleSpeechRecognitionBackend)? = nil,
@@ -359,7 +327,6 @@ final class AppleSpeechDictationEngine:
         )? = nil
     ) {
         self.settingsStore = settingsStore
-        self.dictionary = dictionary
         self.allowsAssetDownload = allowsAssetDownload
         self.audioCapture = audioCapture ?? PersistentASRAudioCapture(strategy: .builtInPreferred)
         self.recognitionBackend = recognitionBackend ?? LiveAppleSpeechBackend()
@@ -424,7 +391,7 @@ final class AppleSpeechDictationEngine:
         startupCancelled = false
         defer { isStarting = false }
 
-        // Freeze backend + primary/secondary targets for this session without blocking on secondary downloads.
+        // Freeze primary/secondary targets for this session without blocking on secondary downloads.
         let targets = try await resolveTargets(allowSecondaryDownload: false)
         try checkStartup()
 
@@ -435,19 +402,12 @@ final class AppleSpeechDictationEngine:
                 (configuration.routingPolicy.maxLIDWindowSeconds + 1.0) * ASRAudioFrame.sampleRate
             )
         )
-        let hotwords: [String] =
-            if targets.backend == .dictationTranscriber, dictionary.loadIsEnabled() {
-                Array(dictionary.loadEntries().prefix(100))
-            } else {
-                []
-            }
-
         var preparedSession: PreparedSession?
         if !allowsAssetDownload, targets.secondary == nil || !languageIdentifier.isModelAvailable {
             await previousCleanupTask?.value
             try checkStartup()
-            let session = recognitionBackend.makeSession(locale: targets.primary.locale, backend: targets.backend)
-            let prepareMs = try await prepareSpeechSession(session, hotwords: hotwords)
+            let session = recognitionBackend.makeSession(locale: targets.primary.locale)
+            let prepareMs = try await prepareSpeechSession(session)
             do {
                 try checkStartup()
             } catch {
@@ -488,7 +448,6 @@ final class AppleSpeechDictationEngine:
                 token: token,
                 startedAt: startedAt,
                 targets: targets,
-                hotwords: hotwords,
                 fifo: fifo,
                 preparedSession: preparedSession
             )
@@ -548,7 +507,6 @@ final class AppleSpeechDictationEngine:
         token: UUID,
         startedAt: TimeInterval,
         targets: SpeechRecognitionSettingsStore.PreparedRoutingTargets,
-        hotwords: [String],
         fifo: AudioSessionFIFO,
         preparedSession: PreparedSession?
     ) async {
@@ -560,10 +518,12 @@ final class AppleSpeechDictationEngine:
             if firstSnapshot.isSealed, firstSnapshot.totalReceivedSamples == 0 {
                 await preparedSession?.session.cancelAndFinishNow()
                 let telemetry = DictationRoutingTelemetry(
-                    routedLanguageCode: targets.primary.language.localeIdentifier,
+                    routedLanguageCode: targets.primary.locale.identifier(.bcp47),
+                    detectedLanguageCode: nil,
                     routingReason: .insufficientSpeechFallback,
                     lidMs: nil,
-                    analyzerPrepareMs: nil
+                    analyzerPrepareMs: nil,
+                    analyzerFinalizeMs: nil
                 )
                 complete(
                     token: token,
@@ -585,7 +545,7 @@ final class AppleSpeechDictationEngine:
                 routeOutcome = RouteOutcome(
                     target: targets.primary,
                     reason: targets.secondary == nil ? .singleLanguageBypass : .lidUnavailableFallback,
-                    lidMs: nil
+                    scores: nil
                 )
             } else {
                 routeOutcome = try await decideTarget(token: token, targets: targets, fifo: fifo)
@@ -604,9 +564,9 @@ final class AppleSpeechDictationEngine:
                 try checkActive(token: token)
 
                 speechSession = recognitionBackend.makeSession(
-                    locale: routeOutcome.target.locale, backend: targets.backend)
+                    locale: routeOutcome.target.locale)
                 attachSession(speechSession, to: token)
-                prepareMs = try await prepareSpeechSession(speechSession, hotwords: hotwords)
+                prepareMs = try await prepareSpeechSession(speechSession)
                 try checkActive(token: token)
             }
 
@@ -651,10 +611,14 @@ final class AppleSpeechDictationEngine:
             try checkActive(token: token)
 
             let text: String
+            let analyzerFinalizeMs: Int?
             if totalFedSamples > 0 {
+                let finalizeStartedAt = ContinuousClock.now
                 try await speechSession.finalizeAndFinish()
                 text = try await resultsTask.value
+                analyzerFinalizeMs = Self.elapsedMilliseconds(since: finalizeStartedAt)
             } else {
+                analyzerFinalizeMs = nil
                 resultsTask.cancel()
                 await speechSession.cancelAndFinishNow()
                 text = ""
@@ -664,10 +628,12 @@ final class AppleSpeechDictationEngine:
             let duration = Double(totalFedSamples) / ASRAudioFrame.sampleRate
             let wallDuration = ProcessInfo.processInfo.systemUptime - startedAt
             let telemetry = DictationRoutingTelemetry(
-                routedLanguageCode: routeOutcome.target.language.localeIdentifier,
+                routedLanguageCode: routeOutcome.target.locale.identifier(.bcp47),
+                detectedLanguageCode: routeOutcome.scores?.detectedLanguageCode,
                 routingReason: routeOutcome.reason,
-                lidMs: routeOutcome.lidMs,
-                analyzerPrepareMs: prepareMs
+                lidMs: routeOutcome.scores.map { Int($0.totalInferenceMs.rounded()) },
+                analyzerPrepareMs: prepareMs,
+                analyzerFinalizeMs: analyzerFinalizeMs
             )
             complete(
                 token: token,
@@ -691,7 +657,7 @@ final class AppleSpeechDictationEngine:
     private struct RouteOutcome {
         let target: SpeechRecognitionSettingsStore.PreparedSpeechTarget
         let reason: LanguageRoutingReason
-        let lidMs: Int?
+        let scores: SpokenLanguageScores?
     }
 
     private func decideTarget(
@@ -700,20 +666,20 @@ final class AppleSpeechDictationEngine:
         fifo: AudioSessionFIFO
     ) async throws -> RouteOutcome {
         guard let secondary = targets.secondary else {
-            return RouteOutcome(target: targets.primary, reason: .singleLanguageBypass, lidMs: nil)
+            return RouteOutcome(target: targets.primary, reason: .singleLanguageBypass, scores: nil)
         }
         guard targets.primary.language.voxLinguaCode != secondary.language.voxLinguaCode else {
-            return RouteOutcome(target: targets.primary, reason: .sameIdentifierBypass, lidMs: nil)
+            return RouteOutcome(target: targets.primary, reason: .sameIdentifierBypass, scores: nil)
         }
         guard languageIdentifier.isModelAvailable else {
-            return RouteOutcome(target: targets.primary, reason: .lidUnavailableFallback, lidMs: nil)
+            return RouteOutcome(target: targets.primary, reason: .lidUnavailableFallback, scores: nil)
         }
 
         let policy = configuration.routingPolicy
         let maxWindowSamples = Int(policy.maxLIDWindowSeconds * ASRAudioFrame.sampleRate)
         let deadline = ContinuousClock.now + .seconds(policy.wallClockDeadlineSeconds)
         var didAttemptEarlyLock = false
-        var lastLIDMs: Int?
+        var lastScores: SpokenLanguageScores?
 
         while true {
             try Task.checkCancellation()
@@ -735,7 +701,7 @@ final class AppleSpeechDictationEngine:
                         reachedWallClock && !snapshot.isSealed
                         ? .wallClockDeadlineFallback
                         : .insufficientSpeechFallback
-                    return RouteOutcome(target: targets.primary, reason: reason, lidMs: lastLIDMs)
+                    return RouteOutcome(target: targets.primary, reason: reason, scores: lastScores)
                 }
 
                 do {
@@ -743,8 +709,6 @@ final class AppleSpeechDictationEngine:
                         samples: window,
                         budget: snapshot.isSealed ? configuration.lidStopBudget : .seconds(1)
                     )
-                    let lidMs = Int(scores.totalInferenceMs.rounded())
-                    lastLIDMs = lidMs
                     let decision = policy.evaluate(
                         primary: targets.primary.language,
                         secondary: secondary.language,
@@ -757,14 +721,14 @@ final class AppleSpeechDictationEngine:
                     return RouteOutcome(
                         target: chosenTarget,
                         reason: decision?.reason ?? .finalPrimary,
-                        lidMs: lidMs
+                        scores: scores
                     )
                 } catch is CancellationError {
                     throw CancellationError()
                 } catch EngineError.lidTimedOut {
-                    return RouteOutcome(target: targets.primary, reason: .lidTimeoutFallback, lidMs: lastLIDMs)
+                    return RouteOutcome(target: targets.primary, reason: .lidTimeoutFallback, scores: lastScores)
                 } catch {
-                    return RouteOutcome(target: targets.primary, reason: .lidFailedFallback, lidMs: lastLIDMs)
+                    return RouteOutcome(target: targets.primary, reason: .lidFailedFallback, scores: lastScores)
                 }
             }
 
@@ -772,8 +736,7 @@ final class AppleSpeechDictationEngine:
                 didAttemptEarlyLock = true
                 do {
                     let scores = try await runLIDWithBudget(samples: window, budget: configuration.lidStopBudget)
-                    let lidMs = Int(scores.totalInferenceMs.rounded())
-                    lastLIDMs = lidMs
+                    lastScores = scores
                     if let earlyDecision = policy.evaluate(
                         primary: targets.primary.language,
                         secondary: secondary.language,
@@ -786,15 +749,15 @@ final class AppleSpeechDictationEngine:
                         return RouteOutcome(
                             target: chosenTarget,
                             reason: earlyDecision.reason,
-                            lidMs: lidMs
+                            scores: scores
                         )
                     }
                 } catch is CancellationError {
                     throw CancellationError()
                 } catch EngineError.lidTimedOut {
-                    return RouteOutcome(target: targets.primary, reason: .lidTimeoutFallback, lidMs: lastLIDMs)
+                    return RouteOutcome(target: targets.primary, reason: .lidTimeoutFallback, scores: lastScores)
                 } catch {
-                    return RouteOutcome(target: targets.primary, reason: .lidFailedFallback, lidMs: lastLIDMs)
+                    return RouteOutcome(target: targets.primary, reason: .lidFailedFallback, scores: lastScores)
                 }
             }
 
@@ -879,14 +842,13 @@ final class AppleSpeechDictationEngine:
     }
 
     private func prepareSpeechSession(
-        _ session: any AppleSpeechRecognitionSession,
-        hotwords: [String]
+        _ session: any AppleSpeechRecognitionSession
     ) async throws -> Int {
         let prepareStartedAt = ContinuousClock.now
         let timeout = configuration.analyzerStartTimeout
         try await withThrowingTaskGroup(of: Void.self) { group in
             group.addTask {
-                try await session.start(hotwords: hotwords)
+                try await session.start()
             }
             group.addTask {
                 try await Task.sleep(for: timeout)

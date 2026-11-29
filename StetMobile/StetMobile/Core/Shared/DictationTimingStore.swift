@@ -4,9 +4,11 @@ import os
 
 nonisolated struct DictationRoutingTelemetry: Equatable, Sendable {
     let routedLanguageCode: String
+    let detectedLanguageCode: String?
     let routingReason: LanguageRoutingReason
     let lidMs: Int?
     let analyzerPrepareMs: Int?
+    let analyzerFinalizeMs: Int?
 }
 
 struct DictationTimingRecord: Codable, Equatable, Sendable, Identifiable {
@@ -18,9 +20,11 @@ struct DictationTimingRecord: Codable, Equatable, Sendable, Identifiable {
     let rewriteMs: Int?
     let totalWaitMs: Int
     let routedLanguageCode: String?
+    let detectedLanguageCode: String?
     let routingReason: String?
     let lidMs: Int?
     let analyzerPrepareMs: Int?
+    let analyzerFinalizeMs: Int?
 
     init(
         id: String,
@@ -31,9 +35,11 @@ struct DictationTimingRecord: Codable, Equatable, Sendable, Identifiable {
         rewriteMs: Int?,
         totalWaitMs: Int,
         routedLanguageCode: String? = nil,
+        detectedLanguageCode: String? = nil,
         routingReason: String? = nil,
         lidMs: Int? = nil,
-        analyzerPrepareMs: Int? = nil
+        analyzerPrepareMs: Int? = nil,
+        analyzerFinalizeMs: Int? = nil
     ) {
         self.id = id
         self.recordedAt = recordedAt
@@ -43,9 +49,11 @@ struct DictationTimingRecord: Codable, Equatable, Sendable, Identifiable {
         self.rewriteMs = rewriteMs
         self.totalWaitMs = totalWaitMs
         self.routedLanguageCode = routedLanguageCode
+        self.detectedLanguageCode = detectedLanguageCode
         self.routingReason = routingReason
         self.lidMs = lidMs
         self.analyzerPrepareMs = analyzerPrepareMs
+        self.analyzerFinalizeMs = analyzerFinalizeMs
     }
 
     var summaryLine: String {
@@ -60,9 +68,11 @@ struct DictationTimingRecord: Codable, Equatable, Sendable, Identifiable {
             let reasonPart = routingReason ?? "unknown"
             let lidPart = lidMs.map { "\($0)ms" } ?? "n/a"
             let prepPart = analyzerPrepareMs.map { "\($0)ms" } ?? "n/a"
+            parts.append("detected=\(detectedLanguageCode ?? "n/a")")
             parts.append("lang=\(routedLanguageCode)(\(reasonPart))")
             parts.append("lid=\(lidPart)")
             parts.append("prep=\(prepPart)")
+            if let analyzerFinalizeMs { parts.append("finish=\(analyzerFinalizeMs)ms") }
         }
         parts.append("localASR=\(localFinalizeMs)ms")
         parts.append("rewrite=\(rewritePart)")

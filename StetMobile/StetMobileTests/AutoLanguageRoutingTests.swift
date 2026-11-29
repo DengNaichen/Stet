@@ -234,9 +234,8 @@ struct AutoLanguageRoutingTests {
             routingTargetsResolver: { _ in
                 SpeechRecognitionSettingsStore.PreparedRoutingTargets(
                     primary: .init(
-                        language: .chineseSimplified, locale: Locale(identifier: "zh-CN"), backend: .speechTranscriber),
-                    secondary: nil,
-                    backend: .speechTranscriber
+                        language: .chineseSimplified, locale: Locale(identifier: "zh-CN")),
+                    secondary: nil
                 )
             }
         )
@@ -299,10 +298,9 @@ struct AutoLanguageRoutingTests {
             routingTargetsResolver: { _ in
                 SpeechRecognitionSettingsStore.PreparedRoutingTargets(
                     primary: .init(
-                        language: .chineseSimplified, locale: Locale(identifier: "zh-CN"), backend: .speechTranscriber),
+                        language: .chineseSimplified, locale: Locale(identifier: "zh-CN")),
                     secondary: .init(
-                        language: .englishUS, locale: Locale(identifier: "en-US"), backend: .speechTranscriber),
-                    backend: .speechTranscriber
+                        language: .englishUS, locale: Locale(identifier: "en-US"))
                 )
             }
         )
@@ -341,6 +339,9 @@ struct AutoLanguageRoutingTests {
         #expect(abs(fed[fed.count - 1] - (0.2 + Float(totalSamples + 3_199) * 1e-6)) < 1e-5)
         let telemetry = engine.routingTelemetry(for: "s-en")
         #expect(telemetry?.routedLanguageCode == "en-US")
+        #expect(telemetry?.detectedLanguageCode == "en")
+        #expect(telemetry?.analyzerPrepareMs != nil)
+        #expect(telemetry?.analyzerFinalizeMs != nil)
         #expect(telemetry?.routingReason == .earlyLockSecondary)
         engine.teardown()
     }
@@ -369,10 +370,9 @@ struct AutoLanguageRoutingTests {
             routingTargetsResolver: { _ in
                 SpeechRecognitionSettingsStore.PreparedRoutingTargets(
                     primary: .init(
-                        language: .chineseSimplified, locale: Locale(identifier: "zh-CN"), backend: .speechTranscriber),
+                        language: .chineseSimplified, locale: Locale(identifier: "zh-CN")),
                     secondary: .init(
-                        language: .englishUS, locale: Locale(identifier: "en-US"), backend: .speechTranscriber),
-                    backend: .speechTranscriber
+                        language: .englishUS, locale: Locale(identifier: "en-US"))
                 )
             }
         )
@@ -399,6 +399,25 @@ struct AutoLanguageRoutingTests {
         #expect(backend.createdLocales == ["en-US"])
         #expect(engine.routingTelemetry(for: "s-submit")?.routingReason == .finalSecondary)
 
+        // A language outside the configured pair is logged even when routing falls back.
+        lid.setScores(
+            SpokenLanguageScores(
+                logProbabilitiesByCode: ["ja": log(0.9999), "en": log(0.00005), "zh": log(0.00005)],
+                fbankMs: 0.1,
+                inferenceMs: 3.0
+            )
+        )
+        try await engine.start(sessionId: "s-japanese")
+        capture.emit(samples: shortAudio, level: 0.7)
+        engine.stop()
+        let japaneseFallback = try #require(await nextFinalResult(&results))
+        #expect(japaneseFallback.sessionId == "s-japanese")
+        #expect(japaneseFallback.text == "中文")
+        let japaneseTelemetry = engine.routingTelemetry(for: "s-japanese")
+        #expect(japaneseTelemetry?.routingReason == .lowCandidateMassFallback)
+        #expect(japaneseTelemetry?.routedLanguageCode == "zh-CN")
+        #expect(japaneseTelemetry?.detectedLanguageCode == "ja")
+
         // A detached inference can outlive the stop budget and must not delay primary recognition.
         lid.simulateSlowInference()
         try await engine.start(sessionId: "s-timeout")
@@ -411,6 +430,8 @@ struct AutoLanguageRoutingTests {
         #expect(fallback.sessionId == "s-timeout")
         #expect(fallback.text == "中文")
         #expect(engine.routingTelemetry(for: "s-timeout")?.routingReason == .lidTimeoutFallback)
+        #expect(engine.routingTelemetry(for: "s-timeout")?.routedLanguageCode == "zh-CN")
+        #expect(engine.routingTelemetry(for: "s-timeout")?.detectedLanguageCode == nil)
         engine.teardown()
     }
 
@@ -437,9 +458,8 @@ struct AutoLanguageRoutingTests {
             routingTargetsResolver: { _ in
                 SpeechRecognitionSettingsStore.PreparedRoutingTargets(
                     primary: .init(
-                        language: .chineseSimplified, locale: Locale(identifier: "zh-CN"), backend: .speechTranscriber),
-                    secondary: nil,
-                    backend: .speechTranscriber
+                        language: .chineseSimplified, locale: Locale(identifier: "zh-CN")),
+                    secondary: nil
                 )
             }
         )
@@ -500,9 +520,8 @@ struct AutoLanguageRoutingTests {
             routingTargetsResolver: { _ in
                 SpeechRecognitionSettingsStore.PreparedRoutingTargets(
                     primary: .init(
-                        language: .chineseSimplified, locale: Locale(identifier: "zh-CN"), backend: .speechTranscriber),
-                    secondary: nil,
-                    backend: .speechTranscriber
+                        language: .chineseSimplified, locale: Locale(identifier: "zh-CN")),
+                    secondary: nil
                 )
             }
         )
@@ -558,7 +577,7 @@ private final class FakeCapture: ASRAudioCapturing, @unchecked Sendable {
 
 private final class FakeLanguageIdentifier: SpokenLanguageIdentifying, @unchecked Sendable {
     private let lock = NSLock()
-    private let scores: SpokenLanguageScores
+    private var scores: SpokenLanguageScores
     private(set) var identifyCallCount = 0
     private var isSlow = false
     var isModelAvailable: Bool = true
@@ -570,14 +589,18 @@ private final class FakeLanguageIdentifier: SpokenLanguageIdentifying, @unchecke
     func preload() async {}
     func unload() {}
 
+    func setScores(_ scores: SpokenLanguageScores) {
+        lock.withLock { self.scores = scores }
+    }
+
     func simulateSlowInference() {
         lock.withLock { isSlow = true }
     }
 
     func identify(samples _: [Float]) async throws -> SpokenLanguageScores {
-        let shouldDelay = lock.withLock {
+        let (shouldDelay, scores) = lock.withLock {
             identifyCallCount += 1
-            return isSlow
+            return (isSlow, scores)
         }
         if shouldDelay {
             await Task.detached { try? await Task.sleep(for: .seconds(3)) }.value
@@ -598,7 +621,7 @@ private final class FakeRecognitionBackend: AppleSpeechRecognitionBackend, @unch
         self.suspendFirstCancel = suspendFirstCancel
     }
 
-    func makeSession(locale: Locale, backend _: AppleSpeechTranscriberBackend) -> any AppleSpeechRecognitionSession {
+    func makeSession(locale: Locale) -> any AppleSpeechRecognitionSession {
         lock.withLock {
             let isFirst = sessions.isEmpty
             let id = locale.identifier
@@ -631,7 +654,7 @@ private final class FakeRecognitionSession: AppleSpeechRecognitionSession, @unch
         (updates, continuation) = AsyncThrowingStream.makeStream()
     }
 
-    func start(hotwords _: [String]) async throws {}
+    func start() async throws {}
 
     func feed(samples newSamples: [Float]) throws {
         lock.withLock { samples.append(contentsOf: newSamples) }

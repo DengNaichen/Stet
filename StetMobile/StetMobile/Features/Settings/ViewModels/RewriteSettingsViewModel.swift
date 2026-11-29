@@ -132,15 +132,6 @@ final class RewriteSettingsViewModel: ObservableObject {
         return selectedLanguage.shortLabel
     }
 
-    var selectedBackend: AppleSpeechTranscriberBackend {
-        get { speechSettingsStore.selectedBackend }
-        set {
-            guard speechSettingsStore.selectedBackend != newValue else { return }
-            speechSettingsStore.selectedBackend = newValue
-            Task { await refreshSpeechAssetStatus() }
-        }
-    }
-
     var rewriteSummary: String {
         guard settingsStore.isRewriteEnabled else { return "Off" }
         if settingsStore.selectedProvider == .custom {
