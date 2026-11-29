@@ -32,6 +32,7 @@ struct DictationSettingsSnapshot: Sendable {
     let rewriteProviderConfiguration: RewriteProviderConfiguration?
     let personalDictionary: [String]
     let personalDictionaryRecords: [GlossaryEntry]
+    var personalDictionaryTermStats: [String: DictionaryTermStats] = [:]
     let interactionSoundsEnabled: Bool
     let dictationCompletionNotificationsEnabled: Bool
     let interactionSoundPreset: InteractionSoundPreset
@@ -95,8 +96,18 @@ struct DictationSettingsStore: Sendable {
         let catalog = rewriteModelCatalog.snapshot()
         let resolvedModelID = catalog.resolvedModelID(for: rewriteProvider, preferredID: selectedModelID)
         let thinkingLevel = preferredThinkingLevel(for: rewriteProvider, modelID: resolvedModelID)
-        let personalDictionaryRecords = loadPersonalDictionaryEnabled() ? dictionaryModel.loadRecords() : []
-        let personalDictionary = personalDictionaryRecords.map(\.term)
+        let personalDictionaryEnabled = loadPersonalDictionaryEnabled()
+        let personalDictionaryTermStats = personalDictionaryEnabled ? dictionaryModel.loadTermStats() : [:]
+        let personalDictionaryRecords =
+            personalDictionaryEnabled
+            ? DictionaryTermRanker.rankedActiveRecords(
+                from: dictionaryModel.loadRecords(),
+                stats: personalDictionaryTermStats
+            )
+            : []
+        let personalDictionary = Array(
+            personalDictionaryRecords.prefix(DictionaryTermRanker.maximumRewriteTermCount)
+        ).map(\.term)
         let interactionSoundsEnabled =
             defaultsStore.object(forKey: MacPreferences.interactionSoundsEnabled) as? Bool ?? true
         let dictationCompletionNotificationsEnabled =
@@ -124,6 +135,7 @@ struct DictationSettingsStore: Sendable {
             rewriteProviderConfiguration: rewriteConfiguration,
             personalDictionary: personalDictionary,
             personalDictionaryRecords: personalDictionaryRecords,
+            personalDictionaryTermStats: personalDictionaryTermStats,
             interactionSoundsEnabled: interactionSoundsEnabled,
             dictationCompletionNotificationsEnabled: dictationCompletionNotificationsEnabled,
             interactionSoundPreset: interactionSoundPreset,

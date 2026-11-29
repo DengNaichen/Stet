@@ -212,6 +212,7 @@ public final class SyncedDictionaryStore: @unchecked Sendable {
 public struct DictionaryModel: Sendable {
     private let syncedStore: SyncedDictionaryStore
     private let defaultsStore: DictionaryDefaultsStore
+    private let statsStore: DictionaryTermStatsStore
     private let enabledKey: String
 
     public init(
@@ -221,6 +222,10 @@ public struct DictionaryModel: Sendable {
         enabledKey: String = "dictionary.enabled"
     ) {
         self.defaultsStore = DictionaryDefaultsStore(defaults: defaults)
+        self.statsStore = DictionaryTermStatsStore(
+            defaults: defaults,
+            key: DictionaryTermStatsStore.defaultKey(forEntriesKey: entriesKey)
+        )
         self.enabledKey = enabledKey
         self.syncedStore =
             syncedStore
@@ -236,12 +241,71 @@ public struct DictionaryModel: Sendable {
 
     public func loadRecords() -> [GlossaryEntry] { syncedStore.loadRecords() }
 
+    public func loadTermStats(at now: Date = Date()) -> [String: DictionaryTermStats] {
+        let records = syncedStore.loadRecords()
+        return statsStore.ensureAdded(records.map(\.term), at: now)
+    }
+
+    public func loadRankedActiveRecords(at now: Date = Date()) -> [GlossaryEntry] {
+        let records = syncedStore.loadRecords()
+        let stats = statsStore.ensureAdded(records.map(\.term), at: now)
+        return DictionaryTermRanker.rankedActiveRecords(from: records, stats: stats, now: now)
+    }
+
+    public func loadRewritePreferredSpellings(
+        at now: Date = Date(),
+        limit: Int = DictionaryTermRanker.maximumRewriteTermCount
+    ) -> [String] {
+        let records = syncedStore.loadRecords()
+        let stats = statsStore.ensureAdded(records.map(\.term), at: now)
+        return DictionaryTermRanker.rewritePreferredSpellings(from: records, stats: stats, now: now, limit: limit)
+    }
+
+    public func loadDormantAutomaticRecords(at now: Date = Date()) -> [GlossaryEntry] {
+        let records = syncedStore.loadRecords()
+        let stats = statsStore.ensureAdded(records.map(\.term), at: now)
+        return DictionaryTermRanker.dormantAutomaticRecords(from: records, stats: stats, now: now)
+    }
+
+    @discardableResult
+    public func recordTranscriptHits(in text: String, at now: Date = Date()) -> [String] {
+        guard loadIsEnabled() else { return [] }
+        let terms = syncedStore.loadEntries()
+        guard !terms.isEmpty else { return [] }
+        _ = statsStore.ensureAdded(terms, at: now)
+        return statsStore.recordTranscriptHits(in: text, knownTerms: terms, at: now)
+    }
+
+    @discardableResult
+    public func removeDormantAutomaticEntries(at now: Date = Date()) -> Int {
+        let dormant = loadDormantAutomaticRecords(at: now)
+        guard !dormant.isEmpty else { return 0 }
+        let dormantKeys = Set(dormant.map { Self.lookupKey(for: $0.term) })
+        _ = syncedStore.updateRecords { current in
+            current.filter { entry in
+                !(entry.source == .automatic && dormantKeys.contains(Self.lookupKey(for: entry.term)))
+            }
+        }
+        statsStore.removeStats(for: dormant.map(\.term))
+        return dormant.count
+    }
+
+    @discardableResult
+    public func promoteToManual(_ term: String, at now: Date = Date()) -> [GlossaryEntry] {
+        let records = syncedStore.updateRecords {
+            GlossaryEntry.merging($0, terms: [term], source: .manual)
+        }
+        _ = statsStore.ensureAdded([term], at: now)
+        return records
+    }
+
     public func loadIsEnabled() -> Bool {
         defaultsStore.loadIsEnabled(forKey: enabledKey)
     }
 
     public func saveEntries(_ entries: [String]) {
         syncedStore.saveEntries(entries)
+        _ = statsStore.ensureAdded(entries)
     }
 
     public func saveIsEnabled(_ enabled: Bool) {
@@ -249,9 +313,12 @@ public struct DictionaryModel: Sendable {
     }
 
     public func addEntries(from rawInput: String) -> [String] {
-        syncedStore.updateRecords {
-            GlossaryEntry.merging($0, terms: Self.words(from: rawInput), source: .manual)
+        let terms = Self.words(from: rawInput)
+        let saved = syncedStore.updateRecords {
+            GlossaryEntry.merging($0, terms: terms, source: .manual)
         }.map(\.term)
+        _ = statsStore.ensureAdded(terms)
+        return saved
     }
 
     public static let maximumImportFileByteCount = 512_000
@@ -282,6 +349,7 @@ public struct DictionaryModel: Sendable {
                 let additions = uniqueIncoming.filter { !currentKeys.contains(Self.lookupKey(for: $0.term)) }
                 return current + additions
             }
+            _ = statsStore.ensureAdded(uniqueIncoming.map(\.term))
         }
         return DictionaryImportResult(
             addedCount: uniqueIncoming.count,
@@ -325,18 +393,23 @@ public struct DictionaryModel: Sendable {
     }
 
     @discardableResult
-    public func addAutomaticEntries(_ terms: [String]) -> [GlossaryEntry] {
+    public func addAutomaticEntries(_ terms: [String], at now: Date = Date()) -> [GlossaryEntry] {
         guard loadIsEnabled(), !terms.isEmpty else { return loadRecords() }
-        return syncedStore.updateRecords { GlossaryEntry.merging($0, terms: terms, source: .automatic) }
+        let updated = syncedStore.updateRecords { GlossaryEntry.merging($0, terms: terms, source: .automatic) }
+        _ = statsStore.recordCorrectionLearning(terms, at: now)
+        return updated
     }
 
     public func removeEntry(_ entry: String) -> [String] {
         let key = Self.lookupKey(for: entry)
-        return syncedStore.updateRecords { $0.filter { Self.lookupKey(for: $0.term) != key } }.map(\.term)
+        let remaining = syncedStore.updateRecords { $0.filter { Self.lookupKey(for: $0.term) != key } }.map(\.term)
+        statsStore.removeStats(for: [entry])
+        return remaining
     }
 
     public func clear() {
         saveEntries([])
+        statsStore.clear()
     }
 
     public static func words(from rawInput: String) -> [String] {

@@ -78,7 +78,7 @@ final class AppleSpeechDictationEngine: @MainActor ASREngine, MobileASREngineFai
 
         do {
             if case .dictation = activeTranscriber, dictionary.loadIsEnabled() {
-                let hotwords = Array(dictionary.loadEntries().prefix(100))
+                let hotwords = Array(dictionary.loadRankedActiveEntries().prefix(100))
                 if !hotwords.isEmpty {
                     let context = AnalysisContext()
                     context.contextualStrings[.general] = hotwords
