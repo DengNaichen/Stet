@@ -243,8 +243,8 @@ struct AutoLanguageRoutingTests {
     // MARK: - 5. Engine Streaming, Routing, Cancel, and Serialized Handoff
 
     @MainActor
-    @Test(arguments: [true, false])
-    func singleLanguageModeBypassesLIDAndPreservesAllOrderedSamples(allowsAssetDownload: Bool) async throws {
+    @Test
+    func singleLanguageModeBypassesLIDAndPreservesAllOrderedSamples() async throws {
         let suiteName = "EngineSingleLangTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -257,7 +257,6 @@ struct AutoLanguageRoutingTests {
         let engine = AppleSpeechDictationEngine(
             settingsStore: SpeechRecognitionSettingsStore(defaults: defaults),
             audioCapture: capture,
-            allowsAssetDownload: allowsAssetDownload,
             recognitionBackend: backend,
             languageIdentifier: lid,
             routingTargetsResolver: { _ in
@@ -271,8 +270,7 @@ struct AutoLanguageRoutingTests {
 
         var results = engine.resultStream.makeAsyncIterator()
         try await engine.start(sessionId: "s-single")
-        // Keyboard single-language startup must surface analyzer errors before recording.
-        #expect(backend.createdLocales == (allowsAssetDownload ? [] : ["zh-CN"]))
+        #expect(backend.createdLocales.isEmpty)
 
         // Feed numbered samples 0..<4800 across 3 frames.
         for batch in 0..<3 {

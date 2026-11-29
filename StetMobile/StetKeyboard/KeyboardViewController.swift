@@ -96,11 +96,9 @@ final class KeyboardViewController: UIInputViewController {
             audioCapture: webAudioCapture
         )
         engine.onVolumeUpdate = { [weak self] level in
-            Task { @MainActor [weak self] in
-                guard let self, self.buttonState == .recording else { return }
-                self.latestVolume = Double(level)
-                self.updateThinkingOrb()
-            }
+            guard let self, self.buttonState == .recording else { return }
+            self.latestVolume = Double(level)
+            self.updateThinkingOrb()
         }
         return engine
     }()
@@ -195,8 +193,6 @@ final class KeyboardViewController: UIInputViewController {
         if let sessionId = activeSessionId {
             activeSessionId = nil
             coordinator.cancelRecording(sessionId: sessionId)
-        } else {
-            webAudioCapture.stop()
         }
 
         if buttonState != .idle {
@@ -219,7 +215,9 @@ final class KeyboardViewController: UIInputViewController {
     deinit {
         eventsTask?.cancel()
         preflightTask?.cancel()
-        webAudioCapture.teardown()
+        Task { @MainActor [webAudioCapture] in
+            webAudioCapture.teardown()
+        }
     }
 
     // MARK: - View Setup
@@ -705,6 +703,12 @@ final class KeyboardViewController: UIInputViewController {
             break
 
         case .ready:
+            if preflightTask != nil, let sessionId = activeSessionId, coordinator.phase == .idle {
+                preflightTask?.cancel()
+                preflightTask = nil
+                coordinator.startRecording(sessionId: sessionId)
+                return
+            }
             if activeSessionId == nil, buttonState != .done, buttonState != .error {
                 publishState(.idle)
             }
@@ -749,10 +753,11 @@ final class KeyboardViewController: UIInputViewController {
             KeyboardDiagnosticLog.record(
                 "kbd_failed session=\(sessionId?.prefix(8) ?? "none") message=\(message)"
             )
-            if let sessionId, sessionId != activeSessionId {
-                return
-            }
+            if let sessionId, sessionId != activeSessionId { return }
+            if sessionId == nil, coordinator.phase != .failed(message: message) { return }
             if activeSessionId != nil {
+                preflightTask?.cancel()
+                preflightTask = nil
                 activeSessionId = nil
                 latestVolume = 0
                 hidePartialTranscript()
@@ -990,31 +995,24 @@ final class KeyboardViewController: UIInputViewController {
         latestVolume = 0
         publishState(.starting)
 
-        preflightTask?.cancel()
+        if case .failed = coordinator.phase {
+            coordinator.recoverAudioSession()
+        }
+        if coordinator.phase == .idle {
+            coordinator.startRecording(sessionId: sessionId)
+            return
+        }
+
         preflightTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            defer { self.preflightTask = nil }
-
-            if case .failed = self.coordinator.phase {
-                self.coordinator.recoverAudioSession()
-            }
-
-            let isReady = await self.waitForCoordinatorIdle(timeoutSeconds: 6.0)
-            guard !Task.isCancelled, self.activeSessionId == sessionId else { return }
-            guard isReady else {
-                self.activeSessionId = nil
-                let message: String
-                if case .failed(let failureMessage) = self.coordinator.phase {
-                    message = failureMessage
-                } else {
-                    message = "Speech recognition is not ready. Try again."
-                }
-                KeyboardDiagnosticLog.record("kbd_preflight_not_ready message=\(message)")
-                self.showErrorBanner(message: message, action: self.inferredAction(for: message))
-                return
-            }
-
-            self.coordinator.startRecording(sessionId: sessionId)
+            do {
+                try await Task.sleep(for: .seconds(6))
+            } catch { return }
+            guard let self, self.activeSessionId == sessionId else { return }
+            self.preflightTask = nil
+            self.activeSessionId = nil
+            let message = "Speech recognition is not ready. Try again."
+            KeyboardDiagnosticLog.record("kbd_preflight_not_ready message=\(message)")
+            self.showErrorBanner(message: message, action: self.inferredAction(for: message))
         }
     }
 
@@ -1032,29 +1030,9 @@ final class KeyboardViewController: UIInputViewController {
         if let sessionId = activeSessionId {
             activeSessionId = nil
             coordinator.cancelRecording(sessionId: sessionId)
-        } else {
-            webAudioCapture.stop()
         }
         latestVolume = 0
         publishState(.idle)
-    }
-
-    private func waitForCoordinatorIdle(timeoutSeconds: Double) async -> Bool {
-        let deadline = ContinuousClock.now + .seconds(timeoutSeconds)
-        while !Task.isCancelled {
-            switch coordinator.phase {
-            case .idle:
-                return true
-            case .failed:
-                return false
-            case .inactive, .loading, .starting, .recording, .transcribing, .rewriting:
-                if ContinuousClock.now >= deadline {
-                    return false
-                }
-                try? await Task.sleep(for: .milliseconds(30))
-            }
-        }
-        return false
     }
 
     // MARK: - UI State & Overlays

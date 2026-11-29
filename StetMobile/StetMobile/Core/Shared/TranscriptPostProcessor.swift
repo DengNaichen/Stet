@@ -46,10 +46,9 @@ final class SettingsTranscriptPostProcessor: TranscriptPostProcessing {
     }
 
     func prewarm() {
-        guard let configuration = settingsStore.configurationIfEnabled() else {
-            return
-        }
-        Task(priority: .utility) { [executor] in
+        guard let resolve = settingsStore.prewarmConfiguration() else { return }
+        Task.detached(priority: .utility) { [executor] in
+            guard let configuration = resolve() else { return }
             await executor.prewarm(configuration: configuration, request: .cleanup("", audience: .human))
         }
     }

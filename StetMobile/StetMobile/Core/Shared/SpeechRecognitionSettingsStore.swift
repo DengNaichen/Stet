@@ -147,21 +147,17 @@ final class SpeechRecognitionSettingsStore: ObservableObject {
         await reconcileReservedLocales()
     }
 
-    func resolvedLocale() async throws -> Locale {
-        try await Self.resolve(selectedLanguage)
-    }
-
     /// Resolves the primary and optional secondary SpeechTranscriber locales for a session.
     /// Primary installation is mandatory; secondary is strictly non-fatal and degrades to `nil`
     /// when unavailable, uninstalled (when `allowSecondaryDownload == false`), or over quota.
-    func prepareRoutingTargets(allowsDownload: Bool, allowSecondaryDownload: Bool) async throws
-        -> PreparedRoutingTargets
-    {
+    func prepareRoutingTargets(
+        allowsDownload: Bool, allowSecondaryDownload: Bool, reservePrimaryIfNeeded: Bool = false
+    ) async throws -> PreparedRoutingTargets {
         let primaryLanguage = selectedLanguage
         let secondaryCandidate = secondaryLanguage
 
         let primary = try await prepareTarget(
-            for: primaryLanguage, allowsDownload: allowsDownload)
+            for: primaryLanguage, allowsDownload: allowsDownload, reserveIfNeeded: reservePrimaryIfNeeded)
 
         var resolvedSecondary: PreparedSpeechTarget?
         if let secondaryCandidate,
@@ -208,7 +204,8 @@ final class SpeechRecognitionSettingsStore: ObservableObject {
 
     private func prepareTarget(
         for language: SpeechRecognitionLanguage,
-        allowsDownload: Bool = true
+        allowsDownload: Bool = true,
+        reserveIfNeeded: Bool = false
     ) async throws -> PreparedSpeechTarget {
         try Task.checkCancellation()
         let manager = AppleSpeechAssetManager.shared
@@ -216,8 +213,16 @@ final class SpeechRecognitionSettingsStore: ObservableObject {
         do {
             let locale = try await Self.resolve(language)
             let modules = [AppleSpeechModule.speech(locale: locale, mode: .streaming)]
-            let status = AppleSpeechAssetStatus(inventory: await AssetInventory.status(forModules: modules))
+            var inventoryStatus = await AssetInventory.status(forModules: modules)
             try Task.checkCancellation()
+            if reserveIfNeeded, inventoryStatus == .supported {
+                let didReserve = try await AssetInventory.reserve(locale: locale)
+                inventoryStatus = await AssetInventory.status(forModules: modules)
+                try Task.checkCancellation()
+                KeyboardDiagnosticLog.record("asset_reserve locale=\(locale.identifier) ok=\(didReserve)")
+            }
+
+            let status = AppleSpeechAssetStatus(inventory: inventoryStatus)
             if !status.isInstalled {
                 guard allowsDownload else {
                     publish(status, for: language)

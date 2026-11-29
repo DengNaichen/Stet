@@ -183,6 +183,24 @@ struct RewriteSettingsViewModelTests {
     }
 
     @MainActor
+    @Test(.timeLimit(.minutes(1)))
+    func rewritePrewarmReadsCredentialsOffTheMainThread() async throws {
+        let suiteName = "RewritePrewarmTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let (reads, continuation) = AsyncStream<Bool>.makeStream()
+        let secretStore = InMemoryDictationSecretStore(onLoad: { continuation.yield(Thread.isMainThread) })
+        let settings = RewriteSettingsStore(defaults: defaults, secretStore: secretStore)
+        settings.isRewriteEnabled = true
+        settings.selectedProvider = .openAI
+        let processor = SettingsTranscriptPostProcessor(settingsStore: settings)
+
+        processor.prewarm()
+        var iterator = reads.makeAsyncIterator()
+        #expect(await iterator.next() == false)
+    }
+
+    @MainActor
     @Test func rewriteSettingsStoreUsesSharedCredentialAccount() throws {
         let suiteName = "RewriteSettingsStoreTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
@@ -279,8 +297,12 @@ private final class InMemoryDictationSecretStore: DictationSecretStore, @uncheck
     var loadError: Error?
     var saveError: Error?
     var deleteError: Error?
+    private let onLoad: (@Sendable () -> Void)?
+
+    init(onLoad: (@Sendable () -> Void)? = nil) { self.onLoad = onLoad }
 
     func loadString(forAccount account: String) throws -> String? {
+        onLoad?()
         lock.lock()
         defer { lock.unlock() }
         if let loadError {

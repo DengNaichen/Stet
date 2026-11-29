@@ -7,6 +7,7 @@ nonisolated enum LegacySFSpeechError: Error, LocalizedError, Sendable {
     case permissionDenied
     case recognizerUnavailable(String)
     case audioFormatUnavailable
+    case audioBufferUnavailable
 
     var errorDescription: String? {
         switch self {
@@ -16,58 +17,96 @@ nonisolated enum LegacySFSpeechError: Error, LocalizedError, Sendable {
             "Speech recognition is currently unavailable for \(locale)."
         case .audioFormatUnavailable:
             "Could not initialize audio format for speech recognition."
+        case .audioBufferUnavailable:
+            "Could not prepare microphone audio for speech recognition."
         }
     }
 }
 
-/// On-device `SFSpeechRecognizer` + `SFSpeechAudioBufferRecognitionRequest` engine used inside
-/// `StetKeyboard` when iOS 26 `SpeechAnalyzer` / `AssetInventory` is unavailable in the keyboard
-/// extension sandbox.
+/// Consumes the session FIFO when the keyboard selects SFSpeechRecognizer.
 @MainActor
-final class LegacySFSpeechDictationEngine: @MainActor ASREngine, MobileASREngineFailureReporting {
-    let name = "Apple Speech (Legacy)"
+final class LegacySFSpeechDictationEngine: MobileASREngineFailureReporting, MobileASREngineRoutingReporting {
+    struct RecognitionInput {
+        let locale: Locale
+        let append: ([Float]) throws -> Void
+        let endAudio: () -> Void
+        let cancel: () -> Void
+    }
+
+    typealias RecognitionHandler = @MainActor (AppleSpeechPartialUpdate?, NSError?) -> Void
+    typealias OpenRecognition =
+        @MainActor (SpeechRecognitionLanguage, @escaping RecognitionHandler) throws
+        -> RecognitionInput
+
     let resultStream: AsyncStream<ASRResult>
     let failureStream: AsyncStream<MobileASREngineFailure>
-    var onVolumeUpdate: ((Float) -> Void)?
-
-    private let settingsStore: SpeechRecognitionSettingsStore
     private let dictionary: any DictionaryTermsProviding
-    private let audioCapture: any ASRAudioCapturing
+    private let openRecognition: OpenRecognition?
     private let resultContinuation: AsyncStream<ASRResult>.Continuation
     private let failureContinuation: AsyncStream<MobileASREngineFailure>.Continuation
 
     private var activeSession: ActiveSession?
     private var lastCompletedSession: (id: String, locale: Locale)?
-    private var isTornDown = false
 
-    init(
-        settingsStore: SpeechRecognitionSettingsStore,
-        dictionary: any DictionaryTermsProviding = AppGroupDictionaryReader(),
-        audioCapture: any ASRAudioCapturing
-    ) {
-        self.settingsStore = settingsStore
+    init(dictionary: any DictionaryTermsProviding, openRecognition: OpenRecognition? = nil) {
         self.dictionary = dictionary
-        self.audioCapture = audioCapture
+        self.openRecognition = openRecognition
         (resultStream, resultContinuation) = AsyncStream.makeStream()
         (failureStream, failureContinuation) = AsyncStream.makeStream()
     }
 
-    func prepare() async throws {
-        guard !isTornDown else { throw CancellationError() }
-        try await audioCapture.prepare()
+    func start(sessionId: String, language: SpeechRecognitionLanguage, startedAt: TimeInterval, fifo: AudioSessionFIFO)
+        async throws
+    {
+        let token = UUID()
+        let handler: RecognitionHandler = { [weak self] update, error in
+            self?.handleRecognitionCallback(token: token, update: update, error: error)
+        }
+        let input: RecognitionInput
+        if let openRecognition {
+            try Task.checkCancellation()
+            input = try openRecognition(language, handler)
+        } else {
+            let request = try await Self.prepareLiveRecognition(language: language, dictionary: dictionary)
+            try Task.checkCancellation()
+            input = Self.openLiveRecognition(request, handler: handler)
+        }
+        let session = ActiveSession(id: sessionId, token: token, startedAt: startedAt, input: input)
+        activeSession = session
+
+        fifo.releasePrefixRetention()
+        session.drainTask = Task { [weak self, weak session] in
+            do {
+                while let chunk = try await fifo.nextChunk() {
+                    try Task.checkCancellation()
+                    guard let session else { return }
+                    try session.input.append(chunk)
+                    session.sampleCount += chunk.count
+                }
+                self?.finishInput(token: token)
+            } catch {
+                guard !Task.isCancelled else { return }
+                self?.failSession(token: token, message: error.localizedDescription)
+            }
+        }
     }
 
-    func start(sessionId: String) async throws {
-        guard !isTornDown else { throw CancellationError() }
-        discardActiveSession()
+    private nonisolated struct PreparedRecognition {
+        let recognizer: SFSpeechRecognizer
+        let request: SFSpeechAudioBufferRecognitionRequest
+        let format: AVAudioFormat
+    }
 
+    @concurrent
+    private static func prepareLiveRecognition(
+        language: SpeechRecognitionLanguage, dictionary: any DictionaryTermsProviding
+    ) async throws -> sending PreparedRecognition {
         let authStatus = SFSpeechRecognizer.authorizationStatus()
         KeyboardDiagnosticLog.record("sf_speech_auth status=\(authStatus.rawValue)")
         guard authStatus == .authorized else {
             throw LegacySFSpeechError.permissionDenied
         }
 
-        let language = settingsStore.selectedLanguage
         let locale = Locale(identifier: language.localeIdentifier)
         guard let recognizer = SFSpeechRecognizer(locale: locale), recognizer.isAvailable else {
             throw LegacySFSpeechError.recognizerUnavailable(language.shortLabel)
@@ -100,34 +139,39 @@ final class LegacySFSpeechDictationEngine: @MainActor ASREngine, MobileASREngine
             "sf_speech_start locale=\(language.localeIdentifier) on_device=\(useOnDevice)"
         )
 
-        let token = UUID()
-        let startedAt = ProcessInfo.processInfo.systemUptime
-        let session = ActiveSession(
-            id: sessionId,
-            token: token,
-            startedAt: startedAt,
-            locale: recognizer.locale,
-            request: request,
-            pcmFormat: pcmFormat
-        )
-        activeSession = session
+        return PreparedRecognition(recognizer: recognizer, request: request, format: pcmFormat)
+    }
 
-        session.task = recognizer.recognitionTask(with: request) { [weak self] result, error in
-            Task { @MainActor [weak self] in
-                self?.handleRecognitionCallback(token: token, result: result, error: error)
+    private static func openLiveRecognition(
+        _ prepared: PreparedRecognition, handler: @escaping RecognitionHandler
+    ) -> RecognitionInput {
+        let request = prepared.request
+        let task = prepared.recognizer.recognitionTask(with: request) { result, error in
+            let update = result.map {
+                AppleSpeechPartialUpdate(text: $0.bestTranscription.formattedString, isFinal: $0.isFinal)
             }
+            let error = error.map { $0 as NSError }
+            Task { @MainActor in handler(update, error) }
         }
 
-        do {
-            try await audioCapture.start { [weak self] frameResult in
-                Task { @MainActor [weak self] in
-                    self?.handleAudioResult(token: token, result: frameResult)
+        return RecognitionInput(
+            locale: prepared.recognizer.locale,
+            append: { samples in
+                let count = AVAudioFrameCount(samples.count)
+                guard let buffer = AVAudioPCMBuffer(pcmFormat: prepared.format, frameCapacity: count),
+                    let channel = buffer.floatChannelData?[0]
+                else { throw LegacySFSpeechError.audioBufferUnavailable }
+                samples.withUnsafeBufferPointer { source in
+                    if let base = source.baseAddress {
+                        channel.update(from: base, count: source.count)
+                    }
                 }
-            }
-        } catch {
-            discardActiveSession()
-            throw error
-        }
+                buffer.frameLength = count
+                request.append(buffer)
+            },
+            endAudio: { request.endAudio() },
+            cancel: { task.cancel() }
+        )
     }
 
     func routingTelemetry(for sessionId: String) -> DictationRoutingTelemetry? {
@@ -142,14 +186,12 @@ final class LegacySFSpeechDictationEngine: @MainActor ASREngine, MobileASREngine
         )
     }
 
-    func stop() {
-        guard let session = activeSession, !session.isStopping else { return }
-        session.isStopping = true
-        audioCapture.stop()
-        session.request.endAudio()
-        KeyboardDiagnosticLog.record(
-            "sf_speech_stop frames=\(session.frameCount) samples=\(session.sampleCount)"
-        )
+    private func finishInput(token: UUID) {
+        guard let session = activeSession, session.token == token else { return }
+        session.hasEndedInput = true
+        session.input.endAudio()
+        guard activeSession === session else { return }
+        KeyboardDiagnosticLog.record("sf_speech_stop samples=\(session.sampleCount)")
 
         if session.sampleCount == 0 {
             completeSession(token: session.token, text: "")
@@ -157,7 +199,6 @@ final class LegacySFSpeechDictationEngine: @MainActor ASREngine, MobileASREngine
         }
 
         // Guard against SFSpeechRecognizer occasionally failing to deliver a final callback after endAudio().
-        let token = session.token
         session.finalizeTimeoutTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(4.0))
             guard !Task.isCancelled, let self, let current = self.activeSession, current.token == token else {
@@ -172,66 +213,25 @@ final class LegacySFSpeechDictationEngine: @MainActor ASREngine, MobileASREngine
         discardActiveSession()
     }
 
-    func resetAudio() async throws {
-        discardActiveSession()
-        try await audioCapture.reset()
-    }
-
     func teardown() {
-        guard !isTornDown else { return }
-        isTornDown = true
         discardActiveSession()
-        audioCapture.teardown()
         resultContinuation.finish()
         failureContinuation.finish()
     }
 
-    // MARK: - Private
-
-    private func handleAudioResult(token: UUID, result: Result<ASRAudioFrame, ASRAudioCaptureError>) {
-        guard let session = activeSession, session.token == token, !session.isStopping else { return }
-        switch result {
-        case .success(let frame):
-            guard !frame.samples.isEmpty else { return }
-            session.frameCount += 1
-            session.sampleCount += frame.samples.count
-            if session.frameCount == 1 {
-                KeyboardDiagnosticLog.record(
-                    "sf_speech_first_audio_frame samples=\(frame.samples.count) level=\(String(format: "%.3f", frame.level))"
-                )
-            }
-            onVolumeUpdate?(frame.level)
-
-            let frameCount = AVAudioFrameCount(frame.samples.count)
-            guard let buffer = AVAudioPCMBuffer(pcmFormat: session.pcmFormat, frameCapacity: frameCount),
-                let channel = buffer.floatChannelData?[0]
-            else { return }
-            frame.samples.withUnsafeBufferPointer { samples in
-                if let base = samples.baseAddress {
-                    channel.update(from: base, count: samples.count)
-                }
-            }
-            buffer.frameLength = frameCount
-            session.request.append(buffer)
-
-        case .failure(let error):
-            failSession(token: token, message: error.localizedDescription)
-        }
-    }
-
     private func handleRecognitionCallback(
         token: UUID,
-        result: SFSpeechRecognitionResult?,
-        error: (any Error)?
+        update: AppleSpeechPartialUpdate?,
+        error: NSError?
     ) {
         guard let session = activeSession, session.token == token else { return }
 
-        if let result {
-            let text = result.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let update {
+            let text = update.text.trimmingCharacters(in: .whitespacesAndNewlines)
             if !text.isEmpty {
                 session.lastTranscript = text
             }
-            if result.isFinal {
+            if update.isFinal {
                 KeyboardDiagnosticLog.record("sf_speech_final_result chars=\(text.count)")
                 completeSession(token: token, text: text)
                 return
@@ -240,13 +240,12 @@ final class LegacySFSpeechDictationEngine: @MainActor ASREngine, MobileASREngine
         }
 
         if let error {
-            let nsError = error as NSError
             KeyboardDiagnosticLog.record(
-                "sf_speech_callback_error domain=\(nsError.domain) code=\(nsError.code) stopping=\(session.isStopping)"
+                "sf_speech_callback_error domain=\(error.domain) code=\(error.code) stopping=\(session.hasEndedInput)"
             )
             // After stop(), Apple Speech frequently returns kAFAssistantErrorDomain 1110 ("No speech detected")
             // or a cancellation error even when partial results were already produced.
-            if session.isStopping || Self.isNoSpeechError(nsError) {
+            if session.hasEndedInput || Self.isNoSpeechError(error) {
                 completeSession(token: token, text: session.lastTranscript)
             } else {
                 failSession(token: token, message: error.localizedDescription)
@@ -256,12 +255,9 @@ final class LegacySFSpeechDictationEngine: @MainActor ASREngine, MobileASREngine
 
     private func completeSession(token: UUID, text: String) {
         guard let session = activeSession, session.token == token else { return }
-        activeSession = nil
-        session.finalizeTimeoutTask?.cancel()
-        session.task?.cancel()
-        audioCapture.stop()
+        discardActiveSession()
 
-        lastCompletedSession = (session.id, session.locale)
+        lastCompletedSession = (session.id, session.input.locale)
         let duration = Double(session.sampleCount) / ASRAudioFrame.sampleRate
         let wallDuration = ProcessInfo.processInfo.systemUptime - session.startedAt
         resultContinuation.yield(
@@ -290,8 +286,8 @@ final class LegacySFSpeechDictationEngine: @MainActor ASREngine, MobileASREngine
         guard let session = activeSession else { return }
         activeSession = nil
         session.finalizeTimeoutTask?.cancel()
-        session.task?.cancel()
-        audioCapture.stop()
+        session.drainTask?.cancel()
+        session.input.cancel()
     }
 
     private static func isNoSpeechError(_ error: NSError) -> Bool {
@@ -302,30 +298,18 @@ final class LegacySFSpeechDictationEngine: @MainActor ASREngine, MobileASREngine
         let id: String
         let token: UUID
         let startedAt: TimeInterval
-        let locale: Locale
-        let request: SFSpeechAudioBufferRecognitionRequest
-        let pcmFormat: AVAudioFormat
-        var task: SFSpeechRecognitionTask?
+        let input: RecognitionInput
+        var drainTask: Task<Void, Never>?
         var finalizeTimeoutTask: Task<Void, Never>?
         var lastTranscript = ""
-        var frameCount = 0
         var sampleCount = 0
-        var isStopping = false
+        var hasEndedInput = false
 
-        init(
-            id: String,
-            token: UUID,
-            startedAt: TimeInterval,
-            locale: Locale,
-            request: SFSpeechAudioBufferRecognitionRequest,
-            pcmFormat: AVAudioFormat
-        ) {
+        init(id: String, token: UUID, startedAt: TimeInterval, input: RecognitionInput) {
             self.id = id
             self.token = token
             self.startedAt = startedAt
-            self.locale = locale
-            self.request = request
-            self.pcmFormat = pcmFormat
+            self.input = input
         }
     }
 }

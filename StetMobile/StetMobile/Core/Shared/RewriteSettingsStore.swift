@@ -10,7 +10,7 @@ final class RewriteSettingsStore: ObservableObject {
     private let defaults: UserDefaults
     private let secretStore: any DictationSecretStore
 
-    private enum Keys {
+    private nonisolated enum Keys {
         static let rewriteEnabled = "rewrite.enabled"
         static let selectedProvider = "rewrite.provider"
         static let selectedModel = "rewrite.model"
@@ -155,11 +155,43 @@ final class RewriteSettingsStore: ObservableObject {
         }
     }
 
+    func prewarmConfiguration() -> (@Sendable () -> RewriteProviderConfiguration?)? {
+        guard let settings = configurationSettings else { return nil }
+        let account = DictationCredentialAccount.apiKey(for: settings.provider)
+        return { [secretStore] in
+            settings.resolve(apiKey: (try? secretStore.loadString(forAccount: account)) ?? "")
+        }
+    }
+
     func configurationIfEnabled() -> RewriteProviderConfiguration? {
+        guard let settings = configurationSettings else { return nil }
+        return settings.resolve(apiKey: loadAPIKey(for: settings.provider) ?? "")
+    }
+
+    private var configurationSettings: ConfigurationSettings? {
         guard isRewriteEnabled, selectedProvider != .appleIntelligence else { return nil }
-        return DictationProviderConfigurationResolver.resolve(
-            provider: selectedProvider, apiKey: loadAPIKey(for: selectedProvider) ?? "",
-            preferredModelID: selectedModelID, preferredThinkingLevel: thinkingLevel,
-            customBaseURL: customBaseURL, customModelID: customModelID, catalog: catalogStore.catalog)
+        return ConfigurationSettings(
+            provider: selectedProvider, defaults: defaults, catalog: catalogStore.catalog,
+            customBaseURL: customBaseURL, customModelID: customModelID)
+    }
+
+    // UserDefaults supports concurrent reads. The other fields are frozen values.
+    private nonisolated struct ConfigurationSettings: @unchecked Sendable {
+        let provider: DictationProvider
+        let defaults: UserDefaults
+        let catalog: RewriteModelCatalog
+        let customBaseURL: String
+        let customModelID: String
+
+        func resolve(apiKey: String) -> RewriteProviderConfiguration? {
+            let preferredID = defaults.string(forKey: "\(Keys.selectedModel).\(provider.rawValue)")
+            let modelID = catalog.resolvedModelID(for: provider, preferredID: preferredID) ?? ""
+            let thinkingLevel = defaults.string(forKey: "rewrite.thinkingLevel.\(provider.rawValue).\(modelID)")
+                .flatMap(RewriteThinkingLevel.init(rawValue:))
+            return DictationProviderConfigurationResolver.resolve(
+                provider: provider, apiKey: apiKey,
+                preferredModelID: modelID, preferredThinkingLevel: thinkingLevel,
+                customBaseURL: customBaseURL, customModelID: customModelID, catalog: catalog)
+        }
     }
 }
