@@ -7,6 +7,7 @@ same repository as first-class subtrees:
 
 - `Stet.xcodeproj`, [StetMac/](StetMac), [StetVisuals/](StetVisuals), and shared packages — macOS app
 - [StetMobile/](StetMobile) — iOS app, keyboard extension, and Live Activity
+- [prototype/](prototype) — living UI and interaction prototypes (see [prototype/README.md](prototype/README.md))
 
 Shared Swift packages (`StetEngine`, etc.) live under [Packages/](Packages) and
 are referenced by both platforms.
@@ -19,6 +20,7 @@ are referenced by both platforms.
 - Apple platform reference (read on demand): [`reference/apple-platform/index.md`](reference/apple-platform/index.md).
 - For macOS or shared code, work from the repository root and read the relevant module docs under [docs/](docs).
 - For iOS code, read [`StetMobile/AGENTS.md`](StetMobile/AGENTS.md) and work from [StetMobile/](StetMobile).
+- UI and interaction prototypes live under [prototype/](prototype) (organized by feature such as `prototype/<feature>/`), never in the repository root or agent-local scratch directories, and should be evolved in place as designs iterate.
 
 ## Build and validation
 

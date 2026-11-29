@@ -21,7 +21,7 @@ changes also run actionlint 1.7.12. No workflow-level path filters are used.
 
 | Changed files | Additional jobs |
 | --- | --- |
-| [StetMac/Resources/app-compatibility.json](../StetMac/Resources/app-compatibility.json), root/docs/reference Markdown, agent docs | None |
+| [StetMac/Resources/app-compatibility.json](../StetMac/Resources/app-compatibility.json), root/docs/reference Markdown, [prototype/](../prototype), agent docs | None |
 | macOS Swift files in `StetMac`, `StetMacTests`, `StetMacUITests`, `StetVisuals` | Swift Quality + macOS Tests |
 | macOS resources, Metal, entitlements, [Info.plist](../Info.plist), Xcode project, shared packages | macOS Tests |
 | iOS Swift files in the existing lint directories | Swift Quality |
