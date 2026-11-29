@@ -154,6 +154,35 @@ struct AutoLanguageRoutingTests {
         #expect(sameFamily?.reason == .sameIdentifierBypass)
     }
 
+    @Test(arguments: ["es", "tr", "ja", "ko"])
+    func thirdLanguageTopScoreCannotLockOrRouteToEnglish(thirdLanguage: String) {
+        let scores = SpokenLanguageScores(
+            logProbabilitiesByCode: [thirdLanguage: log(0.95), "en": log(0.049), "zh": log(0.001)],
+            fbankMs: 0,
+            inferenceMs: 0
+        )
+        #expect(scores.detectedLanguageCode == (["ja", "ko"].contains(thirdLanguage) ? thirdLanguage : nil))
+
+        let policy = LanguageRoutingPolicy.default
+        let earlyDecision = policy.evaluate(
+            primary: .chineseSimplified,
+            secondary: .englishUS,
+            scores: scores,
+            activeSpeechSeconds: 1.0,
+            isFinalWindow: false
+        )
+        let finalDecision = policy.evaluate(
+            primary: .chineseTraditional,
+            secondary: .englishUS,
+            scores: scores,
+            activeSpeechSeconds: 1.5,
+            isFinalWindow: true
+        )
+        #expect(earlyDecision == nil)
+        #expect(finalDecision?.selectedLanguage == .chineseTraditional)
+        #expect(finalDecision?.reason == .outsideRoutingPairFallback)
+    }
+
     // MARK: - 3. Single-Cursor Bounded Audio FIFO
 
     @Test func fifoPreservesExactSampleOrderDropsLateCallbacksAndEnforcesBacklogCap() async throws {

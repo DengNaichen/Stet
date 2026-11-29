@@ -268,8 +268,15 @@ nonisolated struct SpokenLanguageScores: Sendable, Equatable {
         return exp(logProb)
     }
 
-    var detectedLanguageCode: String? {
+    fileprivate var strongestLanguageCode: String? {
         logProbabilitiesByCode.max { $0.value < $1.value }?.key
+    }
+
+    var detectedLanguageCode: String? {
+        guard let code = strongestLanguageCode, SpeechRecognitionLanguage.detectableLanguageCodes.contains(code) else {
+            return nil
+        }
+        return code
     }
 
     var totalInferenceMs: Double { fbankMs + inferenceMs }
@@ -284,6 +291,7 @@ nonisolated enum LanguageRoutingReason: String, Sendable, Equatable {
     case lidTimeoutFallback
     case insufficientSpeechFallback
     case lowCandidateMassFallback
+    case outsideRoutingPairFallback
     case earlyLockPrimary
     case earlyLockSecondary
     case finalPrimary
@@ -378,6 +386,19 @@ nonisolated struct LanguageRoutingPolicy: Sendable {
             )
         }
 
+        // Relative scores alone can favor a weak secondary when another language dominates.
+        let strongestLanguage = scores.strongestLanguageCode
+        guard strongestLanguage == primaryCode || strongestLanguage == secondaryCode else {
+            guard isFinalWindow else { return nil }
+            return LanguageRoutingDecision(
+                selectedLanguage: primary,
+                reason: .outsideRoutingPairFallback,
+                secondaryConditionalProbability: nil,
+                candidatePairMass: pairMass,
+                activeSpeechSeconds: activeSpeechSeconds
+            )
+        }
+
         let pSecondaryGivenPair = pSecondary / pairMass
 
         if !isFinalWindow {
@@ -429,6 +450,8 @@ nonisolated struct LanguageRoutingPolicy: Sendable {
 }
 
 extension SpeechRecognitionLanguage {
+    static let detectableLanguageCodes = Set(allCases.map(\.voxLinguaCode))
+
     nonisolated var voxLinguaCode: String {
         switch self {
         case .chineseSimplified, .chineseTraditional: "zh"

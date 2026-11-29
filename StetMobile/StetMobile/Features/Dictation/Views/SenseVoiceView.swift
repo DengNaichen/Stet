@@ -679,10 +679,11 @@ private extension DictationTimingRecord {
     var languageSummary: String? {
         guard let routedLanguageCode else { return nil }
         let detected =
-            detectedLanguageCode.map { code in
+            detectedLanguageCode.flatMap { code in
+                guard SpeechRecognitionLanguage.detectableLanguageCodes.contains(code) else { return nil }
                 let name = Locale.current.localizedString(forLanguageCode: code) ?? code
                 return "\(name) (\(code))"
-            } ?? "—"
+            } ?? (lidMs == nil ? "—" : "Uncertain")
         return "Detected \(detected) · Transcribed as \(routedLanguageCode)"
     }
 
@@ -696,6 +697,7 @@ private extension DictationTimingRecord {
         case .lidTimeoutFallback, .wallClockDeadlineFallback: return "Language detection timed out"
         case .insufficientSpeechFallback: return "Too little speech to identify the language"
         case .lowCandidateMassFallback: return "Low confidence in the configured languages"
+        case .outsideRoutingPairFallback: return "Audio did not match either routing language"
         case .earlyLockPrimary, .earlyLockSecondary: return "Language selected early"
         case .finalPrimary, .finalSecondary: return nil
         }
