@@ -5,7 +5,7 @@
 **输入**：定义用户可以选择哪些改写服务与模型、凭据怎样保存与校验、改写模型目录怎样远程分发，以及模型或服务不可用时的回退与提示。原地改写原“Remote rewrite model catalog”文档，其中已批准的分发参数、安全边界、回退规则与维护流程完整保留（FR-010 至 FR-018、附录 A）。
 **替代**：本文件原有的“Remote rewrite model catalog”说明。
 
-**范围**：macOS 与 iOS。两端共用远程模型目录；iOS 差异见 FR-022 至 FR-024。
+**范围**：macOS 与 iOS。两端共用改写设置、凭据流程和远程模型目录。
 **边界**：本 spec 拥有服务商列表、凭据与 Keychain、凭据校验、自定义端点、模型目录的格式与分发、思考级别、模型或服务商不可用时选用哪个模型。其他规则只引用：什么时候改写、送什么、超时重试、失败或缺 key 时回退原文见[改写执行](rewrite-execution.md) spec；远程配置分发的通用约定（内置基线、定期检查、revision 只增不减）见 INDEX，本 spec 写出本目录的具体参数与差异；“通用”设置页与偏好存储见[应用偏好与更新](app-preferences-and-updates.md) spec。远程转写服务商（OpenAI / Groq 转写）已移除，不在范围内。
 
 ## 术语
@@ -81,7 +81,7 @@
 - 内置目录损坏：加载有效缓存；若无缓存，云端目录暂为空，本地听写可用，下一次有效更新可恢复目录。
 - 缓存目录的 revision 不高于内置目录（例如升级应用后）：使用内置目录。
 - 保存的思考级别不在新目录支持的列表中：使用该模型的默认思考级别，保存值保留。
-- 服务商整体在目录中被禁用：设置中标为“不可用”且不能选择；规则与差异见 FR-019 与已知差异。
+- 服务商整体在目录中被禁用：设置中标为“不可用”且不能选择；当前服务商不可用时按 FR-019 临时回退。
 
 ## 需求 *(必填)*
 
@@ -89,17 +89,17 @@
 
 **服务商与凭据**
 
-- **FR-001**：macOS 可选择的服务商为：OpenAI、Google、DeepSeek、Qwen、GLM（受模型目录控制）、Apple Intelligence（Beta，需要 macOS 26 及以上，在本机运行，无需密钥）、自定义端点（兼容 OpenAI API）。Anthropic、Groq、Doubao 当前不可选择（待产品确认）。内置目录（revision 3）目前只启用 OpenAI、Google、DeepSeek，Qwen 与 GLM 在目录中整体禁用，因此设置中显示为“不可用”。
+- **FR-001**：两端均可选择当前目录启用的云端服务商，以及兼容 OpenAI API 的自定义端点。内置目录启用 OpenAI、Google、DeepSeek，Qwen 与 GLM 标为“不可用”。macOS 26 及以上另提供本机 Apple Intelligence（Beta，无需密钥）。
 - **FR-002**：各云端服务商的 API 地址、鉴权方式与请求协议固定在应用代码中，用户与模型目录都不能修改；只有自定义端点由用户填写地址。
 - **FR-003**：每个服务商的密钥单独保存在共享钥匙串访问组（`$(TeamIdentifierPrefix)NaichengDeng.Stet.shared`，service `NaichengDeng.Stet.credentials`，account `<provider>.api_key`），保存前去除首尾空白；保存空值等于删除。密钥不得写入偏好设置或日志。条目通过 Data Protection Keychain 启用 iCloud 钥匙串跨设备同步，并在首次读取旧位置密钥时自动迁移；iCloud 钥匙串关闭时回退到同一共享组的本机条目。
 - **FR-004**：设置只显示密钥的前几位加掩码；提供“设置 / 更改”“移除”操作，钥匙串写入或删除失败时提示重试。
-- **FR-005**：凭据校验为可选操作，不是保存的前提。校验通过查询服务商的模型列表完成，单次超时 15 秒；Apple Intelligence 与自定义端点不走此校验。
+- **FR-005**：凭据校验为可选操作，用户可直接保存密钥。校验通过查询服务商的模型列表完成，单次超时 15 秒；Apple Intelligence 与自定义端点不走此校验。
 - **FR-006**：改写开启且所选服务商缺少密钥时，设置显示“添加 X 的 API Key 后才能使用转写改进”；自定义端点缺少地址或模型 ID 时显示对应提示。听写本身不被阻止（回退见[改写执行](rewrite-execution.md) spec）。
 
 **自定义端点**
 
 - **FR-007**：地址规整规则：去除首尾空白；无协议时补 https；只接受 http 与 https（待产品确认）；路径为空时补 `/v1`。
-- **FR-008**：密钥可选。“校验并加载模型”请求 `/models`，单次超时 15 秒，返回的模型 ID 去重排序后供选择；修改地址或密钥后清空已加载的模型与选择；必须选定模型才能保存。
+- **FR-008**：密钥可选。“校验并加载模型”请求 `/models`，单次超时 15 秒，返回的模型 ID 去重排序后供选择。尚未选择模型时，校验成功后自动选中列表中的第一个模型；同一地址已有模型时保留选择。修改端点地址会清空该地址的已发现模型和选择。使用自定义端点改写需要有效地址和非空模型 ID。
 - **FR-009**：自定义端点与 Apple Intelligence 不受模型目录管理。
 
 **模型目录分发（macOS 与 iOS）**
@@ -119,18 +119,18 @@
 **不可用时的回退（保留原文规则）**
 
 - **FR-018**：保存的模型只要仍启用就优先使用。被禁用或移除时，Stet 使用该服务商当前的默认模型，不覆盖保存的选择，并在设置中显示这一临时回退；模型恢复后自动恢复用户的选择。服务商没有有效配置时跳过转写改进，保留原始转写（回退原文的规则由[改写执行](rewrite-execution.md) spec 拥有）。
-- **FR-019**：服务商在目录中整体禁用或没有启用的模型时，该服务商在设置中标为“不可用”且不能选择，改写按“没有有效配置”处理。是否改写保存的服务商选择（待产品确认，见已知差异）。
+- **FR-019**：服务商在目录中整体禁用或没有启用的模型时，在设置中标为“不可用”且不能选择。缺少有效服务商偏好、保存的服务商不可用或当前平台不支持该服务商时，两端都使用 OpenAI。临时回退保留原偏好，服务商恢复后自动恢复选择。
 
 **思考级别**
 
 - **FR-020**：模型声明了思考级别时，macOS 与 iOS 设置均显示“思考级别”选项；用户的选择按“服务商 + 模型”保存。保存的级别不受当前模型支持时使用模型默认级别，但不删除保存值。未声明思考级别的模型不显示该选项。
 - **FR-021**：思考级别只作用于支持它的服务商协议（例如 OpenAI 的推理强度、DeepSeek 的思考开关与强度、Google 的思考级别）；其他服务商忽略。
 
-**iOS 差异**
+**设置与凭据**
 
-- **FR-022**：iOS 可选择 OpenAI、Google、DeepSeek、目录启用的 Qwen、GLM 与自定义端点；不提供 Apple Intelligence、Anthropic、Groq、Doubao。
-- **FR-023**：iOS 按服务商保存首选模型，按服务商与模型保存思考级别。旧全局模型偏好在首次读取时迁入当前服务商。目录更新后，失效选择按目录默认值解析；设置首页摘要与 AI Rewrite 详情页的模型选择器、思考级别选择器和手动检查更新按钮读取同一目录。
-- **FR-024**：iOS 的密钥同样按服务商保存在钥匙串（首次解锁后可读，允许 iCloud 钥匙串同步）；校验成功时自动保存密钥；自定义端点校验成功且尚未选择模型时，自动选中返回列表中的第一个模型。
+- **FR-022**：服务商是否可选由平台支持范围与共享目录共同决定。Anthropic、Groq、Doubao 随目录启用时，两端均可选择。
+- **FR-023**：两端按服务商保存首选模型，按服务商与模型保存思考级别。模型 ID 去除首尾空白。iOS 在导入旧版 App Group 设置后，将旧全局模型偏好一次性迁入当前服务商。iOS 应用和键盘扩展都从同一 App Group 读取改写设置。
+- **FR-024**：两端使用共享流程校验凭据、探测端点和报告钥匙串错误，刷新同步密钥时保留未保存的编辑。iOS 可在校验成功时保存，macOS 在编辑表单中确认保存。
 
 ### 关键实体
 
@@ -153,23 +153,18 @@
 
 - 服务商的模型列表变化比应用发版频繁，由维护者通过目录跟进。
 - GitHub 不可用或 CDN 缓存可能延迟更新；已有的内置或缓存目录始终可用。
-- 本 spec 不管理 Apple Intelligence 的系统可用性，只在系统不满足时将其标为不可用。
+- Apple Intelligence 由平台声明支持范围，设备是否能执行本机改写由系统决定。
 
 ## 待产品确认
 
-1. **Anthropic、Groq、Doubao 是否彻底下线**：代码仍支持其请求与校验，校验脚本也接受这些 ID，但设置中不可选，已保存者被改回 OpenAI。可选：彻底移除；重新开放 Anthropic。
-2. **密钥经 iCloud 钥匙串同步**：当前 macOS 与 iOS 新建的密钥条目都允许同步。可选：维持（多设备免重复输入）；改为仅本机。
-3. **自定义端点允许 http**：转写文本可能以明文发送。可选：维持（支持本地服务）；只允许 https 与本机地址的 http；http 时提示风险。
-4. **服务商整体禁用时**：当前打开设置会把保存的服务商改为 OpenAI，与 FR-018“不覆盖保存的选择”的精神不一致。可选：只临时回退不改写保存值；维持现状。
+1. **密钥经 iCloud 钥匙串同步**：当前 macOS 与 iOS 新建的密钥条目都允许同步。可选：维持（多设备免重复输入）；改为仅本机。
+2. **自定义端点允许 http**：转写文本可能以明文发送。可选：维持（支持本地服务）；只允许 https 与本机地址的 http；http 时提示风险。
 
-## 与当前实现的已知差异（非规范，核对基线 `b327f54`）
+## 实现
 
-- FR-018 要求“在设置中显示这一临时回退”，当前设置只是在模型选择器中直接显示默认模型，没有任何说明文字（[MacRewriteModelSettingsSection](../../StetMac/Features/MacShell/Openai/MacRewriteModelSettingsSection.swift)、[MacOpenAISettingsViewModel](../../StetMac/Features/MacShell/Openai/MacOpenAISettingsViewModel.swift) 的 `effectiveModelID`）。
-- 保存的服务商为 Anthropic、Groq、Doubao，在目录中被禁用，或为 Apple Intelligence 而系统低于 macOS 26 时，打开设置页即把服务商改为 OpenAI 并保存（[MacOpenAISettingsViewModel](../../StetMac/Features/MacShell/Openai/MacOpenAISettingsViewModel.swift) 的 `load`）；服务商恢复后不会自动回到原选择。未打开设置时，听写按“没有有效配置”跳过改写（[DictationSettingsStore](../../StetMac/Core/Settings/DictationSettingsStore.swift) 的 `loadSnapshot`）。
-- 服务商“不可用”的判断读取全局共享的目录实例，而不是设置页注入的目录（[MacOpenAISettingsViewModel](../../StetMac/Features/MacShell/Openai/MacOpenAISettingsViewModel.swift) 的 `UnifiedAIProvider.isDisabled`）。
-- 校验脚本允许的服务商包括 anthropic、groq、doubao，但设置中不可选择（[validate-rewrite-models.py](../../scripts/validate-rewrite-models.py)）。
-- 钥匙串条目由共享实现 [SharedKeychainSecretStore](../../Packages/StetEngine/Sources/StetCore/SharedKeychainSecretStore.swift) 统一读写与迁移（macOS 入口见 [KeychainSecretStore](../../StetMac/Core/Security/KeychainSecretStore.swift)，iOS 入口见 [RewriteSettingsStore](../../StetMobile/StetMobile/Core/Shared/RewriteSettingsStore.swift)）。
-- 目录加载、校验、缓存与刷新见 [RewriteModelCatalogStore](../../Packages/StetEngine/Sources/StetAI/RewriteModelCatalogStore.swift)；凭据校验见 [ProviderCredentialValidationService](../../Packages/StetEngine/Sources/StetAI/ProviderCredentialValidationService.swift)；自定义端点地址规整与模型探测见 [OpenAICompatibleEndpoint](../../Packages/StetEngine/Sources/StetAI/OpenAICompatibleEndpoint.swift)；密钥校验界面见 [MacAPIKeySheet](../../StetMac/Features/MacShell/Openai/MacAPIKeySheet.swift)；iOS 设置见 [RewriteSettingsViewModel](../../StetMobile/StetMobile/Features/Settings/ViewModels/RewriteSettingsViewModel.swift)；以上与本 spec 一致。
+- 偏好和配置由 [RewriteSettingsStore](../../Packages/StetEngine/Sources/StetAI/RewriteSettingsStore.swift) 管理。目录加载、校验、缓存与刷新由 [RewriteModelCatalogStore](../../Packages/StetEngine/Sources/StetAI/RewriteModelCatalogStore.swift) 管理。
+- 凭据编辑、校验和端点探测由 [RewriteCredentialEditor](../../Packages/StetEngine/Sources/StetAI/RewriteCredentialEditor.swift) 编排，钥匙串读写与旧条目迁移由 [SharedKeychainSecretStore](../../Packages/StetEngine/Sources/StetCore/SharedKeychainSecretStore.swift) 处理。
+- FR-018 的临时模型回退会反映在模型选择器中，选择器目前没有额外说明。[macOS 设置](../../StetMac/Features/MacShell/Openai/MacRewriteModelSettingsSection.swift) · [iOS 设置](../../StetMobile/StetMobile/Features/Settings/Views/SettingsDetailViews.swift)
 
 ## 附录 A：维护模型目录（保留原文流程）
 

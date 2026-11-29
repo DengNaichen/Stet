@@ -88,7 +88,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private let webAudioCapture = WebAudioCapture()
     private let speechSettingsStore = SpeechRecognitionSettingsStore()
-    private let rewriteSettingsStore = RewriteSettingsStore()
+    private let rewriteSettingsStore = StetMobileAppGroup.makeRewriteSettings()
     private lazy var engine: KeyboardHybridSpeechEngine = {
         let engine = KeyboardHybridSpeechEngine(
             settingsStore: speechSettingsStore,
@@ -160,7 +160,6 @@ final class KeyboardViewController: UIInputViewController {
         super.viewWillAppear(animated)
         isVisible = true
         speechSettingsStore.reloadFromDefaults()
-        rewriteSettingsStore.reloadFromDefaults()
         webAudioCapture.attach(to: view)
         updateLanguageUI()
         updateReturnKeyAppearance()
@@ -988,7 +987,6 @@ final class KeyboardViewController: UIInputViewController {
         }
 
         speechSettingsStore.reloadFromDefaults()
-        rewriteSettingsStore.reloadFromDefaults()
 
         let sessionId = UUID().uuidString
         activeSessionId = sessionId

@@ -33,7 +33,7 @@
 
         private let stats: DictationStatsModel
         private let apiUsageStore: APIUsageStore
-        private let settingsStore: DictationSettingsStore
+        private let rewriteSettings: RewriteSettingsStore
         private let catalogStore: RewriteModelCatalogStore
         private let balanceService: any ProviderBalanceFetching
         private var balanceRefreshTask: Task<Void, Never>?
@@ -46,13 +46,16 @@
         init(
             stats: DictationStatsModel = .shared,
             apiUsageStore: APIUsageStore = .shared,
-            settingsStore: DictationSettingsStore = DictationSettingsStore(),
-            catalogStore: RewriteModelCatalogStore = .shared,
+            settingsStore: DictationSettingsStore? = nil,
+            catalogStore: RewriteModelCatalogStore? = nil,
             balanceService: any ProviderBalanceFetching = ProviderBalanceService()
         ) {
             self.stats = stats
             self.apiUsageStore = apiUsageStore
-            self.settingsStore = settingsStore
+            let catalogStore = catalogStore ?? .shared
+            rewriteSettings =
+                (settingsStore ?? DictationSettingsStore(rewriteModelCatalog: catalogStore.source))
+                .rewriteSettings
             self.catalogStore = catalogStore
             self.balanceService = balanceService
 
@@ -80,9 +83,9 @@
         }
 
         private func rebuildAPIUsageSummary() {
-            let isRewriteEnabled = settingsStore.loadRewriteEnabled()
-            let configuredProvider = settingsStore.loadRewriteProvider()
-            let customBaseURL = settingsStore.loadCustomRewriteBaseURL()
+            let isRewriteEnabled = rewriteSettings.isRewriteEnabled
+            let configuredProvider = rewriteSettings.selectedProvider
+            let customBaseURL = rewriteSettings.customBaseURL
             let catalog = catalogStore.catalog
             let buckets = apiUsageStore.allBuckets()
 
@@ -107,19 +110,15 @@
 
             let selectedModelID: String?
             if displayProvider == .custom {
-                selectedModelID = settingsStore.loadCustomRewriteModelID()
+                selectedModelID = rewriteSettings.customModelID
             } else if displayProvider == .appleIntelligence {
                 selectedModelID = nil
             } else {
-                selectedModelID = catalog.resolvedModelID(
-                    for: displayProvider,
-                    preferredID: settingsStore.loadSelectedModelID(for: displayProvider)
-                )
+                selectedModelID = rewriteSettings.resolvedModelID(for: displayProvider)
             }
 
             if displayProvider == .custom {
-                let trimmed = selectedModelID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                activeModelDisplayName = trimmed.isEmpty ? nil : trimmed
+                activeModelDisplayName = selectedModelID.flatMap { $0.isEmpty ? nil : $0 }
             } else if displayProvider == .appleIntelligence {
                 activeModelDisplayName = "On-Device"
             } else if let selectedModelID {
@@ -176,7 +175,7 @@
 
         private func refreshBalanceIfNeeded(force: Bool) {
             guard shouldShowAPIUsageSection, let provider = apiUsageSummary?.provider else { return }
-            let customBaseURL = settingsStore.loadCustomRewriteBaseURL()
+            let customBaseURL = rewriteSettings.customBaseURL
             let capability = balanceService.capability(
                 for: provider,
                 customBaseURL: provider == .custom ? customBaseURL : nil
@@ -190,7 +189,7 @@
                 return
             }
 
-            let apiKey = settingsStore.loadAPIKey(for: provider).trimmingCharacters(in: .whitespacesAndNewlines)
+            let apiKey = (try? rewriteSettings.loadAPIKey(for: provider)) ?? ""
             guard !apiKey.isEmpty else {
                 providerBalanceState = .idle
                 return

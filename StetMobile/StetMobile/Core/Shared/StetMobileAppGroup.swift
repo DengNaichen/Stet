@@ -1,29 +1,31 @@
 import Foundation
+import StetAI
+import StetCore
 
 nonisolated enum StetMobileAppGroup {
     static let identifier = "group.NaichengDeng.StetMobile"
 
     private static let migrationMarkerKey = "stetmobile.appGroupDefaultsMigrated.v1"
-    private static let legacyKeysToMigrate: [String] = [
-        "dictation.speechRecognitionLanguage",
-        "dictation.speechSecondaryLanguage",
-        "rewrite.enabled",
-        "rewrite.provider",
-        "rewrite.model",
-        "rewrite.customBaseURL",
-        "rewrite.customModelID",
-        "rewrite.customDiscoveredModels",
-        "dictionary.entries",
-        "dictionary.entries.provenance.v1",
-        "dictionary.enabled",
-    ]
-    private static let legacyPrefixesToMigrate: [String] = [
-        "rewrite.model.",
-        "rewrite.thinkingLevel.",
-    ]
+    private static let legacyKeysToMigrate: [String] =
+        [
+            "dictation.speechRecognitionLanguage",
+            "dictation.speechSecondaryLanguage",
+            "dictionary.entries",
+            "dictionary.entries.provenance.v1",
+            "dictionary.enabled",
+        ] + RewriteSettingsKeys.iOS.preferenceKeys + [RewriteSettingsKeys.legacyIOSModel]
+    private static let legacyPrefixesToMigrate = RewriteSettingsKeys.iOS.preferencePrefixes
 
     static var defaults: UserDefaults {
         UserDefaults(suiteName: identifier) ?? .standard
+    }
+
+    @MainActor
+    static func makeRewriteSettings(catalogStore: RewriteModelCatalogStore? = nil) -> RewriteSettingsStore {
+        RewriteSettingsStore(
+            defaults: defaults, keys: .iOS, secretStore: SharedKeychainSecretStore.iOS(),
+            supportedProviders: Set(DictationProvider.allCases).subtracting([.appleIntelligence]),
+            catalogSource: (catalogStore ?? .shared).source)
     }
 
     static var containerURL: URL? {

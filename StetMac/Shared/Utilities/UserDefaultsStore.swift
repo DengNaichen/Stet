@@ -15,10 +15,6 @@ nonisolated final class UserDefaultsStore: @unchecked Sendable {
         defaults.string(forKey: key)
     }
 
-    nonisolated func stringArray(forKey key: String) -> [String]? {
-        defaults.stringArray(forKey: key)
-    }
-
     nonisolated func set(_ value: Any?, forKey key: String) {
         defaults.set(value, forKey: key)
     }

@@ -8,23 +8,20 @@
 
     @MainActor
     struct RewriteModelCatalogStoreTests {
-        @Test func settingsTemporarilyFallsBackWithoutOverwritingSavedChoice() throws {
+        @Test func snapshotUsesModelFromSharedCatalog() throws {
             let defaults = TestSupport.makeUserDefaults()
             let catalog = RewriteModelCatalog.bundled
             let defaultModel = try #require(catalog.provider(.openAI)?.defaultModelID)
             let settings = DictationSettingsStore(
                 defaults: defaults, secretStore: TestSecretStore(),
                 rewriteModelCatalog: RewriteModelCatalogSource(catalog))
-            settings.saveRewriteProvider(.openAI)
-            settings.saveSelectedModelID("old-model", for: .openAI)
-            try settings.saveAPIKey("secret", for: .openAI)
+            try settings.rewriteSettings.saveAPIKey("secret", for: .openAI)
 
             let snapshot = settings.loadSnapshot()
 
-            #expect(snapshot.selectedModelID == "old-model")
             #expect(snapshot.resolvedModelID == defaultModel)
             #expect(snapshot.rewriteProviderConfiguration?.model == defaultModel)
-            #expect(settings.loadSelectedModelID(for: .openAI) == "old-model")
+            #expect(snapshot.isRewriteEnabled)
         }
     }
 #endif
