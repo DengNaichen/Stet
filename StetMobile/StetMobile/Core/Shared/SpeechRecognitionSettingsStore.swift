@@ -1,6 +1,46 @@
 import Combine
 import Foundation
 import Speech
+import StetCore
+
+nonisolated enum MobileDictationEngine: String, CaseIterable, Identifiable, Sendable {
+    case appleSpeech
+    case qwenRealtime
+
+    var id: Self { self }
+
+    var displayName: String {
+        switch self {
+        case .appleSpeech: "Apple Speech"
+        case .qwenRealtime: "Qwen3 ASR"
+        }
+    }
+}
+
+nonisolated struct QwenASRCredentialStore: Sendable {
+    static let account = DictationCredentialAccount.apiKey(for: .qwen)
+
+    private let secretStore: any DictationSecretStore
+
+    init(secretStore: any DictationSecretStore = SharedKeychainSecretStore.iOS()) {
+        self.secretStore = secretStore
+    }
+
+    func loadAPIKey() throws -> String? {
+        let raw = try secretStore.loadString(forAccount: Self.account)
+        let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    func saveAPIKey(_ value: String) throws {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            try secretStore.deleteString(forAccount: Self.account)
+        } else {
+            try secretStore.saveString(trimmed, forAccount: Self.account)
+        }
+    }
+}
 
 nonisolated enum SpeechRecognitionLanguage: String, CaseIterable, Identifiable, Sendable {
     case chineseSimplified = "zh-CN"
@@ -46,6 +86,15 @@ final class SpeechRecognitionSettingsStore: ObservableObject {
     struct PreparedRoutingTargets: Sendable, Equatable {
         let primary: PreparedSpeechTarget
         let secondary: PreparedSpeechTarget?
+    }
+
+    @Published var selectedEngine: MobileDictationEngine {
+        didSet {
+            guard selectedEngine != oldValue else { return }
+            if !isReloadingDefaults {
+                defaults.set(selectedEngine.rawValue, forKey: Self.engineKey)
+            }
+        }
     }
 
     @Published var selectedLanguage: SpeechRecognitionLanguage {
@@ -99,6 +148,7 @@ final class SpeechRecognitionSettingsStore: ObservableObject {
     @Published private(set) var assetStatus: AppleSpeechAssetStatus = .checking
     @Published private(set) var secondaryAssetStatus: AppleSpeechAssetStatus?
 
+    private static let engineKey = "dictation.engine"
     private static let languageKey = "dictation.speechRecognitionLanguage"
     private static let secondaryLanguageKey = "dictation.speechSecondaryLanguage"
     private let defaults: UserDefaults
@@ -108,6 +158,10 @@ final class SpeechRecognitionSettingsStore: ObservableObject {
 
     init(defaults: UserDefaults = StetMobileAppGroup.defaults) {
         self.defaults = defaults
+        let engine =
+            defaults.string(forKey: Self.engineKey).flatMap(MobileDictationEngine.init(rawValue:))
+            ?? .appleSpeech
+        selectedEngine = engine
         let primary =
             defaults.string(forKey: Self.languageKey).flatMap(SpeechRecognitionLanguage.init(rawValue:))
             ?? Self.preferredLanguage
@@ -118,12 +172,18 @@ final class SpeechRecognitionSettingsStore: ObservableObject {
     }
 
     func reloadFromDefaults() {
+        let loadedEngine =
+            defaults.string(forKey: Self.engineKey).flatMap(MobileDictationEngine.init(rawValue:))
+            ?? .appleSpeech
         let loadedLanguage =
             defaults.string(forKey: Self.languageKey).flatMap(SpeechRecognitionLanguage.init(rawValue:))
             ?? Self.preferredLanguage
         let loadedSecondary = Self.loadSecondary(from: defaults, primary: loadedLanguage)
         isReloadingDefaults = true
         defer { isReloadingDefaults = false }
+        if selectedEngine != loadedEngine {
+            selectedEngine = loadedEngine
+        }
         if selectedLanguage != loadedLanguage {
             selectedLanguage = loadedLanguage
         }

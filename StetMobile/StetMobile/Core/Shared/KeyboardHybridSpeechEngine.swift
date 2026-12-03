@@ -18,7 +18,9 @@ protocol KeyboardAudioCapturing: AnyObject {
 final class KeyboardHybridSpeechEngine: @MainActor ASREngine, MobileASREngineFailureReporting,
     MobileASREngineRoutingReporting
 {
-    let name = "Apple Speech"
+    var name: String {
+        settingsStore.selectedEngine.displayName
+    }
     let resultStream: AsyncStream<ASRResult>
     let failureStream: AsyncStream<MobileASREngineFailure>
     var onVolumeUpdate: ((Float) -> Void)?
@@ -27,6 +29,7 @@ final class KeyboardHybridSpeechEngine: @MainActor ASREngine, MobileASREngineFai
     private let audioCapture: any KeyboardAudioCapturing
     private let analyzerEngine: AppleSpeechDictationEngine
     private let legacyEngine: LegacySFSpeechDictationEngine
+    private let qwenEngine: QwenRealtimeDictationEngine
     private let resolveTargets: @MainActor () async throws -> SpeechRecognitionSettingsStore.PreparedRoutingTargets
     private let configuration: AppleSpeechDictationEngine.Configuration
     private let backendStartupTimeout: Duration
@@ -36,13 +39,14 @@ final class KeyboardHybridSpeechEngine: @MainActor ASREngine, MobileASREngineFai
     private enum Backend {
         case analyzer
         case legacy
+        case qwenRealtime
     }
 
     private final class Session {
         let id: String
         let generation = UUID()
         let startedAt = ProcessInfo.processInfo.systemUptime
-        let fifo: AudioSessionFIFO
+        var fifo: AudioSessionFIFO
         let language: SpeechRecognitionLanguage
         var backendID: String { generation.uuidString }
         var backend: Backend?
@@ -77,10 +81,12 @@ final class KeyboardHybridSpeechEngine: @MainActor ASREngine, MobileASREngineFai
         audioCapture: any KeyboardAudioCapturing,
         recognitionBackend: (any AppleSpeechRecognitionBackend)? = nil,
         legacyRecognition: LegacySFSpeechDictationEngine.OpenRecognition? = nil,
+        qwenEngine: QwenRealtimeDictationEngine? = nil,
         configuration: AppleSpeechDictationEngine.Configuration = .default,
         backendStartupTimeout: Duration = .seconds(15),
         resolveTargets: (@MainActor () async throws -> SpeechRecognitionSettingsStore.PreparedRoutingTargets)? = nil
     ) {
+        let dictionaryProvider = dictionary ?? AppGroupDictionaryReader()
         self.settingsStore = settingsStore
         self.audioCapture = audioCapture
         self.configuration = configuration
@@ -98,11 +104,14 @@ final class KeyboardHybridSpeechEngine: @MainActor ASREngine, MobileASREngineFai
             configuration: configuration
         )
         self.legacyEngine = LegacySFSpeechDictationEngine(
-            dictionary: dictionary ?? AppGroupDictionaryReader(), openRecognition: legacyRecognition)
+            dictionary: dictionaryProvider, openRecognition: legacyRecognition)
+        self.qwenEngine = qwenEngine ?? QwenRealtimeDictationEngine(dictionary: dictionaryProvider)
         (resultStream, resultContinuation) = AsyncStream.makeStream()
         (failureStream, failureContinuation) = AsyncStream.makeStream()
         forwardStreams(from: .analyzer, results: analyzerEngine.resultStream, failures: analyzerEngine.failureStream)
         forwardStreams(from: .legacy, results: legacyEngine.resultStream, failures: legacyEngine.failureStream)
+        forwardStreams(
+            from: .qwenRealtime, results: self.qwenEngine.resultStream, failures: self.qwenEngine.failureStream)
     }
 
     func prepare() async throws {
@@ -167,7 +176,11 @@ final class KeyboardHybridSpeechEngine: @MainActor ASREngine, MobileASREngineFai
         audioCapture.stop(generation: session.generation)
         session.fifo.sealEnd()
         session.firstFrameWatchdog?.cancel()
-        if session.backend == .analyzer { analyzerEngine.stop() }
+        switch session.backend {
+        case .analyzer: analyzerEngine.stop()
+        case .qwenRealtime: qwenEngine.stop()
+        case .legacy, nil: break
+        }
         KeyboardDiagnosticLog.record(
             "kbd_capture_sealed session=\(session.id.prefix(8)) samples=\(session.fifo.totalReceivedSamples) peak=\(session.fifo.peakUnconsumedSamples)"
         )
@@ -184,6 +197,7 @@ final class KeyboardHybridSpeechEngine: @MainActor ASREngine, MobileASREngineFai
         switch session.backend {
         case .analyzer: analyzerEngine.cancel()
         case .legacy: legacyEngine.cancel()
+        case .qwenRealtime: qwenEngine.cancel()
         case nil: break
         }
     }
@@ -206,6 +220,7 @@ final class KeyboardHybridSpeechEngine: @MainActor ASREngine, MobileASREngineFai
         audioCapture.teardown()
         analyzerEngine.teardown()
         legacyEngine.teardown()
+        qwenEngine.teardown()
         resultContinuation.finish()
         failureContinuation.finish()
     }
@@ -236,6 +251,63 @@ final class KeyboardHybridSpeechEngine: @MainActor ASREngine, MobileASREngineFai
     }
 
     private func startBackend(for session: Session) async {
+        if settingsStore.selectedEngine == .qwenRealtime {
+            session.backend = .qwenRealtime
+            qwenEngine.startBuffered(
+                sessionId: session.backendID,
+                startedAt: session.startedAt,
+                fifo: session.fifo,
+                onReady: { [weak session] in
+                    session?.backendWatchdog?.cancel()
+                    session?.record("backend_ready backend=Qwen3ASRRealtime")
+                },
+                onFailure: { [weak self, weak session] error, didStartConsuming, consumedSamples in
+                    guard let self, let session else { return }
+                    self.fallbackFromQwenToApple(
+                        for: session,
+                        error: error,
+                        didStartConsuming: didStartConsuming,
+                        consumedSamples: consumedSamples
+                    )
+                }
+            )
+            return
+        }
+
+        await startAppleBackend(for: session)
+    }
+
+    private func fallbackFromQwenToApple(
+        for session: Session,
+        error: any Error,
+        didStartConsuming: Bool,
+        consumedSamples: [Float]
+    ) {
+        guard activeSession === session else { return }
+        session.record("qwen_fallback_to_apple consumed=\(consumedSamples.count) error=\(error.localizedDescription)")
+
+        if didStartConsuming {
+            let fallbackFIFO = configuration.makeAudioFIFO()
+            if !consumedSamples.isEmpty {
+                _ = fallbackFIFO.append(consumedSamples)
+            }
+            let remaining = session.fifo.drainRemainingImmediately()
+            if !remaining.isEmpty {
+                _ = fallbackFIFO.append(remaining)
+            }
+            if session.isStopped {
+                fallbackFIFO.sealEnd()
+            }
+            session.fifo = fallbackFIFO
+        }
+
+        session.backendTask = Task { [weak self, weak session] in
+            guard let self, let session else { return }
+            await self.startAppleBackend(for: session)
+        }
+    }
+
+    private func startAppleBackend(for session: Session) async {
         do {
             let targets = try await resolveTargets()
             guard activeSession === session, !Task.isCancelled else { return }

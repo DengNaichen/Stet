@@ -10,64 +10,181 @@ struct SpeechSettingsDetailView: View {
             Section {
                 Picker(
                     selection: Binding(
-                        get: { viewModel.selectedLanguage },
-                        set: { viewModel.selectedLanguage = $0 }
+                        get: { viewModel.selectedSpeechEngine },
+                        set: { viewModel.selectedSpeechEngine = $0 }
                     )
                 ) {
-                    ForEach(SpeechRecognitionLanguage.allCases) { language in
-                        Text(language.displayName).tag(language)
+                    ForEach(MobileDictationEngine.allCases) { engine in
+                        Text(engine.displayName).tag(engine)
                     }
                 } label: {
-                    SettingsRowLabel("Language", systemImage: "globe")
+                    SettingsRowLabel("Speech Engine", systemImage: "cpu")
                 }
-
-                if viewModel.canConfigureAutoDetectEnglish {
-                    Toggle(
-                        isOn: Binding(
-                            get: { viewModel.autoDetectEnglishEnabled },
-                            set: { viewModel.autoDetectEnglishEnabled = $0 }
-                        )
-                    ) {
-                        SettingsRowLabel("Auto-Detect English", systemImage: "character.bubble")
-                    }
+            } header: {
+                Text("Engine")
+            } footer: {
+                switch viewModel.selectedSpeechEngine {
+                case .appleSpeech:
+                    Text("On-device transcription via Apple Speech.")
+                case .qwenRealtime:
+                    Text(
+                        "Real-time streaming ASR via DashScope Beijing (\(QwenRealtimeProtocol.model)) with Dictionary hotwords, followed by your AI Rewrite model. Automatically falls back to Apple Speech when offline or out of quota."
+                    )
                 }
+            }
 
+            switch viewModel.selectedSpeechEngine {
+            case .appleSpeech:
+                appleSpeechSection
+            case .qwenRealtime:
+                qwenRealtimeSection
+            }
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .navigationTitle("Speech")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            viewModel.refreshSpeechCredentials()
+        }
+        .task {
+            if viewModel.selectedSpeechEngine == .appleSpeech {
+                await viewModel.refreshSpeechAssetStatus()
+            }
+        }
+    }
+
+    private var appleSpeechSection: some View {
+        Section {
+            Picker(
+                selection: Binding(
+                    get: { viewModel.selectedLanguage },
+                    set: { viewModel.selectedLanguage = $0 }
+                )
+            ) {
+                ForEach(SpeechRecognitionLanguage.allCases) { language in
+                    Text(language.displayName).tag(language)
+                }
+            } label: {
+                SettingsRowLabel("Language", systemImage: "globe")
+            }
+
+            if viewModel.canConfigureAutoDetectEnglish {
+                Toggle(
+                    isOn: Binding(
+                        get: { viewModel.autoDetectEnglishEnabled },
+                        set: { viewModel.autoDetectEnglishEnabled = $0 }
+                    )
+                ) {
+                    SettingsRowLabel("Auto-Detect English", systemImage: "character.bubble")
+                }
+            }
+
+            HStack(spacing: 12) {
+                SettingsRowLabel("Speech Model", systemImage: "waveform")
+                Spacer()
+                speechAssetTrailingView(for: viewModel.speechAssetStatus) {
+                    Task { await viewModel.downloadSpeechAsset() }
+                }
+            }
+
+            if case .failed(let message) = viewModel.speechAssetStatus {
+                Text(message)
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+            }
+            if let secondaryStatus = viewModel.secondarySpeechAssetStatus {
                 HStack(spacing: 12) {
-                    SettingsRowLabel("Speech Model", systemImage: "waveform")
+                    SettingsRowLabel("English Speech Model", systemImage: "waveform")
                     Spacer()
-                    speechAssetTrailingView(for: viewModel.speechAssetStatus) {
-                        Task { await viewModel.downloadSpeechAsset() }
+                    speechAssetTrailingView(for: secondaryStatus) {
+                        Task { await viewModel.downloadSecondarySpeechAsset() }
                     }
                 }
 
-                if case .failed(let message) = viewModel.speechAssetStatus {
+                if case .failed(let message) = secondaryStatus {
                     Text(message)
                         .font(.footnote)
                         .foregroundStyle(.red)
                 }
-                if let secondaryStatus = viewModel.secondarySpeechAssetStatus {
-                    HStack(spacing: 12) {
-                        SettingsRowLabel("English Speech Model", systemImage: "waveform")
-                        Spacer()
-                        speechAssetTrailingView(for: secondaryStatus) {
-                            Task { await viewModel.downloadSecondarySpeechAsset() }
-                        }
-                    }
-
-                    if case .failed(let message) = secondaryStatus {
-                        Text(message)
-                            .font(.footnote)
-                            .foregroundStyle(.red)
-                    }
-                }
-            } header: {
-                Text("On-Device Speech")
             }
+        } header: {
+            Text("On-Device Speech")
         }
-        .navigationTitle("Speech")
-        .navigationBarTitleDisplayMode(.inline)
-        .task {
-            await viewModel.refreshSpeechAssetStatus()
+    }
+
+    private var qwenRealtimeSection: some View {
+        Section {
+            HStack(spacing: 12) {
+                SettingsRowLabel("Model", systemImage: "waveform")
+                Spacer()
+                Text(QwenRealtimeProtocol.model)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            HStack(spacing: 12) {
+                SettingsRowLabel("Region", systemImage: "network")
+                Spacer()
+                Text("Beijing (dashscope.aliyuncs.com)")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            SecureField(
+                "DashScope API Key (sk-...)",
+                text: Binding(
+                    get: { viewModel.qwenAPIKeyInput },
+                    set: { viewModel.qwenAPIKeyInput = $0 }
+                )
+            )
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .onSubmit { viewModel.saveQwenAPIKey() }
+
+            Button {
+                Task { await viewModel.verifyAndSaveQwenAPIKey() }
+            } label: {
+                HStack {
+                    Text("Verify & Save Key")
+                    Spacer()
+                    qwenValidationIndicator(viewModel.qwenKeyValidationState)
+                }
+            }
+            .disabled(viewModel.qwenKeyValidationState == .validating)
+
+            if case .failed(let message) = viewModel.qwenKeyValidationState {
+                Text(message)
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+            }
+        } header: {
+            Text("Qwen3 ASR Realtime")
+        } footer: {
+            Text("Synced automatically to the Stet keyboard and your devices via iCloud Keychain.")
+        }
+    }
+
+    @ViewBuilder
+    private func qwenValidationIndicator(_ state: RewriteSettingsViewModel.QwenKeyValidationState) -> some View {
+        switch state {
+        case .idle:
+            if viewModel.hasConfiguredQwenAPIKey {
+                Label("Saved", systemImage: "checkmark.circle.fill")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.secondary)
+            }
+        case .validating:
+            ProgressView()
+                .controlSize(.small)
+        case .success:
+            Label("Verified", systemImage: "checkmark.circle.fill")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.green)
+        case .failed:
+            Image(systemName: "xmark.circle.fill")
+                .foregroundStyle(.red)
         }
     }
 

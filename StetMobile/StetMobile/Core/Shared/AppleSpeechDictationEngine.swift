@@ -270,7 +270,8 @@ private struct AudioConversion {
 final class AppleSpeechDictationEngine:
     @MainActor ASREngine,
     MobileASREngineFailureReporting,
-    MobileASREngineRoutingReporting
+    MobileASREngineRoutingReporting,
+    MobileASREngineVolumeReporting
 {
     nonisolated struct Configuration: Sendable {
         let routingPolicy: LanguageRoutingPolicy

@@ -6,15 +6,59 @@ import Testing
 
 struct RewriteSettingsViewModelTests {
     @MainActor
-    @Test func dictationEngineIsAppleSpeechOnly() {
+    @Test func dictationEngineSupportsAppleSpeechAndQwenRealtime() {
         let suiteName = "MobileDictationSettingsStoreTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set("senseVoice", forKey: "dictation.engine")
 
-        #expect(MobileDictationEngine.allCases == [.appleSpeech])
+        #expect(MobileDictationEngine.allCases == [.appleSpeech, .qwenRealtime])
         #expect(MobileDictationSettingsStore(defaults: defaults).selectedEngine == .appleSpeech)
         #expect(defaults.string(forKey: "dictation.engine") == "appleSpeech")
+
+        let speechStore = SpeechRecognitionSettingsStore(defaults: defaults)
+        speechStore.selectedEngine = .qwenRealtime
+        let reloaded = SpeechRecognitionSettingsStore(defaults: defaults)
+        #expect(reloaded.selectedEngine == .qwenRealtime)
+    }
+
+    @MainActor
+    @Test func qwenEngineSettingsVerifyAndPersistAPIKey() async throws {
+        let suiteName = "QwenSettingsTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let secretStore = InMemorySecretStore()
+        let catalog = RewriteModelCatalogStore()
+        let settingsStore = RewriteSettingsStore(
+            defaults: defaults, keys: .iOS, secretStore: secretStore,
+            supportedProviders: [.openAI], catalogSource: catalog.source)
+        let viewModel = RewriteSettingsViewModel(
+            settingsStore: settingsStore,
+            speechSettingsStore: SpeechRecognitionSettingsStore(defaults: defaults),
+            qwenCredentialStore: QwenASRCredentialStore(secretStore: secretStore),
+            qwenKeyValidator: { key in
+                if key != "sk-valid-key" {
+                    throw QwenRealtimeEngineError.invalidAPIKey
+                }
+            },
+            catalogStore: catalog
+        )
+
+        viewModel.selectedSpeechEngine = .qwenRealtime
+        #expect(viewModel.speechSummaryLabel == "Qwen3 ASR")
+        #expect(!viewModel.hasConfiguredQwenAPIKey)
+
+        viewModel.qwenAPIKeyInput = "sk-bad"
+        await viewModel.verifyAndSaveQwenAPIKey()
+        #expect(viewModel.qwenKeyValidationState == .failed(QwenRealtimeEngineError.invalidAPIKey.localizedDescription))
+        #expect(!viewModel.hasConfiguredQwenAPIKey)
+
+        viewModel.qwenAPIKeyInput = "  sk-valid-key  "
+        await viewModel.verifyAndSaveQwenAPIKey()
+        #expect(viewModel.qwenKeyValidationState == .success)
+        #expect(viewModel.hasConfiguredQwenAPIKey)
+        #expect(try secretStore.loadString(forAccount: QwenASRCredentialStore.account) == "sk-valid-key")
     }
 
     @MainActor
@@ -117,4 +161,21 @@ private struct EmptySecretStore: DictationSecretStore {
     }
     func saveString(_ value: String, forAccount account: String) throws {}
     func deleteString(forAccount account: String) throws {}
+}
+
+private final class InMemorySecretStore: DictationSecretStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [String: String] = [:]
+
+    func loadString(forAccount account: String) throws -> String? {
+        lock.withLock { values[account] }
+    }
+
+    func saveString(_ value: String, forAccount account: String) throws {
+        lock.withLock { values[account] = value }
+    }
+
+    func deleteString(forAccount account: String) throws {
+        lock.withLock { values.removeValue(forKey: account) }
+    }
 }

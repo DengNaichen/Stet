@@ -5,22 +5,48 @@ import StetCore
 
 @MainActor
 final class RewriteSettingsViewModel: ObservableObject {
+    enum QwenKeyValidationState: Equatable {
+        case idle
+        case validating
+        case success
+        case failed(String)
+    }
+
     private let settingsStore: RewriteSettingsStore
     let speechSettingsStore: SpeechRecognitionSettingsStore
+    private let qwenCredentialStore: QwenASRCredentialStore
+    private let qwenKeyValidator: @Sendable (String) async throws -> Void
     private let catalogStore: RewriteModelCatalogStore
     let credentials: RewriteCredentialEditor
     private var cancellables: Set<AnyCancellable> = []
+
+    @Published var qwenAPIKeyInput = "" {
+        didSet {
+            if qwenAPIKeyInput != oldValue, qwenKeyValidationState != .idle {
+                qwenKeyValidationState = .idle
+            }
+        }
+    }
+    @Published private(set) var hasConfiguredQwenAPIKey = false
+    @Published private(set) var qwenKeyValidationState: QwenKeyValidationState = .idle
 
     var onSpeechAssetBecameReady: (() -> Void)?
 
     init(
         settingsStore: RewriteSettingsStore,
         speechSettingsStore: SpeechRecognitionSettingsStore,
+        qwenCredentialStore: QwenASRCredentialStore = QwenASRCredentialStore(),
+        qwenKeyValidator: (@Sendable (String) async throws -> Void)? = nil,
         catalogStore: RewriteModelCatalogStore? = nil
     ) {
         let catalogStore = catalogStore ?? .shared
         self.settingsStore = settingsStore
         self.speechSettingsStore = speechSettingsStore
+        self.qwenCredentialStore = qwenCredentialStore
+        self.qwenKeyValidator =
+            qwenKeyValidator ?? { key in
+                try await URLSessionQwenRealtimeTransport.validateAPIKey(key)
+            }
         self.catalogStore = catalogStore
         credentials = RewriteCredentialEditor(settings: settingsStore, provider: settingsStore.selectedProvider)
 
@@ -31,6 +57,7 @@ final class RewriteSettingsViewModel: ObservableObject {
         }
         catalogStore.$catalog.dropFirst().sink { [weak self] _ in self?.refreshSyncedAPIKey() }
             .store(in: &cancellables)
+        refreshSpeechCredentials()
     }
 
     var isRewriteEnabled: Bool {
@@ -91,6 +118,61 @@ final class RewriteSettingsViewModel: ObservableObject {
         credentials.refreshSyncedAPIKey(for: selectedProvider)
     }
 
+    var selectedSpeechEngine: MobileDictationEngine {
+        get { speechSettingsStore.selectedEngine }
+        set {
+            guard speechSettingsStore.selectedEngine != newValue else { return }
+            speechSettingsStore.selectedEngine = newValue
+            if newValue == .qwenRealtime {
+                refreshSpeechCredentials()
+                onSpeechAssetBecameReady?()
+            } else {
+                Task { await refreshSpeechAssetStatus() }
+            }
+        }
+    }
+
+    func refreshSpeechCredentials() {
+        let stored = (try? qwenCredentialStore.loadAPIKey()) ?? ""
+        hasConfiguredQwenAPIKey = !stored.isEmpty
+        if qwenAPIKeyInput != stored {
+            qwenAPIKeyInput = stored
+        }
+    }
+
+    func saveQwenAPIKey() {
+        let trimmed = qwenAPIKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            try qwenCredentialStore.saveAPIKey(trimmed)
+            qwenAPIKeyInput = trimmed
+            hasConfiguredQwenAPIKey = !trimmed.isEmpty
+            if !trimmed.isEmpty {
+                onSpeechAssetBecameReady?()
+            }
+        } catch {
+            qwenKeyValidationState = .failed(error.localizedDescription)
+        }
+    }
+
+    func verifyAndSaveQwenAPIKey() async {
+        let trimmed = qwenAPIKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            qwenKeyValidationState = .failed(QwenRealtimeEngineError.missingAPIKey.localizedDescription)
+            return
+        }
+        qwenKeyValidationState = .validating
+        do {
+            try await qwenKeyValidator(trimmed)
+            try qwenCredentialStore.saveAPIKey(trimmed)
+            qwenAPIKeyInput = trimmed
+            hasConfiguredQwenAPIKey = true
+            qwenKeyValidationState = .success
+            onSpeechAssetBecameReady?()
+        } catch {
+            qwenKeyValidationState = .failed(error.localizedDescription)
+        }
+    }
+
     var selectedLanguage: SpeechRecognitionLanguage {
         get { speechSettingsStore.selectedLanguage }
         set {
@@ -122,6 +204,15 @@ final class RewriteSettingsViewModel: ObservableObject {
 
     var canConfigureAutoDetectEnglish: Bool {
         speechSettingsStore.selectedLanguage.supportsAutoDetectEnglish
+    }
+
+    var speechSummaryLabel: String {
+        switch selectedSpeechEngine {
+        case .appleSpeech:
+            return languageSummaryLabel
+        case .qwenRealtime:
+            return MobileDictationEngine.qwenRealtime.displayName
+        }
     }
 
     var languageSummaryLabel: String {

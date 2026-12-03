@@ -70,6 +70,7 @@ struct StetMobileApp: App {
                 SpeechRecognitionAuthorizationHelper.requestIfNotDetermined()
                 viewModel.ensureMicAlive()
                 rewriteSettingsViewModel.refreshSyncedAPIKey()
+                rewriteSettingsViewModel.refreshSpeechCredentials()
                 Task {
                     await rewriteSettingsViewModel.refreshSpeechAssetStatus()
                 }
@@ -92,10 +93,20 @@ private enum StetMobileComposition {
         activityRecorder: SyncedDictationActivityRecorder
     ) -> Dependencies {
         let audioCapture = OnDemandASRAudioCapture(strategy: .builtInPreferred)
-        let engine = AppleSpeechDictationEngine(
+        let appleEngine = AppleSpeechDictationEngine(
             settingsStore: speechSettingsStore,
             audioCapture: audioCapture,
             allowsAssetDownload: true
+        )
+        let qwenEngine = QwenRealtimeDictationEngine(
+            audioCapture: audioCapture,
+            dictionary: dictionaryModel
+        )
+        let engine = MobileSwitchingSpeechEngine(
+            settingsStore: speechSettingsStore,
+            appleEngine: appleEngine,
+            qwenEngine: qwenEngine,
+            audioCapture: audioCapture
         )
         let coordinator = DictationSessionCoordinator(
             engine: engine,
