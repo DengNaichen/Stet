@@ -1320,7 +1320,9 @@ final class KeyboardViewController: UIInputViewController {
         if lower.contains("microphone") || lower.contains("permission") || lower.contains("allow speech") {
             return .openStetSetup
         }
-        if lower.contains("model") || lower.contains("language") {
+        if lower.contains("model") || lower.contains("language") || lower.contains("api key")
+            || lower.contains("dashscope") || lower.contains("settings")
+        {
             return .openStetSettings
         }
         return nil

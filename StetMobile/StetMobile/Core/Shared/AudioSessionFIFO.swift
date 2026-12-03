@@ -274,6 +274,15 @@ nonisolated final class AudioSessionFIFO: @unchecked Sendable {
         }
     }
 
+    /// Non-blocking drain of all currently queued unconsumed samples. Used when handing off
+    /// buffered audio to a fallback recognizer after a primary engine fails mid-session.
+    func drainRemainingImmediately() -> [Float] {
+        lock.withLock {
+            guard unconsumedSamples > 0 else { return [] }
+            return dequeueLocked(maxSamples: unconsumedSamples) ?? []
+        }
+    }
+
     /// Pulls the next sequential PCM chunk up to `maxSamples`. Returns `nil` once sealed and fully drained.
     func nextChunk(maxSamples: Int = 3_200) async throws -> [Float]? {
         let clampedMax = max(1, maxSamples)

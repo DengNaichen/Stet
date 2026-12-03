@@ -18,6 +18,7 @@ struct RewriteSettingsView: View {
             .linearInlineHeader("Settings")
             .onAppear {
                 viewModel.refreshSyncedAPIKey()
+                viewModel.refreshSpeechCredentials()
             }
             .task {
                 await viewModel.refreshSpeechAssetStatus()
@@ -74,25 +75,33 @@ struct RewriteSettingsView: View {
     @ViewBuilder
     private var speechSummaryView: some View {
         HStack(spacing: 6) {
-            Text(viewModel.languageSummaryLabel)
+            Text(viewModel.speechSummaryLabel)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
 
-            switch viewModel.speechAssetStatus {
-            case .installed:
+            switch viewModel.selectedSpeechEngine {
+            case .qwenRealtime:
                 Circle()
-                    .fill(Color.green)
+                    .fill(viewModel.hasConfiguredQwenAPIKey ? Color.green : MobileLinearPalette.accentAmber)
                     .frame(width: 6, height: 6)
-            case .downloading, .checking:
-                ProgressView()
-                    .controlSize(.mini)
-            case .available, .failed:
-                Circle()
-                    .fill(MobileLinearPalette.accentAmber)
-                    .frame(width: 6, height: 6)
-            case .unsupportedLocale, .unavailable, .requiresOS26:
-                EmptyView()
+
+            case .appleSpeech:
+                switch viewModel.speechAssetStatus {
+                case .installed:
+                    Circle()
+                        .fill(Color.green)
+                        .frame(width: 6, height: 6)
+                case .downloading, .checking:
+                    ProgressView()
+                        .controlSize(.mini)
+                case .available, .failed:
+                    Circle()
+                        .fill(MobileLinearPalette.accentAmber)
+                        .frame(width: 6, height: 6)
+                case .unsupportedLocale, .unavailable, .requiresOS26:
+                    EmptyView()
+                }
             }
         }
     }

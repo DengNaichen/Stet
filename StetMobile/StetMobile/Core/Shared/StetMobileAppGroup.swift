@@ -8,6 +8,7 @@ nonisolated enum StetMobileAppGroup {
     private static let migrationMarkerKey = "stetmobile.appGroupDefaultsMigrated.v1"
     private static let legacyKeysToMigrate: [String] =
         [
+            "dictation.engine",
             "dictation.speechRecognitionLanguage",
             "dictation.speechSecondaryLanguage",
             "dictionary.entries",

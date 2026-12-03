@@ -1,16 +1,6 @@
 import Combine
 import Foundation
 
-enum MobileDictationEngine: String, CaseIterable, Identifiable, Sendable {
-    case appleSpeech
-
-    var id: Self { self }
-
-    var displayName: String {
-        "Apple Speech"
-    }
-}
-
 @MainActor
 final class MobileDictationSettingsStore: ObservableObject {
     @Published var selectedEngine: MobileDictationEngine {
@@ -23,9 +13,12 @@ final class MobileDictationSettingsStore: ObservableObject {
     private static let legacySelectedModelKey = "dictation.localModel"
     private let defaults: UserDefaults
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = StetMobileAppGroup.defaults) {
         self.defaults = defaults
-        selectedEngine = .appleSpeech
+        selectedEngine =
+            defaults.string(forKey: Self.selectedEngineKey)
+            .flatMap(MobileDictationEngine.init(rawValue:))
+            ?? .appleSpeech
         defaults.set(selectedEngine.rawValue, forKey: Self.selectedEngineKey)
         defaults.removeObject(forKey: Self.legacySelectedModelKey)
     }
