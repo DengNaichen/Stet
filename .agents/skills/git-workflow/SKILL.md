@@ -75,14 +75,14 @@ PR 目标默认 main，关联解决的 issue 用 `Fixes #<编号>`。
 ## 合并后收尾
 
 确认 PR 已合并及最终 head，检查该分支是否又有新提交、未推送工作或未提交文件。
-用户授权清理后，从干净的 main checkout 使用：
+凡是由当前 agent 执行合并（用户要求合并或 CI 通过后合并）的 PR，合并确认后直接自动完成当前任务分支的收尾清理，不再二次询问用户；从干净的 `main` checkout 运行：
 
 ```sh
 python3 scripts/cleanup-branches.py --branch issue-143-pre-commit --remote
 python3 scripts/cleanup-branches.py --branch issue-143-pre-commit --remote --apply
 ```
 
-省略 `--branch` 盘点所有分支；省略 `--remote` 只处理本地分支。
+仅当批量盘点或清理其他历史分支（省略 `--branch`）时，才先预览并经用户确认。省略 `--remote` 只处理本地分支。
 默认预览会 fetch/prune 远端引用，但不更新本地 main 或删除文件。
 apply 会在 main 可快进时更新它，重新计算并核对候选；同时协调其他 agent，
 清理期间不要继续编辑、启动或使用候选工作区。
@@ -93,7 +93,9 @@ apply 会在 main 可快进时更新它，重新计算并核对候选；同时�
 手动放弃未合并实验需要用户明确指定，不属于批量脚本的合并清理范围。
 
 对于含生成文件的工作区，先检查文件归属；可再生缓存通过
-`scripts/xcode-storage.sh clean-project <worktree路径>` 清理。其他 ignored 文件
+`scripts/xcode-storage.sh clean-project <worktree路径>` 清理，构建/测试产生的
+可再生 ignored 目录（如 `StetMobile/.runtime/`、`*.xcodeproj/project.xcworkspace/`、
+`Packages/**/.swiftpm/`）核实归属后用 `/usr/bin/trash` 移走再执行清理。其他 ignored 文件
 （模型、运行时、环境、HANDOFF 等）先保存或由用户明确处置，脚本不会强制删除。
 工作区干净后，apply 在移除目录前调用相同缓存入口清理归属该路径的 DerivedData；
 资源占用检查只匹配目标 checkout 和待删缓存的路径、工作目录及构建进程打开的文件；
