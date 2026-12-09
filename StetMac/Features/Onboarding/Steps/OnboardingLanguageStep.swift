@@ -87,6 +87,10 @@
                         OnboardingBackButton(action: onBackToWelcome)
                     }
                 } trailing: {
+                    if viewModel.isEngineDownloadRunning {
+                        Button("Cancel", action: viewModel.cancelEngineDownload)
+                            .disabled(viewModel.engineDownloadState == .cancelling)
+                    }
                     OnboardingPrimaryButton(
                         verbatim: viewModel.engineDownloadPrimaryButtonTitle,
                         isEnabled: !viewModel.isEngineDownloadRunning,
@@ -98,6 +102,7 @@
                     }
                 }
             }
+            .onDisappear(perform: viewModel.cancelEngineDownload)
         }
 
         private var slotSelectorRow: some View {
@@ -393,13 +398,19 @@
 
                 if viewModel.isEngineDownloadRunning {
                     VStack(alignment: .leading, spacing: 5) {
-                        ProgressView(value: viewModel.engineDownloadProgress)
+                        Text(viewModel.engineDownloadStageTitle)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(MacUI.Foreground.secondary)
+
+                        ProgressView(value: viewModel.engineDownloadProgress?.fraction)
                             .progressViewStyle(.linear)
                             .tint(MacUI.LinearBrand.accent)
 
-                        Text(verbatim: viewModel.engineDownloadProgressLabel)
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(MacUI.Foreground.secondary)
+                        if let label = viewModel.engineDownloadProgress?.byteLabel {
+                            Text(verbatim: label)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(MacUI.Foreground.secondary)
+                        }
                     }
                 }
             }

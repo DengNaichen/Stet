@@ -4,6 +4,22 @@
     "": {
       "shouldTranslate": false
     },
+    "%.1f MB downloaded": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%.1f MB downloaded"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已下载 %.1f MB"
+          }
+        }
+      }
+    },
     "%@ (Unavailable)": {
       "localizations": {
         "en": {
@@ -180,6 +196,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@：%@ 词 · 节省 %@"
+          }
+        }
+      }
+    },
+    "%d%% (%.1f MB / %.1f MB)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d%% (%.1f MB / %.1f MB)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d%%（%.1f MB / %.1f MB）"
           }
         }
       }
@@ -449,6 +481,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "API 密钥（可选）"
+          }
+        }
+      }
+    },
+    "Acceleration disabled": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Acceleration disabled"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加速未启用"
           }
         }
       }
@@ -2183,6 +2231,22 @@
         }
       }
     },
+    "Canceling…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Canceling…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在取消…"
+          }
+        }
+      }
+    },
     "Cat": {
       "extractionState": "manual",
       "localizations": {
@@ -2512,6 +2576,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "需要检查"
+          }
+        }
+      }
+    },
+    "Checking acceleration model files…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking acceleration model files…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在检查加速模型文件…"
           }
         }
       }
@@ -3367,6 +3447,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "兼容清单"
+          }
+        }
+      }
+    },
+    "Compiling acceleration model…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compiling acceleration model…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在编译加速模型…"
           }
         }
       }
@@ -5350,6 +5446,38 @@
         }
       }
     },
+    "Downloading Parakeet V3…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloading Parakeet V3…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在下载 Parakeet V3…"
+          }
+        }
+      }
+    },
+    "Downloading acceleration model…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloading acceleration model…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在下载加速模型…"
+          }
+        }
+      }
+    },
     "Downloading speaker model: %lld%%": {
       "localizations": {
         "en": {
@@ -5362,6 +5490,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在下载说话人模型：%lld%%"
+          }
+        }
+      }
+    },
+    "Downloading speech decoder…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloading speech decoder…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在下载语音解码器…"
+          }
+        }
+      }
+    },
+    "Downloading voice activity model…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloading voice activity model…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在下载语音活动检测模型…"
           }
         }
       }
@@ -16195,6 +16355,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在等待当前转写任务完成…"
+          }
+        }
+      }
+    },
+    "Waiting for transcription to finish…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for transcription to finish…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在等待转写结束…"
+          }
+        }
+      }
+    },
+    "Warming up acceleration (%lld of %lld)…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Warming up acceleration (%lld of %lld)…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在预热加速模型（%lld/%lld）…"
           }
         }
       }

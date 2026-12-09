@@ -48,7 +48,7 @@
             self.modelManager = modelManager
             self.modelLoader =
                 modelLoader ?? { version in
-                    try await AsrModels.loadFromCache(configuration: nil, version: version)
+                    try await FluidAudioModelManager.loadModel(version: version)
                 }
             self.contextManagerProvider =
                 contextManagerProvider ?? { LocalParakeetContextManager.shared }

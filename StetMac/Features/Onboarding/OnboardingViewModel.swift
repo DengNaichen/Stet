@@ -11,7 +11,8 @@
     final class OnboardingViewModel: ObservableObject {
         enum EngineDownloadState: Equatable {
             case idle
-            case running(stageText: String)
+            case running(FunASRNanoInstallationProgress?)
+            case cancelling
             case ready
             case failed(String)
         }
@@ -19,14 +20,14 @@
         @Published var transcriptionPrimaryLanguage: String = "en" {
             didSet {
                 settingsStore.saveTranscriptionPrimaryLanguage(transcriptionPrimaryLanguage)
-                updateEngineRouting()
+                if oldValue != transcriptionPrimaryLanguage { updateEngineRouting() }
             }
         }
 
         @Published var transcriptionSecondaryLanguage: String? = nil {
             didSet {
                 settingsStore.saveTranscriptionSecondaryLanguage(transcriptionSecondaryLanguage)
-                updateEngineRouting()
+                if oldValue != transcriptionSecondaryLanguage { updateEngineRouting() }
             }
         }
 
@@ -35,15 +36,14 @@
         @Published private(set) var shortcutSummaryText = String(localized: "Shortcut configured")
         @Published private(set) var onboardingPreviewTheme: MacDictationVisualTheme = .egg
         @Published private(set) var engineDownloadState: EngineDownloadState = .idle
-        @Published private(set) var engineDownloadFraction: Double = 0
-        @Published private(set) var engineBytesCompleted: Int64 = 0
-        @Published private(set) var engineBytesTotal: Int64 = 0
 
         private let coordinator: any MacPermissionsCoordinating
         private let settingsStore: DictationSettingsStore
         private let credentialValidationService: any ProviderCredentialValidating
         private let fluidAudioModelManager: FluidAudioModelManager
         private let funASRNanoModelManager: FunASRNanoModelManager
+        private var engineDownloadTask: Task<Void, Never>?
+        private var engineDownloadID: UUID?
         private var cancellables = Set<AnyCancellable>()
 
         init(
@@ -142,114 +142,39 @@
 
         var engineDownloadPrimaryButtonTitle: String {
             switch engineDownloadState {
-            case .idle:
-                return String(localized: "Download")
-            case .running(let stage):
-                if stage == "Ready" {
-                    return String(localized: "Continue")
-                }
-                return String(localized: "Downloading...")
-            case .ready:
-                return String(localized: "Continue")
-            case .failed(_):
-                return String(localized: "Try again")
+            case .idle: String(localized: "Download")
+            case .running: String(localized: "Downloading...")
+            case .cancelling: String(localized: "Canceling…")
+            case .ready: String(localized: "Continue")
+            case .failed: String(localized: "Try again")
             }
         }
 
         var isEngineDownloadRunning: Bool {
-            if case .running(let stage) = engineDownloadState {
-                return stage != "Ready"
-            }
-            return false
-        }
-
-        var isEngineDownloadFailed: Bool {
-            if case .failed = engineDownloadState {
-                return true
-            }
-            return false
-        }
-
-        var engineDownloadDetailText: String {
             switch engineDownloadState {
-            case .idle:
-                return String(localized: "One click gets you ready.")
-            case .running(let stage):
-                return stage
-            case .ready:
-                return String(localized: "You're set.")
-            case .failed(let message):
-                return message
+            case .running, .cancelling: true
+            default: false
             }
         }
+        var canContinueEngineDownload: Bool { engineDownloadState == .ready }
 
-        var engineDownloadProgress: Double {
+        var engineDownloadStageTitle: String {
             switch engineDownloadState {
-            case .idle:
-                return 0.0
-            case .running(_):
-                return engineDownloadFraction
-            case .ready:
-                return 1.0
-            case .failed(_):
-                return 0.0
-            }
-        }
-
-        var engineDownloadProgressLabel: String {
-            switch engineDownloadState {
-            case .idle:
-                return String(localized: "Ready to download")
-            case .running(let stage):
-                if stage == "Ready" {
-                    return String(localized: "Done")
-                }
-                let percentage = Int((engineDownloadFraction * 100).rounded())
-                let completedMB = Double(engineBytesCompleted) / 1_048_576.0
-                let totalMB = Double(engineBytesTotal) / 1_048_576.0
-
-                if engineBytesTotal > 0 {
-                    return String(
-                        format: String(localized: "Downloading %d%% (%.1f MB / %.1f MB)"), percentage, completedMB,
-                        totalMB)
-                } else if engineBytesCompleted > 0 {
-                    return String(format: String(localized: "Downloading (%.1f MB)"), completedMB)
-                } else {
-                    return percentage > 0
-                        ? String(localized: "Downloading \(percentage)%") : String(localized: "Downloading")
-                }
-            case .ready:
-                return String(localized: "Done")
-            case .failed(_):
-                return String(localized: "Try again")
-            }
-        }
-
-        var engineDownloadStatusTitle: String {
-            switch engineDownloadState {
-            case .idle:
-                return String(localized: "Get ready")
-            case .running(let stage):
-                if stage == "Ready" {
-                    return String(localized: "Ready")
-                }
-                return String(localized: "Downloading")
-            case .ready:
-                return String(localized: "Ready")
-            case .failed(_):
-                return String(localized: "Failed")
-            }
-        }
-
-        var canContinueEngineDownload: Bool {
-            switch engineDownloadState {
-            case .ready:
-                return true
-            case .running(let stage):
-                return stage == "Ready"
+            case .running(let progress):
+                progress?.title
+                    ?? (transcriptionEngine == .fluidAudio
+                        ? String(localized: "Downloading Parakeet V3…")
+                        : String(localized: "Downloading speech decoder…"))
+            case .cancelling:
+                String(localized: "Canceling preparation…")
             default:
-                return false
+                ""
             }
+        }
+
+        var engineDownloadProgress: FunASRNanoInstallationProgress? {
+            if case .running(let progress) = engineDownloadState { return progress }
+            return nil
         }
 
         func requestAutoPasteAccess() {
@@ -274,70 +199,73 @@
                 primary: transcriptionPrimaryLanguage,
                 secondary: transcriptionSecondaryLanguage
             )
-            // Reset download state when routing changes if we are still on the language step
-            if coordinator.onboardingStep == .language {
+            if engineDownloadTask != nil {
+                cancelEngineDownload()
+            } else if coordinator.onboardingStep == .language {
                 engineDownloadState = .idle
-                engineDownloadFraction = 0
             }
         }
 
-        func prepareTranscriptionEngineIfNeeded() async {
-            if case .ready = engineDownloadState {
-                return
-            }
+        func cancelEngineDownload() {
+            guard let engineDownloadTask else { return }
+            engineDownloadState = .cancelling
+            engineDownloadTask.cancel()
+        }
 
-            if case .running = engineDownloadState {
-                return
-            }
-
-            do {
-                engineDownloadFraction = 0
-
-                switch transcriptionEngine {
-                case .fluidAudio:
-                    if fluidAudioModelManager.isModelDownloaded() {
-                        engineDownloadFraction = 1
-                        engineDownloadState = .ready
-                        settingsStore.saveTranscriptionEngine(.fluidAudio)
-                        Task(priority: .userInitiated) {
-                            try? await LocalParakeetContextManager.shared.loadModel(version: .v3) { version in
-                                try await AsrModels.loadFromCache(configuration: nil, version: version)
+        private func prepareTranscriptionEngineIfNeeded() async {
+            guard engineDownloadTask == nil, engineDownloadState != .ready else { return }
+            let id = UUID()
+            let engine = transcriptionEngine
+            let nano = funASRNanoModelManager
+            let parakeet = fluidAudioModelManager
+            engineDownloadID = id
+            let task = Task { [weak self] in
+                defer {
+                    self?.engineDownloadID = nil
+                    self?.engineDownloadTask = nil
+                }
+                do {
+                    try Task.checkCancellation()
+                    switch engine {
+                    case .fluidAudio:
+                        if !parakeet.isModelDownloaded() { try await parakeet.downloadModel() }
+                    case .funASRNano:
+                        if !nano.isModelDownloaded() {
+                            try await nano.installDefaultModel { [weak self] progress in
+                                DispatchQueue.main.async { [weak self] in
+                                    guard let self, self.engineDownloadID == id,
+                                        case .running = self.engineDownloadState
+                                    else { return }
+                                    self.engineDownloadState = .running(progress)
+                                }
                             }
                         }
-                        return
                     }
-
-                    engineDownloadState = .running(stageText: String(localized: "Downloading Parakeet V3..."))
-                    try await fluidAudioModelManager.downloadModel()
-
-                    engineDownloadFraction = 1
-                    engineDownloadState = .ready
-                    settingsStore.saveTranscriptionEngine(.fluidAudio)
-
-                    Task(priority: .userInitiated) {
-                        try? await LocalParakeetContextManager.shared.loadModel(version: .v3) { version in
-                            try await AsrModels.loadFromCache(configuration: nil, version: version)
+                    try Task.checkCancellation()
+                    self?.engineDownloadState = .ready
+                    switch engine {
+                    case .fluidAudio:
+                        self?.settingsStore.saveTranscriptionEngine(.fluidAudio)
+                        Task(priority: .userInitiated) {
+                            try? await LocalParakeetContextManager.shared.loadModel(version: .v3) { version in
+                                try await FluidAudioModelManager.loadModel(version: version)
+                            }
                         }
+                    case .funASRNano:
+                        self?.settingsStore.saveTranscriptionEngine(.funASRNano)
                     }
-
-                case .funASRNano:
-                    if funASRNanoModelManager.isModelDownloaded() {
-                        engineDownloadFraction = 1
-                        engineDownloadState = .ready
-                        settingsStore.saveTranscriptionEngine(.funASRNano)
-                        return
-                    }
-
-                    engineDownloadState = .running(stageText: String(localized: "Downloading Fun-ASR Nano..."))
-                    try await funASRNanoModelManager.installDefaultModel()
-
-                    engineDownloadFraction = 1
-                    engineDownloadState = .ready
-                    settingsStore.saveTranscriptionEngine(.funASRNano)
+                } catch {
+                    self?.engineDownloadState =
+                        Task.isCancelled || error is CancellationError
+                        ? .idle : .failed(error.localizedDescription)
                 }
-            } catch {
-                engineDownloadFraction = 0
-                engineDownloadState = .failed(error.localizedDescription)
+            }
+            engineDownloadTask = task
+            engineDownloadState = .running(nil)
+            await withTaskCancellationHandler {
+                await task.value
+            } onCancel: {
+                task.cancel()
             }
         }
 

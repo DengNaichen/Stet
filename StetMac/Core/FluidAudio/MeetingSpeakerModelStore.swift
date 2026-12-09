@@ -105,7 +105,8 @@
                     "https://huggingface.co/FluidInference/diar-streaming-sortformer-coreml/resolve/\(revision)/\(bundle)/\(file.path)"
             )!
             _ = try await ModelFileDownloader.shared.file(
-                ModelFileRequest(official: official, size: file.size), at: destination, progress: progress)
+                ModelFileRequest(official: official, size: file.size), at: destination
+            ) { progress($0.fraction ?? 0) }
         }
 
         enum ModelError: LocalizedError {

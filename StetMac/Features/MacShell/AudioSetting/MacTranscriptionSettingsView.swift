@@ -59,7 +59,10 @@
                     isDownloading: viewModel.isFunASRNanoDownloading,
                     errorMessage: viewModel.funASRNanoErrorMessage,
                     onDownload: { viewModel.downloadFunASRNanoModel() },
-                    onReveal: { viewModel.openFunASRNanoFolder() }
+                    onReveal: { viewModel.openFunASRNanoFolder() },
+                    progress: viewModel.funASRNanoProgress,
+                    isCancelling: viewModel.isFunASRNanoCancelling,
+                    onCancel: { viewModel.cancelFunASRNanoDownload() }
                 )
 
                 ANEModelSettingsRow(viewModel: aneModelSettings)
@@ -132,6 +135,9 @@
             let errorMessage: String?
             let onDownload: () -> Void
             let onReveal: () -> Void
+            var progress: FunASRNanoInstallationProgress?
+            var isCancelling = false
+            var onCancel: (() -> Void)?
 
             var body: some View {
                 VStack(alignment: .leading, spacing: 6) {
@@ -141,7 +147,11 @@
                                 .font(MacUI.LinearTypography.rowTitle)
                                 .foregroundStyle(MacUI.Foreground.primary)
                             Group {
-                                if isDownloaded {
+                                if isCancelling {
+                                    Text("Canceling preparation…")
+                                } else if let progress {
+                                    Text(progress.title)
+                                } else if isDownloaded {
                                     Text("Downloaded")
                                 } else {
                                     Text("Available")
@@ -153,7 +163,7 @@
 
                         Spacer()
 
-                        if isDownloading {
+                        if isDownloading, progress == nil {
                             ProgressView()
                                 .controlSize(.small)
                         }
@@ -167,12 +177,26 @@
                             .help("Reveal in Finder")
                             .accessibilityLabel("Reveal in Finder")
 
-                            let downloadTitle: LocalizedStringKey = isDownloaded ? "Downloaded" : "Download"
-                            Button(downloadTitle) {
-                                onDownload()
+                            if isDownloading, let onCancel {
+                                Button("Cancel", action: onCancel)
+                                    .buttonStyle(.bordered)
+                                    .disabled(isCancelling)
+                            } else {
+                                let downloadTitle: LocalizedStringKey = isDownloaded ? "Downloaded" : "Download"
+                                Button(downloadTitle, action: onDownload)
+                                    .buttonStyle(.bordered)
+                                    .disabled(isDownloaded || isDownloading)
                             }
-                            .buttonStyle(.bordered)
-                            .disabled(isDownloaded || isDownloading)
+                        }
+                    }
+
+                    if let progress {
+                        ProgressView(value: progress.fraction)
+                        if let label = progress.byteLabel {
+                            Text(verbatim: label)
+                                .font(MacUI.LinearTypography.rowSubtitle)
+                                .foregroundStyle(MacUI.Foreground.secondary)
+                                .monospacedDigit()
                         }
                     }
 

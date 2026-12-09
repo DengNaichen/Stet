@@ -27,6 +27,8 @@
 
         @Published private(set) var isFunASRNanoDownloaded = false
         @Published private(set) var isFunASRNanoDownloading = false
+        @Published private(set) var isFunASRNanoCancelling = false
+        @Published private(set) var funASRNanoProgress: FunASRNanoInstallationProgress?
         @Published private(set) var funASRNanoErrorMessage: String?
 
         @Published private(set) var appleSpeechAssetState: AppleSpeechAssetStatus = .unavailable
@@ -50,13 +52,16 @@
 
         private let fluidAudioModelManager: FluidAudioModelManager
         private let funASRNanoModelManager: FunASRNanoModelManager
+        private var funASRNanoDownloadTask: Task<Void, Never>?
+        private var funASRNanoDownloadID: UUID?
 
         init(
             deviceManager: AudioDeviceSelectionManager = .shared,
             microphoneTestService: MicrophoneTestService = DefaultMicrophoneTestService.shared,
             settingsStore: DictationSettingsStore = DictationSettingsStore(),
             speakerProfileStore: SpeakerProfileStore = .shared,
-            extractEnrollmentEmbedding: (@Sendable (URL) async throws -> SpeakerEnrollmentEmbedding)? = nil
+            extractEnrollmentEmbedding: (@Sendable (URL) async throws -> SpeakerEnrollmentEmbedding)? = nil,
+            funASRNanoModelManager: FunASRNanoModelManager = FunASRNanoModelManager()
         ) {
             let defaultEmbeddingService = SpeakerEnrollmentEmbeddingService()
             self.deviceManager = deviceManager
@@ -70,7 +75,7 @@
                     try await defaultEmbeddingService.extract(from: url)
                 }
             self.fluidAudioModelManager = FluidAudioModelManager()
-            self.funASRNanoModelManager = FunASRNanoModelManager()
+            self.funASRNanoModelManager = funASRNanoModelManager
         }
 
         func onAppear() {
@@ -215,19 +220,43 @@
 
         func downloadFunASRNanoModel() {
             guard !isFunASRNanoDownloading, !isFunASRNanoDownloaded else { return }
+            let id = UUID()
+            funASRNanoDownloadID = id
+            funASRNanoProgress = .companion(.languageModel, .init())
             isFunASRNanoDownloading = true
             funASRNanoErrorMessage = nil
 
-            Task { [funASRNanoModelManager] in
+            funASRNanoDownloadTask = Task { [weak self, funASRNanoModelManager] in
+                defer {
+                    self?.refreshFunASRNanoStatus()
+                    self?.funASRNanoDownloadID = nil
+                    self?.funASRNanoDownloadTask = nil
+                    self?.funASRNanoProgress = nil
+                    self?.isFunASRNanoDownloading = false
+                    self?.isFunASRNanoCancelling = false
+                }
                 do {
-                    try await funASRNanoModelManager.installDefaultModel()
-                    self.refreshFunASRNanoStatus()
-                    self.isFunASRNanoDownloading = false
+                    try await funASRNanoModelManager.installDefaultModel { [weak self] progress in
+                        DispatchQueue.main.async { [weak self] in
+                            guard let self, self.funASRNanoDownloadID == id, !self.isFunASRNanoCancelling else {
+                                return
+                            }
+                            self.funASRNanoProgress = progress
+                        }
+                    }
                 } catch {
-                    self.funASRNanoErrorMessage = error.localizedDescription
-                    self.isFunASRNanoDownloading = false
+                    if !Task.isCancelled, !(error is CancellationError) {
+                        self?.funASRNanoErrorMessage = error.localizedDescription
+                    }
                 }
             }
+        }
+
+        func cancelFunASRNanoDownload() {
+            guard let funASRNanoDownloadTask else { return }
+            isFunASRNanoCancelling = true
+            funASRNanoProgress = nil
+            funASRNanoDownloadTask.cancel()
         }
 
         func downloadAppleSpeechModel() {

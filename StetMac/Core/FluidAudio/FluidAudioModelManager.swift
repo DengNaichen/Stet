@@ -12,20 +12,49 @@ struct FluidAudioModelManager: Sendable {
 
     nonisolated init() {}
 
-    nonisolated static func configureDownloadRegistry() {
-        if ModelDownloadMirror.prefersChinaMirrors() {
-            ModelRegistry.baseURL = "https://\(ModelDownloadMirror.huggingFaceChinaOrigin)"
-        }
-    }
-
     nonisolated func isModelDownloaded() -> Bool {
         let cacheDirectory = AsrModels.defaultCacheDirectory(for: Self.version)
         return AsrModels.modelsExist(at: cacheDirectory, version: Self.version)
     }
 
     func downloadModel() async throws {
-        Self.configureDownloadRegistry()
-        _ = try await AsrModels.downloadAndLoad(version: Self.version)
+        _ = try await Self.withRegistryFallback {
+            try await AsrModels.downloadAndLoad(version: Self.version)
+        }
+    }
+
+    nonisolated static func loadModel(version: AsrModelVersion) async throws -> AsrModels {
+        try await withRegistryFallback {
+            try await AsrModels.loadFromCache(configuration: nil, version: version)
+        }
+    }
+
+    nonisolated static func withRegistryFallback<T: Sendable>(
+        prefersChina: Bool = ModelDownloadMirror.prefersChinaMirrors(),
+        operation: @Sendable () async throws -> T
+    ) async throws -> T {
+        // FluidAudio's loaders may redownload a corrupt cache, and the registry
+        // is process-wide. Hold the lock across every Stet loader that uses it.
+        try await ModelDownloadLock.withLock(key: "fluidaudio-registry", cache: ModelFileTransport.defaultCache) {
+            let original = ModelRegistry.baseURL
+            let mirror = "https://\(ModelDownloadMirror.huggingFaceChinaOrigin)"
+            let official = "https://\(ModelDownloadMirror.huggingFaceOrigin)"
+            let primary = prefersChina ? mirror : original
+            defer { ModelRegistry.baseURL = original }
+            ModelRegistry.baseURL = primary
+            do {
+                let result = try await operation()
+                try Task.checkCancellation()
+                return result
+            } catch {
+                try Task.checkCancellation()
+                if error is CancellationError { throw error }
+                ModelRegistry.baseURL = primary == mirror ? official : mirror
+                let result = try await operation()
+                try Task.checkCancellation()
+                return result
+            }
+        }
     }
 
     nonisolated func cacheDirectoryURL() -> URL {

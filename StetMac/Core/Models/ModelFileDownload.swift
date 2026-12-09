@@ -28,6 +28,20 @@ nonisolated struct ModelFileRequest: Hashable, Sendable {
     }
 }
 
+nonisolated struct ModelFileProgress: Equatable, Sendable {
+    let completed: Int64
+    let total: Int64?
+
+    init(completed: Int64 = 0, total: Int64? = nil) {
+        self.completed = max(0, completed)
+        self.total = total.flatMap { $0 > 0 ? $0 : nil }
+    }
+
+    var fraction: Double? {
+        total.map { min(1, Double(completed) / Double($0)) }
+    }
+}
+
 nonisolated enum ModelFileDownloadError: Error, LocalizedError {
     case missingLocalFile(URL)
     case invalidFile(URL)
@@ -48,7 +62,7 @@ nonisolated enum ModelFileDownloadError: Error, LocalizedError {
 
 /// One app-wide boundary for file reuse, transfers, coalescing and atomic installation.
 actor ModelFileDownloader {
-    typealias ProgressHandler = @Sendable (Double) -> Void
+    typealias ProgressHandler = @Sendable (ModelFileProgress) -> Void
     typealias Transfer = @Sendable (URL, URL, @escaping ProgressHandler) async throws -> Void
     static let shared = ModelFileDownloader()
 
@@ -61,18 +75,19 @@ actor ModelFileDownloader {
         let request: ModelFileRequest
         let task: Task<Void, Never>
         var waiters: [UUID: Waiter]
+        var progress: ModelFileProgress
     }
     private var jobs: [URL: Job] = [:]
-    private let transfer: Transfer
+    private let transport: ModelFileTransport
+    private let transfer: Transfer?
     private nonisolated let cache: URL
 
-    init(cache: URL = ModelFileTransport.defaultCache, transfer: Transfer? = nil) {
+    init(
+        cache: URL = ModelFileTransport.defaultCache, stallTimeout: Duration = .seconds(18), transfer: Transfer? = nil
+    ) {
         self.cache = cache
-        let transport = ModelFileTransport(cache: cache)
-        self.transfer =
-            transfer ?? { url, destination, progress in
-                try await transport.download(url, to: destination, progress: progress)
-            }
+        self.transport = ModelFileTransport(cache: cache, stallTimeout: stallTimeout)
+        self.transfer = transfer
     }
 
     nonisolated func isAvailable(_ request: ModelFileRequest, at destination: URL) -> Bool {
@@ -89,7 +104,7 @@ actor ModelFileDownloader {
             guard Self.isValid(destination, request: request, cache: cache) else {
                 throw ModelFileDownloadError.missingLocalFile(destination)
             }
-            progress(1)
+            progress(Self.completedProgress(at: destination))
             return destination
         }
         // A canceled last subscriber stops the transfer. A new subscriber waits for
@@ -102,56 +117,68 @@ actor ModelFileDownloader {
             throw ModelFileDownloadError.conflictingRequest(destination)
         }
         let waiterID = UUID()
-        return try await withTaskCancellationHandler {
+        let installed: URL = try await withTaskCancellationHandler {
             try Task.checkCancellation()
             return try await withCheckedThrowingContinuation { continuation in
                 let waiter = Waiter(continuation: continuation, progress: progress)
-                progress(0)
-                if jobs[destination] != nil {
+                let initial = ModelFileProgress(total: request.size)
+                if let latest = jobs[destination]?.progress {
+                    progress(latest)
                     jobs[destination]?.waiters[waiterID] = waiter
                     return
                 }
+                progress(initial)
                 let jobID = UUID()
                 let transfer = self.transfer
-                let cache = self.cache
+                let transport = self.transport
                 let task = Task.detached(priority: .utility) {
-                    let result: Result<URL, any Error>
-                    do {
-                        let url = try await Self.install(request, at: destination, cache: cache, transfer: transfer) {
-                            value in
-                            Task { await self.broadcast(value, at: destination, jobID: jobID) }
-                        }
-                        result = .success(url)
-                    } catch {
-                        result = .failure(error)
+                    let (updates, continuation) = AsyncStream<ModelFileProgress>.makeStream(
+                        bufferingPolicy: .bufferingNewest(1))
+                    async let result = Self.install(
+                        request, at: destination, transport: transport, transfer: transfer, updates: continuation)
+                    for await value in updates {
+                        await self.broadcast(value, at: destination, jobID: jobID)
                     }
                     await self.finish(result, at: destination, jobID: jobID)
                 }
-                jobs[destination] = Job(id: jobID, request: request, task: task, waiters: [waiterID: waiter])
+                jobs[destination] = Job(
+                    id: jobID, request: request, task: task, waiters: [waiterID: waiter], progress: initial)
             }
         } onCancel: {
             Task { await self.cancel(waiterID, at: destination) }
         }
+        try Task.checkCancellation()
+        return installed
     }
 
-    private func cancel(_ waiterID: UUID, at destination: URL) {
+    private func cancel(_ waiterID: UUID, at destination: URL) async {
         guard let waiter = jobs[destination]?.waiters.removeValue(forKey: waiterID) else { return }
+        if let job = jobs[destination], job.waiters.isEmpty {
+            job.task.cancel()
+            await job.task.value
+        }
         waiter.continuation.resume(throwing: CancellationError())
-        if jobs[destination]?.waiters.isEmpty == true { jobs[destination]?.task.cancel() }
     }
 
-    private func broadcast(_ value: Double, at destination: URL, jobID: UUID) {
+    private func broadcast(_ value: ModelFileProgress, at destination: URL, jobID: UUID) {
         guard let job = jobs[destination], job.id == jobID else { return }
-        for waiter in job.waiters.values { waiter.progress(max(0, min(1, value))) }
+        jobs[destination]?.progress = value
+        for waiter in job.waiters.values { waiter.progress(value) }
     }
 
     private func finish(_ result: Result<URL, any Error>, at destination: URL, jobID: UUID) {
         guard let job = jobs[destination], job.id == jobID else { return }
         jobs[destination] = nil
+        let completed = (try? result.get()).map(Self.completedProgress)
         for waiter in job.waiters.values {
-            if case .success = result { waiter.progress(1) }
+            if let completed { waiter.progress(completed) }
             waiter.continuation.resume(with: result)
         }
+    }
+
+    private nonisolated static func completedProgress(at url: URL) -> ModelFileProgress {
+        let size = (try? URL(fileURLWithPath: url.path).resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        return ModelFileProgress(completed: Int64(size), total: Int64(size))
     }
 
     private nonisolated struct Receipt: Codable {
@@ -200,39 +227,60 @@ actor ModelFileDownloader {
     }
 
     private nonisolated static func install(
-        _ request: ModelFileRequest, at destination: URL, cache: URL, transfer: Transfer,
-        progress: @escaping ProgressHandler
-    ) async throws -> URL {
-        try await ModelDownloadLock.withLock(key: "destination:\(destination.path)", cache: cache) {
-            try await installLocked(request, at: destination, cache: cache, transfer: transfer, progress: progress)
+        _ request: ModelFileRequest, at destination: URL, transport: ModelFileTransport, transfer: Transfer?,
+        updates: AsyncStream<ModelFileProgress>.Continuation
+    ) async -> Result<URL, any Error> {
+        defer { updates.finish() }
+        do {
+            let installed = try await ModelDownloadLock.withLock(
+                key: "destination:\(destination.path)", cache: transport.cache
+            ) {
+                try await installLocked(request, at: destination, transport: transport, transfer: transfer) {
+                    updates.yield($0)
+                }
+            }
+            return .success(installed)
+        } catch {
+            return .failure(error)
         }
     }
 
     private nonisolated static func installLocked(
-        _ request: ModelFileRequest, at destination: URL, cache: URL, transfer: Transfer,
+        _ request: ModelFileRequest, at destination: URL, transport: ModelFileTransport, transfer: Transfer?,
         progress: @escaping ProgressHandler
     ) async throws -> URL {
         let manager = FileManager.default
+        let cache = transport.cache
         if isValid(destination, request: request, cache: cache) { return destination }
         guard !request.sources.isEmpty else { throw ModelFileDownloadError.noSources }
         try manager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let sources = transfer == nil ? await transport.orderedSources(request.sources) : request.sources
+        let download: Transfer =
+            transfer ?? { url, staging, progress in
+                try await transport.download(url, to: staging, progress: progress)
+            }
         var lastError: any Error = ModelFileDownloadError.noSources
-        for source in request.sources {
+        for (index, source) in sources.enumerated() {
             let staging = destination.deletingLastPathComponent().appendingPathComponent(
                 ".download-\(UUID().uuidString)")
             defer { try? manager.removeItem(at: staging) }
             do {
                 try Task.checkCancellation()
-                let hubDirectory = cache.appendingPathComponent("hub/\(digest(source.absoluteString))")
+                let hubDirectory = transport.hubDirectory(for: source)
                 let hadHubCache = manager.fileExists(atPath: hubDirectory.path)
-                try await transfer(source, staging, progress)
+                let report: ProgressHandler = {
+                    progress(ModelFileProgress(completed: $0.completed, total: request.size ?? $0.total))
+                }
+                if index > 0 { report(ModelFileProgress()) }
+                try await download(source, staging, report)
                 try Task.checkCancellation()
                 if !isValid(staging, request: request, cache: cache), hadHubCache {
                     // Retry once after evicting a corrupt SDK cache entry, before
                     // falling back to another source. Completed models are untouched.
                     try? manager.removeItem(at: hubDirectory)
                     try? manager.removeItem(at: staging)
-                    try await transfer(source, staging, progress)
+                    report(ModelFileProgress())
+                    try await download(source, staging, report)
                     try Task.checkCancellation()
                 }
                 guard isValid(staging, request: request, cache: cache) else {
@@ -251,6 +299,7 @@ actor ModelFileDownloader {
                         source: request.sources.first(where: { $0.host == "huggingface.co" }) ?? request.sources.first,
                         size: Int64(size))
                 ).write(to: receipt, options: .atomic)
+                if transfer == nil { await transport.recordSuccess(source, among: request.sources) }
                 return destination
             } catch {
                 try Task.checkCancellation()

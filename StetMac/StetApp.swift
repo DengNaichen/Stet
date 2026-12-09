@@ -67,7 +67,6 @@ struct StetApp: App {
             let appUpdateManager = AppUpdateManager()
             _appUpdateManager = StateObject(wrappedValue: appUpdateManager)
             _appUpdateViewModel = State(initialValue: MacAppUpdateViewModel(coordinator: appUpdateManager))
-            FluidAudioModelManager.configureDownloadRegistry()
             RetiredLocalWhisperCleanup.removeInstalledAssets()
             let compatibilityStore = AppCompatibilityStore.live()
             let rewriteModelCatalogStore = RewriteModelCatalogStore.shared
