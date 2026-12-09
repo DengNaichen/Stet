@@ -227,7 +227,8 @@
             into application: NSRunningApplication?,
             learnCorrections: Bool
         ) async -> TextInjectionOutcome {
-            stopCorrectionLearning()
+            pasteLearningID = UUID()
+            correctionLearning?.stop(trigger: "nextPaste")
             let learningID = pasteLearningID
             let outcome = await performPasteClipboard(
                 into: application,
@@ -235,14 +236,17 @@
                 activateApplication: { application in
                     _ = application.activate()
                 },
+                prepareLearning: { [weak self] in
+                    guard let self, learnCorrections, self.pasteLearningID == learningID,
+                        let text = self.pasteboard.string(forType: .string)
+                    else { return }
+                    self.correctionLearning?.prepare(inserted: text, application: application)
+                },
                 snapshotProvider: { [weak self] in
                     self?.focusedElementSnapshot()
                 },
                 simulatePasteCommand: { [weak self] in
                     guard let self, self.pasteLearningID == learningID else { return false }
-                    if learnCorrections, let text = self.pasteboard.string(forType: .string) {
-                        self.correctionLearning?.prepare(inserted: text, application: application)
-                    }
                     let posted = self.simulateCommandKey(KeyCode.paste)
                     if learnCorrections {
                         if posted {
@@ -269,10 +273,13 @@
         }
 
         func selectedText() async -> String? {
-            if let axSelected = selectedTextFromAXFocusedElement(),
-                !axSelected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            {
-                return axSelected
+            if accessState.hasAccessibilityAccess, let field = focusedAXElement() {
+                guard CorrectionAX().permitsContent(field) else { return nil }
+                if let selected = selectedText(from: field),
+                    !selected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                {
+                    return selected
+                }
             }
 
             guard accessState.canSimulateInput else { return nil }
@@ -324,8 +331,7 @@
             return .replaced
         }
 
-        private func selectedTextFromAXFocusedElement() -> String? {
-            guard accessState.hasAccessibilityAccess, let focusedElement = focusedAXElement() else { return nil }
+        private func selectedText(from focusedElement: AXUIElement) -> String? {
             var selectedTextRef: CFTypeRef?
             let selectedStatus = AXUIElementCopyAttributeValue(
                 focusedElement,
@@ -417,6 +423,7 @@
             into application: NSRunningApplication?,
             accessState: TextInjectionAccessState,
             activateApplication: @MainActor (NSRunningApplication) -> Void,
+            prepareLearning: @MainActor () -> Void = {},
             snapshotProvider: @MainActor () -> FocusedElementSnapshot?,
             simulatePasteCommand: @MainActor () -> Bool,
             sleep: @escaping @Sendable (Duration) async -> Void,
@@ -458,12 +465,15 @@
                         "target=\(applicationSummary(application)) frontmostBefore=\(frontmostApplicationSummary()) delayMs=\(durationMilliseconds(activationDelay))"
                 )
                 activateApplication(application)
+                prepareLearning()
                 await sleep(activationDelay)
                 emitTextInjectionTrace(
                     traceID,
                     stage: "activate_target_settled",
                     details: "frontmostAfter=\(frontmostApplicationSummary())"
                 )
+            } else {
+                prepareLearning()
             }
 
             await sleep(prePasteDelay)
@@ -649,16 +659,21 @@
 
         private func focusedElementSnapshot() -> FocusedElementSnapshot? {
             guard accessState.hasAccessibilityAccess,
-                let focusedElement = focusedAXElement()
+                let focusedElement = focusedAXElement(), CorrectionAX().permitsContent(focusedElement)
             else {
                 return nil
             }
 
+            let terminal = MacCorrectionReader.isTerminal(NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
             return FocusedElementSnapshot(
-                value: stringAttribute(kAXValueAttribute as CFString, from: focusedElement),
-                selectedText: stringAttribute(
-                    kAXSelectedTextAttribute as CFString, from: focusedElement),
-                selectionRange: selectedRange(from: focusedElement),
+                value: terminal
+                    ? CorrectionAX().text(focusedElement, terminal: true)
+                    : stringAttribute(kAXValueAttribute as CFString, from: focusedElement),
+                selectedText: terminal
+                    ? nil
+                    : stringAttribute(
+                        kAXSelectedTextAttribute as CFString, from: focusedElement),
+                selectionRange: terminal ? nil : selectedRange(from: focusedElement),
                 numberOfCharacters: numberOfCharacters(from: focusedElement),
                 role: stringAttribute(kAXRoleAttribute as CFString, from: focusedElement),
                 isEditable: boolAttribute("AXEditable" as CFString, from: focusedElement)
@@ -666,26 +681,10 @@
         }
 
         private func focusedAXElement() -> AXUIElement? {
-            let systemWide = AXUIElementCreateSystemWide()
-            // Bound IPC to an unresponsive target; do not inherit the multi-second default.
-            AXUIElementSetMessagingTimeout(systemWide, 0.1)
-            var focusedElementRef: CFTypeRef?
-            let status = AXUIElementCopyAttributeValue(
-                systemWide,
-                kAXFocusedUIElementAttribute as CFString,
-                &focusedElementRef
-            )
-
-            guard status == .success,
-                let focusedElementRef,
-                CFGetTypeID(focusedElementRef) == AXUIElementGetTypeID()
-            else {
-                return nil
-            }
-
-            let focusedElement = unsafeBitCast(focusedElementRef, to: AXUIElement.self)
-            AXUIElementSetMessagingTimeout(focusedElement, 0.1)
-            return focusedElement
+            guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return nil }
+            let app = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(app, 0.08)
+            return CorrectionAX().focused(pid: pid, app: app, traverseWindow: false)
         }
 
         private func stringAttribute(_ attribute: CFString, from element: AXUIElement) -> String? {
