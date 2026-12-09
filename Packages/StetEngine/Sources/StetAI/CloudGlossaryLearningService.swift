@@ -50,7 +50,7 @@ public struct CloudGlossaryLearningService: GlossaryLearningService {
 
     public func extractTerms(from pair: CorrectionEditPair) async throws -> [String] {
         let start = ProcessInfo.processInfo.systemUptime
-        Self.logger.info(
+        Self.logger.notice(
             "GlossaryLearning request provider=\(configuration.provider.rawValue, privacy: .public) model=\(configuration.model, privacy: .public) thinkingLevel=\(configuration.thinkingLevel?.rawValue ?? "none", privacy: .public) originalChars=\(pair.original.count, privacy: .public) editedChars=\(pair.edited.count, privacy: .public)"
         )
 
@@ -64,7 +64,7 @@ public struct CloudGlossaryLearningService: GlossaryLearningService {
             case .anthropic(let apiKey):
                 rawOutput = try await extractFromAnthropic(apiKey: apiKey, pair: pair)
             case .appleIntelligence:
-                Self.logger.info(
+                Self.logger.notice(
                     "GlossaryLearning skipped reason=appleIntelligenceHandledSeparately"
                 )
                 return []
@@ -72,14 +72,14 @@ public struct CloudGlossaryLearningService: GlossaryLearningService {
 
             let evaluation = try GlossaryLearningOutputDecoder.decodeEvaluation(from: rawOutput, pair: pair)
             let durationMs = Int(((ProcessInfo.processInfo.systemUptime - start) * 1000).rounded())
-            Self.logger.info(
+            Self.logger.notice(
                 "GlossaryLearning response provider=\(configuration.provider.rawValue, privacy: .public) model=\(configuration.model, privacy: .public) durationMs=\(durationMs, privacy: .public) decision=\(evaluation.decision.rawValue, privacy: .public) candidates=\(evaluation.candidateCount, privacy: .public) accepted=\(evaluation.acceptedTerms.count, privacy: .public) reason=\(evaluation.reason, privacy: .private)"
             )
             return evaluation.acceptedTerms
         } catch {
             let durationMs = Int(((ProcessInfo.processInfo.systemUptime - start) * 1000).rounded())
             Self.logger.warning(
-                "GlossaryLearning failed provider=\(configuration.provider.rawValue, privacy: .public) model=\(configuration.model, privacy: .public) durationMs=\(durationMs, privacy: .public) error=\(error.localizedDescription, privacy: .public)"
+                "GlossaryLearning failed provider=\(configuration.provider.rawValue, privacy: .public) model=\(configuration.model, privacy: .public) durationMs=\(durationMs, privacy: .public) error=\(error.localizedDescription, privacy: .private)"
             )
             throw error
         }
