@@ -450,10 +450,13 @@
             let activeWindowKeys = Set(points.suffix(summary.period.dayCount).map(\.id))
 
             return VStack(alignment: .leading, spacing: 8) {
-                if let activePoint {
-                    hoveredDayReadout(for: activePoint)
-                        .frame(height: 14, alignment: .leading)
+                ZStack(alignment: .leading) {
+                    if let activePoint {
+                        hoveredDayReadout(for: activePoint)
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: 14)
 
                 HStack(alignment: .bottom, spacing: 5) {
                     ForEach(Array(points.enumerated()), id: \.element.id) { index, point in
@@ -501,7 +504,7 @@
                                 )
                             }
 
-                            Text(verbatim: dayLabel(for: point, index: index, total: points.count))
+                            Text(verbatim: dayLabel(for: point, index: index))
                                 .font(.system(size: 9.5, weight: point.isToday ? .semibold : .regular))
                                 .monospacedDigit()
                                 .foregroundStyle(
@@ -548,10 +551,10 @@
                 .lineLimit(1)
         }
 
-        private func dayLabel(for point: APIUsageDailyPoint, index: Int, total: Int) -> String {
+        private func dayLabel(for point: APIUsageDailyPoint, index: Int) -> String {
             if point.isToday { return "Today" }
             let day = Calendar.current.component(.day, from: point.date)
-            if index == 0 || index == total / 2 || day == 1 {
+            if index == 0 || day == 1 {
                 return point.date.formatted(.dateTime.month(.abbreviated).day())
             }
             return "\(day)"
