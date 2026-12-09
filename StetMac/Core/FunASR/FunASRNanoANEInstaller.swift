@@ -68,10 +68,9 @@ actor FunASRNanoANEInstaller: ANEModelInstalling {
         self.prepare = prepare
         self.whenIdle = whenIdle
         self.onReady = onReady
-        localDownloader = ModelFileDownloader(cache: cache) { source, destination, progress in
+        localDownloader = ModelFileDownloader(cache: cache) { source, destination, _ in
             guard source.isFileURL else { throw ANEModelInstallError.invalidPackage }
             try FileManager.default.copyItem(at: source, to: destination)
-            progress(1)
         }
     }
 
@@ -99,11 +98,11 @@ actor FunASRNanoANEInstaller: ANEModelInstalling {
         try release.validate()
         try begin()
         defer { busy = false }
-        progress(.copying(0))
         let path = cache.appendingPathComponent("ane-manifests/\(release.manifestSHA256).json")
         _ = try await downloader.file(
             ModelFileRequest(official: release.manifestURL, size: release.manifestSize, sha256: release.manifestSHA256),
-            at: path)
+            at: path
+        ) { progress(.fetchingManifest($0)) }
         try await install(
             data: Data(contentsOf: path), source: release.manifestURL.deletingLastPathComponent(), local: false,
             progress: progress)
@@ -208,7 +207,7 @@ actor FunASRNanoANEInstaller: ANEModelInstalling {
         let working = directory.appendingPathComponent(".ane-install/\(hash)", isDirectory: true)
         let package = working.appendingPathComponent(manifest.packageDirectory, isDirectory: true)
         let sourcePackage = source.appendingPathComponent(manifest.packageDirectory, isDirectory: true)
-        let total = Double(manifest.files.reduce(Int64(0)) { $0 + $1.size })
+        let total = manifest.files.reduce(Int64(0)) { $0 + $1.size }
         var completed: Int64 = 0
         for file in manifest.files {
             try Task.checkCancellation()
@@ -218,11 +217,11 @@ actor FunASRNanoANEInstaller: ANEModelInstalling {
                 local
                 ? ModelFileRequest(sources: [origin], size: file.size, sha256: file.sha256)
                 : ModelFileRequest(official: origin, size: file.size, sha256: file.sha256)
-            let base = Double(completed)
+            let base = completed
             _ = try await (local ? localDownloader : downloader).file(
                 request, at: package.appendingPathComponent(file.path)
-            ) { fraction in
-                progress(.copying((base + fraction * Double(file.size)) / total))
+            ) { update in
+                progress(.copying(.init(completed: base + min(update.completed, file.size), total: total)))
             }
             completed += file.size
         }

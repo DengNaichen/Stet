@@ -48,9 +48,9 @@ nonisolated enum AudioSignalAnalyzer {
 
             configuredThreshold = threshold
             let task = Task {
-                try await VadManager(
-                    config: VadConfig(defaultThreshold: threshold)
-                )
+                try await FluidAudioModelManager.withRegistryFallback {
+                    try await VadManager(config: VadConfig(defaultThreshold: threshold))
+                }
             }
             managerTask = task
 

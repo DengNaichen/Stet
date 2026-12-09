@@ -151,9 +151,10 @@ struct FunASRNanoANEInstallerTests {
             directoryProvider: { fixture.models }, release: release, downloader: downloader,
             cache: fixture.root.appendingPathComponent("cache"), validateCompanions: fixture.validateCompanions,
             compile: fixture.compile,
-            prepare: { _, _ in
+            prepare: { _, progress in
                 #expect(try fixture.manager.resolvedModelFiles().encoder == fixture.compiled)
                 if failPreparation { throw ANEModelInstallError.invalidModel }
+                progress(.preparing(4, 4))
             },
             whenIdle: { action in
                 try action(); return true
@@ -173,7 +174,14 @@ struct FunASRNanoANEInstallerTests {
             #expect(ANEModelReadiness.read(in: fixture.models)?.manifestHash == previous.manifestHash)
             return
         }
-        try await installer.updateEnabledRelease(in: fixture.models)
+        let (updates, continuation) = AsyncStream<ANEInstallationProgress>.makeStream()
+        try await installer.download { continuation.yield($0) }
+        continuation.finish()
+        var phases: [ANEInstallationProgress] = []
+        for await value in updates { phases.append(value) }
+        #expect(phases.contains(.fetchingManifest(.init(completed: Int64(data.count), total: Int64(data.count)))))
+        #expect(phases.contains(.copying(.init(completed: 7, total: 7))))
+        #expect(phases.suffix(3) == [.compiling, .preparing(4, 4), .ready])
         #expect(ANEModelReadiness.read(in: fixture.models)?.manifestHash == release.manifestSHA256)
         #expect(!FileManager.default.fileExists(atPath: fixture.compiled.path))
         try await installer.updateEnabledRelease(in: fixture.models)

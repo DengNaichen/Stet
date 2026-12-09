@@ -42,8 +42,8 @@ struct ANEModelSettingsRow: View {
                 }
             }
 
-            if case .copying(let fraction) = viewModel.phase {
-                ProgressView(value: fraction)
+            if case .copying(let bytes) = viewModel.phase {
+                ProgressView(value: bytes.fraction)
             }
 
             if viewModel.status.supported, !viewModel.status.ready {

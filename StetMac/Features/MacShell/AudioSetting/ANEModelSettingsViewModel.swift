@@ -20,7 +20,7 @@ final class ANEModelSettingsViewModel: ObservableObject {
     var statusText: String {
         if isCancelling { return String(localized: "Canceling preparation…") }
         switch phase {
-        case .copying: return String(localized: "Getting the acceleration model…")
+        case .fetchingManifest, .copying: return String(localized: "Getting the acceleration model…")
         case .compiling: return String(localized: "Preparing the model for this Mac…")
         case .waitingForIdle: return String(localized: "Waiting for the current transcription to finish…")
         case .preparing(let completed, let total):

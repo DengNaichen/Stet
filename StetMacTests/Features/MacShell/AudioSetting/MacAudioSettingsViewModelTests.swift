@@ -79,6 +79,31 @@
             #expect(defaults.string(forKey: MacPreferences.transcriptionEngine) == "funASRNano")
         }
 
+        @Test func nanoDownloadShowsProgressAndCanBeCancelled() async throws {
+            let root = TestSupport.temporaryDirectoryURL()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let downloader = ModelFileDownloader(cache: root.appendingPathComponent("cache")) { _, _, progress in
+                progress(.init(completed: 4_000_000, total: 8_000_000))
+                try await Task.sleep(for: .seconds(20))
+            }
+            let viewModel = MacAudioSettingsViewModel(
+                funASRNanoModelManager: FunASRNanoModelManager(
+                    modelsDirectoryProvider: { root }, downloader: downloader))
+            viewModel.downloadFunASRNanoModel()
+            defer { viewModel.cancelFunASRNanoDownload() }
+            try #require(await TestSupport.eventuallyAsync { await viewModel.funASRNanoProgress?.fraction == 0.5 })
+            #expect(viewModel.isFunASRNanoDownloading)
+            let byteLabel = String(format: String(localized: "%d%% (%.1f MB / %.1f MB)"), 50, 4.0, 8.0)
+            #expect(viewModel.funASRNanoProgress?.byteLabel == byteLabel)
+
+            viewModel.cancelFunASRNanoDownload()
+            #expect(viewModel.isFunASRNanoCancelling)
+            try #require(await TestSupport.eventuallyAsync { await !viewModel.isFunASRNanoDownloading })
+            #expect(!viewModel.isFunASRNanoDownloaded)
+            #expect(viewModel.funASRNanoProgress == nil)
+            #expect(viewModel.funASRNanoErrorMessage == nil)
+        }
+
         @Test func enrollsOwnerAndConsentedKnownSpeakerThenDeletesKnownProfile() async throws {
             let persistence = SettingsSpeakerProfilePersistence()
             let microphone = SettingsMicrophoneTestService(recordingCount: 6)

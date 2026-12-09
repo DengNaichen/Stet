@@ -95,7 +95,7 @@ struct ModelFileDownloaderTests {
         let (joined, joinedContinuation) = AsyncStream<Void>.makeStream()
         defer { joinedContinuation.finish() }
         let progress: ModelFileDownloader.ProgressHandler = { value in
-            if value == 0 { joinedContinuation.yield(()) }
+            if value.completed == 0 { joinedContinuation.yield(()) }
         }
         let a = Task { try await downloader.file(request, at: destination, progress: progress) }
         let b = Task { try await downloader.file(request, at: destination, progress: progress) }

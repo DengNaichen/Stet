@@ -101,7 +101,9 @@ nonisolated enum ANEModelInstallError: Error, LocalizedError {
 }
 
 nonisolated enum ANEInstallationProgress: Equatable, Sendable {
-    case copying(Double), compiling, waitingForIdle, preparing(Int, Int), ready, disabled
+    case fetchingManifest(ModelFileProgress)
+    case copying(ModelFileProgress)
+    case compiling, waitingForIdle, preparing(Int, Int), ready, disabled
 }
 
 nonisolated struct ANEModelReadiness: Codable, Sendable {

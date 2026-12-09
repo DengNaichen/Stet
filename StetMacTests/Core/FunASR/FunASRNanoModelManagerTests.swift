@@ -18,9 +18,13 @@
                 return url
             }
             let queue = FunASRDownloadQueue(stagedFiles: stagedFiles)
+            let downloader = ModelFileDownloader(cache: stagingDirectory.appendingPathComponent("cache")) {
+                url, destination, _ in
+                try await queue.moveNext(for: url, to: destination)
+            }
             let manager = FunASRNanoModelManager(
-                modelsDirectoryProvider: { modelsDirectory },
-                downloadProvider: { url in try await queue.next(for: url) }, prepareEncoder: Self.prepareFixture
+                modelsDirectoryProvider: { modelsDirectory }, downloader: downloader,
+                prepareEncoder: { directory, _ in try Self.prepareFixture(in: directory) }
             )
 
             try await manager.installDefaultModel()
@@ -42,7 +46,8 @@
             try FileManager.default.createDirectory(at: modelsDirectory, withIntermediateDirectories: true)
             let manager = FunASRNanoModelManager(
                 modelsDirectoryProvider: { modelsDirectory },
-                downloadProvider: { _ in throw TestError.expected }, prepareEncoder: Self.prepareFixture
+                downloader: ModelFileDownloader { _, _, _ in throw TestError.expected },
+                prepareEncoder: { directory, _ in try Self.prepareFixture(in: directory) }
             )
             let files = try manager.modelFiles()
             for file in [files.languageModel, files.voiceActivityDetector] {
@@ -81,26 +86,20 @@
 
         @Test func invalidHTTPResponseDoesNotInstallComponent() async throws {
             let modelsDirectory = TestSupport.temporaryDirectoryURL()
-            let stagedFile = TestSupport.temporaryFileURL("funasr-invalid-download", ext: "gguf")
-            try Data("invalid".utf8).write(to: stagedFile)
             let manager = FunASRNanoModelManager(
                 modelsDirectoryProvider: { modelsDirectory },
-                downloadProvider: { url in
-                    let response = HTTPURLResponse(
-                        url: url,
-                        statusCode: 503,
-                        httpVersion: nil,
-                        headerFields: nil
-                    )!
-                    return (stagedFile, response)
+                downloader: ModelFileDownloader(cache: modelsDirectory.appendingPathComponent("cache")) {
+                    url, staging, _ in
+                    try Data("invalid".utf8).write(to: staging)
+                    throw ModelFileDownloadError.invalidResponse(url, 503)
                 }
             )
 
-            await #expect(throws: FunASRNanoModelError.self) {
+            await #expect(throws: ModelFileDownloadError.self) {
                 try await manager.installDefaultModel()
             }
             #expect(!manager.isModelDownloaded())
-            #expect(!FileManager.default.fileExists(atPath: stagedFile.path))
+            #expect(manager.missingCompanionFiles(in: modelsDirectory).count == FunASRNanoModelAsset.allCases.count)
         }
     }
 
@@ -112,16 +111,10 @@
             self.stagedFiles = stagedFiles
         }
 
-        func next(for requestedURL: URL) throws -> (URL, URLResponse) {
+        func moveNext(for requestedURL: URL, to destination: URL) throws {
             requestedURLs.append(requestedURL)
             guard !stagedFiles.isEmpty else { throw TestError.expected }
-            let response = HTTPURLResponse(
-                url: requestedURL,
-                statusCode: 200,
-                httpVersion: nil,
-                headerFields: nil
-            )!
-            return (stagedFiles.removeFirst(), response)
+            try FileManager.default.moveItem(at: stagedFiles.removeFirst(), to: destination)
         }
     }
 #endif
