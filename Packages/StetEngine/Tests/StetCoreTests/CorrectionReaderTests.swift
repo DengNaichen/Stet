@@ -60,3 +60,40 @@ struct CorrectionReaderTests {
         #expect(reader.sample("$ herder\n$ unrelated", at: 2) == .finished)
     }
 }
+
+extension CorrectionReaderTests {
+    @Test func timeoutRechecksTerminalLandmarkAndRejectsTruncatedWraps() throws {
+        var reader = try #require(
+            CorrectionObservation(terminalBefore: "history\n$ ", inserted: "use herder", startedAt: 0))
+        #expect(reader.sample("history\n$ use herder", at: 0.2) == .waiting)
+        #expect(reader.sample("history\n$ use Herdr", at: 0.3) == .waiting)
+        var wrapped = reader
+        #expect(reader.sample("redrawn", at: 30.1) == .finished)
+        #expect(wrapped.finish(currentField: "history\n$ use H\nerdr", at: 0.4) == .finished)
+    }
+}
+
+extension CorrectionReaderTests {
+    @Test func selectionlessAnchorsSurviveUnrelatedDocumentUpdates() throws {
+        let left = String(repeating: "a", count: 80) + " input: "
+        let right = " footer " + String(repeating: "z", count: 80)
+        var reader = try #require(
+            CorrectionObservation(before: "v1" + left + right, selection: nil, inserted: "herder", startedAt: 0))
+        #expect(reader.sample("v2" + left + "herder" + right, at: 0.1) == .waiting)
+        #expect(
+            reader.finish(currentField: "v3" + left + "Herdr" + right + "updated", at: 0.3)
+                == .evaluate(.init(original: "herder", edited: "Herdr")))
+    }
+}
+
+extension CorrectionReaderTests {
+    @Test func paddedViewportCanSubmitAndShowAnotherPrompt() throws {
+        let padding = String(repeating: "\n", count: 80)
+        var reader = try #require(
+            CorrectionObservation(terminalBefore: "log\n$" + padding, inserted: "herder", startedAt: 0))
+        #expect(reader.sample("log\n$ herder" + padding, at: 0.1) == .waiting)
+        #expect(
+            reader.finish(currentField: "log\n$ Herdr\n$" + padding, triggeredByCompletionKey: true, at: 0.5)
+                == .evaluate(.init(original: "herder", edited: "Herdr")))
+    }
+}

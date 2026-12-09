@@ -25,6 +25,7 @@ public struct CorrectionObservation: Sendable {
     private enum Bookmark: Sendable {
         case field(prefix: String, suffix: String)
         case selectionless(before: String)
+        case located(SelectionlessCorrectionRegion)
         case terminalBaseline([String])
         case terminal(TerminalCorrectionRegion)
     }
@@ -52,7 +53,8 @@ public struct CorrectionObservation: Sendable {
 
     public init?(terminalBefore: String, inserted: String, startedAt: TimeInterval) {
         self.init(
-            bookmark: .terminalBaseline(TerminalCorrectionRegion.screen(terminalBefore)), inserted: inserted,
+            bookmark: .terminalBaseline(TerminalCorrectionRegion.screen(terminalBefore, keepEmptySlot: true)),
+            inserted: inserted,
             startedAt: startedAt)
     }
 
@@ -83,27 +85,12 @@ public struct CorrectionObservation: Sendable {
             else { return false }
             bookmark = .terminal(region)
             return true
-        case .terminal:
+        case .terminal, .located:
             return false
         case .selectionless(let before):
-            // A replacement may share its first/last letters with the selection.
-            // Find a complete occurrence explaining the change, including those letters.
-            let old = before as NSString
-            let new = field as NSString
-            guard !before.utf16.elementsEqual(field.utf16) else { return false }
-            let prefix = zip(before.utf16, field.utf16).prefix(while: ==).count
-            let suffix = zip(before.utf16.reversed(), field.utf16.reversed()).prefix(while: ==).count
-            let length = inserted.utf16.count
-            let lower = max(0, new.length - suffix - length)
-            let upper = min(new.length, prefix + length)
-            guard lower <= upper else { return false }
-            let search = NSRange(location: lower, length: upper - lower)
-            let hit = new.range(of: inserted, options: .literal, range: search)
-            guard hit.location != NSNotFound,
-                hit == new.range(of: inserted, options: [.literal, .backwards], range: search),
-                hit.location + new.length - NSMaxRange(hit) <= old.length
+            guard let local = SelectionlessCorrectionRegion.verify(before: before, after: field, inserted: inserted)
             else { return false }
-            bookmark = .field(prefix: new.substring(to: hit.location), suffix: new.substring(from: NSMaxRange(hit)))
+            bookmark = .located(local)
             return true
         }
     }
@@ -116,7 +103,7 @@ public struct CorrectionObservation: Sendable {
             return .finished
         }
         if time - startedAt > Self.observationWindow {
-            return finish(triggeredByCompletionKey: false, at: time)
+            return finish(currentField: field, triggeredByCompletionKey: false, at: time)
         }
         guard isTerminal || field.utf16.count <= 96_000 else {
             ended = true
@@ -175,30 +162,32 @@ public struct CorrectionObservation: Sendable {
             return .finished
         }
 
-        if let currentField, time - startedAt <= Self.observationWindow,
-            (isTerminal || currentField.utf16.count <= 96_000)
-        {
+        if let currentField, isTerminal || currentField.utf16.count <= 96_000 {
+            let inWindow = time - startedAt <= Self.observationWindow
             if !verified {
-                if verify(currentField) {
+                if inWindow && verify(currentField) {
                     verified = true
                     latestRegion = inserted
                 }
-            } else if let region = extractRegion(from: currentField),
-                !region.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            {
-                latestRegion = region
-                clearedAt = nil
-            } else if isTerminal && extractRegion(from: currentField) == nil {
-                ended = true
-                lastTerminationReason = "terminalAnchorLost"
-                return .finished
-            } else if !triggeredByCompletionKey,
-                (extractRegion(from: currentField) ?? currentField).trimmingCharacters(in: .whitespacesAndNewlines)
-                    .isEmpty
-            {
-                ended = true
-                lastTerminationReason = "clearedWithoutCompletionKey"
-                return .finished
+            } else {
+                let region = extractRegion(from: currentField)
+                if isTerminal && region == nil {
+                    ended = true
+                    lastTerminationReason = "terminalAnchorLost"
+                    return .finished
+                }
+                if let region, !region.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    if inWindow {
+                        latestRegion = region
+                        clearedAt = nil
+                    }
+                } else if !triggeredByCompletionKey,
+                    (region ?? currentField).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                {
+                    ended = true
+                    lastTerminationReason = "clearedWithoutCompletionKey"
+                    return .finished
+                }
             }
         }
 
@@ -261,6 +250,7 @@ public struct CorrectionObservation: Sendable {
     }
 
     private func extractRegion(from field: String) -> String? {
+        if case .located(let region) = bookmark { return region.region(in: field) }
         if case .terminal(let region) = bookmark { return region.extract(from: TerminalCorrectionRegion.screen(field)) }
         guard case .field(let prefix, let suffix) = bookmark else { return nil }
         let prefixCount = prefix.utf16.count
