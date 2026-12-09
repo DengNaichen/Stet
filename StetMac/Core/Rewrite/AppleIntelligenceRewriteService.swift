@@ -231,14 +231,14 @@ public struct AppleIntelligenceGlossaryLearningService: GlossaryLearningService 
 
     public func extractTerms(from pair: CorrectionEditPair) async throws -> [String] {
         guard AppleIntelligenceRewriteService.isAvailable else {
-            Self.logger.info(
+            Self.logger.notice(
                 "GlossaryLearning skipped provider=appleIntelligence reason=unavailable detail=\(AppleIntelligenceRewriteService.availabilityDescription, privacy: .public)"
             )
             return []
         }
 
         let start = ProcessInfo.processInfo.systemUptime
-        Self.logger.info(
+        Self.logger.notice(
             "GlossaryLearning request provider=appleIntelligence originalChars=\(pair.original.count, privacy: .public) editedChars=\(pair.edited.count, privacy: .public)"
         )
 
@@ -262,14 +262,14 @@ public struct AppleIntelligenceGlossaryLearningService: GlossaryLearningService 
                 pair: pair
             )
             let durationMs = Int(((ProcessInfo.processInfo.systemUptime - start) * 1000).rounded())
-            Self.logger.info(
+            Self.logger.notice(
                 "GlossaryLearning response provider=appleIntelligence durationMs=\(durationMs, privacy: .public) decision=\(action.rawValue, privacy: .public) candidates=\(response.content.terms.count, privacy: .public) accepted=\(accepted.count, privacy: .public) reason=\(response.content.reason, privacy: .private)"
             )
             return accepted
         } catch {
             let durationMs = Int(((ProcessInfo.processInfo.systemUptime - start) * 1000).rounded())
             Self.logger.warning(
-                "GlossaryLearning failed provider=appleIntelligence durationMs=\(durationMs, privacy: .public) error=\(error.localizedDescription, privacy: .public)"
+                "GlossaryLearning failed provider=appleIntelligence durationMs=\(durationMs, privacy: .public) error=\(error.localizedDescription, privacy: .private)"
             )
             throw error
         }

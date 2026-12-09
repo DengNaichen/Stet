@@ -22,10 +22,16 @@ public struct CorrectionObservation: Sendable {
     public static let observationWindow: TimeInterval = 30
     private static let clearGraceInterval: TimeInterval = 0.5
 
-    private let prefix: String
-    private let suffix: String
+    private enum Bookmark: Sendable {
+        case field(prefix: String, suffix: String)
+        case selectionless(before: String)
+        case located(SelectionlessCorrectionRegion)
+        case terminalBaseline([String])
+        case terminal(TerminalCorrectionRegion)
+    }
+
+    private var bookmark: Bookmark
     private let inserted: String
-    private let expected: String
     private let startedAt: TimeInterval
     private var verified = false
     private var ended = false
@@ -33,17 +39,60 @@ public struct CorrectionObservation: Sendable {
     private var clearedAt: TimeInterval?
     public private(set) var lastTerminationReason: String?
 
-    public init?(before: String, selection: NSRange, inserted: String, startedAt: TimeInterval) {
-        guard before.utf16.count <= 64_000,
-            inserted.unicodeScalars.count <= 32_000,
-            !inserted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-            let range = Self.validRange(selection, in: before)
+    public init?(before: String, selection: NSRange?, inserted: String, startedAt: TimeInterval) {
+        guard before.utf16.count <= 96_000 else { return nil }
+        let bookmark: Bookmark
+        if let selection {
+            guard let range = Self.validRange(selection, in: before) else { return nil }
+            bookmark = .field(prefix: String(before[..<range.lowerBound]), suffix: String(before[range.upperBound...]))
+        } else {
+            bookmark = .selectionless(before: before)
+        }
+        self.init(bookmark: bookmark, inserted: inserted, startedAt: startedAt)
+    }
+
+    public init?(terminalBefore: String, inserted: String, startedAt: TimeInterval) {
+        self.init(
+            bookmark: .terminalBaseline(TerminalCorrectionRegion.screen(terminalBefore, keepEmptySlot: true)),
+            inserted: inserted,
+            startedAt: startedAt)
+    }
+
+    private init?(bookmark: Bookmark, inserted: String, startedAt: TimeInterval) {
+        guard inserted.unicodeScalars.count <= 32_000,
+            !inserted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else { return nil }
-        prefix = String(before[..<range.lowerBound])
-        suffix = String(before[range.upperBound...])
+        self.bookmark = bookmark
         self.inserted = inserted
-        expected = prefix + inserted + suffix
         self.startedAt = startedAt
+    }
+
+    private var isTerminal: Bool {
+        switch bookmark {
+        case .terminal, .terminalBaseline: return true
+        default: return false
+        }
+    }
+
+    private mutating func verify(_ field: String) -> Bool {
+        switch bookmark {
+        case .field:
+            return extractRegion(from: field)?.utf16.elementsEqual(inserted.utf16) == true
+        case .terminalBaseline(let before):
+            guard
+                let region = TerminalCorrectionRegion.verify(
+                    before: before, after: TerminalCorrectionRegion.screen(field), inserted: inserted)
+            else { return false }
+            bookmark = .terminal(region)
+            return true
+        case .terminal, .located:
+            return false
+        case .selectionless(let before):
+            guard let local = SelectionlessCorrectionRegion.verify(before: before, after: field, inserted: inserted)
+            else { return false }
+            bookmark = .located(local)
+            return true
+        }
     }
 
     public mutating func sample(_ field: String, at time: TimeInterval) -> Result {
@@ -54,16 +103,16 @@ public struct CorrectionObservation: Sendable {
             return .finished
         }
         if time - startedAt > Self.observationWindow {
-            return finish(triggeredByCompletionKey: false, at: time)
+            return finish(currentField: field, triggeredByCompletionKey: false, at: time)
         }
-        guard field.utf16.count <= 96_000 else {
+        guard isTerminal || field.utf16.count <= 96_000 else {
             ended = true
             lastTerminationReason = "fieldTooLarge"
             return .finished
         }
 
         if !verified {
-            guard field.utf16.elementsEqual(expected.utf16) else {
+            guard verify(field) else {
                 if time - startedAt >= Self.verificationTimeout {
                     ended = true
                     lastTerminationReason = "verificationTimeout"
@@ -84,6 +133,12 @@ public struct CorrectionObservation: Sendable {
             latestRegion = region
             clearedAt = nil
             return .waiting
+        }
+
+        if isTerminal {
+            ended = true
+            lastTerminationReason = "terminalAnchorLost"
+            return .finished
         }
 
         if field.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -107,23 +162,32 @@ public struct CorrectionObservation: Sendable {
             return .finished
         }
 
-        if let currentField, time - startedAt <= Self.observationWindow, currentField.utf16.count <= 96_000 {
+        if let currentField, isTerminal || currentField.utf16.count <= 96_000 {
+            let inWindow = time - startedAt <= Self.observationWindow
             if !verified {
-                if currentField.utf16.elementsEqual(expected.utf16) {
+                if inWindow && verify(currentField) {
                     verified = true
                     latestRegion = inserted
                 }
-            } else if let region = extractRegion(from: currentField),
-                !region.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            {
-                latestRegion = region
-                clearedAt = nil
-            } else if !triggeredByCompletionKey,
-                currentField.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            {
-                ended = true
-                lastTerminationReason = "clearedWithoutCompletionKey"
-                return .finished
+            } else {
+                let region = extractRegion(from: currentField)
+                if isTerminal && region == nil {
+                    ended = true
+                    lastTerminationReason = "terminalAnchorLost"
+                    return .finished
+                }
+                if let region, !region.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    if inWindow {
+                        latestRegion = region
+                        clearedAt = nil
+                    }
+                } else if !triggeredByCompletionKey,
+                    (region ?? currentField).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                {
+                    ended = true
+                    lastTerminationReason = "clearedWithoutCompletionKey"
+                    return .finished
+                }
             }
         }
 
@@ -186,6 +250,9 @@ public struct CorrectionObservation: Sendable {
     }
 
     private func extractRegion(from field: String) -> String? {
+        if case .located(let region) = bookmark { return region.region(in: field) }
+        if case .terminal(let region) = bookmark { return region.extract(from: TerminalCorrectionRegion.screen(field)) }
+        guard case .field(let prefix, let suffix) = bookmark else { return nil }
         let prefixCount = prefix.utf16.count
         let suffixCount = suffix.utf16.count
         guard field.utf16.count >= prefixCount + suffixCount,
