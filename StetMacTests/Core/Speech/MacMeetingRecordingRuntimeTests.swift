@@ -169,6 +169,135 @@
             #expect(await runtime.currentPhase() == .idle)
         }
 
+        @Test func liveProcessorResolvesTranscriptionServiceLazilyAfterLaunch() async throws {
+            let root = TestSupport.temporaryDirectoryURL()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let factoryCalls = CallCounter()
+            let service = MeetingTranscriptionServiceFixture(transcript: "lazy ready meeting")
+            let readyFlag = AtomicFlag(false)
+            let processor = MacMeetingRecordingRuntime.liveProcessor(
+                makeTranscriptionService: {
+                    factoryCalls.increment()
+                    guard readyFlag.value else { throw ANEModelInstallError.encoderNotReady }
+                    return service
+                },
+                diarize: { _ in [] },
+                identify: { _ in SpeakerMatch(identity: .other, similarity: nil) }
+            )
+            // Constructing the live processor must not eagerly resolve Fun-ASR Nano at app launch.
+            #expect(factoryCalls.value == 0)
+
+            readyFlag.set(true)
+            let runtime = MacMeetingRecordingRuntime(
+                dependencies: .init(
+                    store: MeetingRecordingStore(rootDirectory: root),
+                    makeRecording: { RecordingFixture() },
+                    processor: processor,
+                    now: { Date(timeIntervalSince1970: 1_704_067_200) }
+                )
+            )
+            await runtime.start()
+            await runtime.stop()
+
+            #expect(await runtime.currentPhase() == .idle)
+            #expect(factoryCalls.value == 1)
+            #expect(await service.acquireCount == 1)
+            #expect(await service.releaseCount == 1)
+            #expect(await service.transcribeCount == 1)
+            let directory = try #require(try MeetingRecordingStore(rootDirectory: root).sessionDirectories().first)
+            let transcript = try String(contentsOf: directory.appendingPathComponent("transcript.md"), encoding: .utf8)
+            #expect(transcript.contains("lazy ready meeting"))
+        }
+
+        @Test func liveProcessorRecoversOnNextMeetingAfterTranscriptionModelBecomesReady() async throws {
+            let root = TestSupport.temporaryDirectoryURL()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let readyFlag = AtomicFlag(false)
+            let service = MeetingTranscriptionServiceFixture(transcript: "recovered meeting")
+            let processor = MacMeetingRecordingRuntime.liveProcessor(
+                makeTranscriptionService: {
+                    guard readyFlag.value else { throw ANEModelInstallError.encoderNotReady }
+                    return service
+                },
+                diarize: { _ in [] },
+                identify: { _ in SpeakerMatch(identity: .other, similarity: nil) }
+            )
+            let timeCursor = CallCounter()
+            let runtime = MacMeetingRecordingRuntime(
+                dependencies: .init(
+                    store: MeetingRecordingStore(rootDirectory: root),
+                    makeRecording: { RecordingFixture() },
+                    processor: processor,
+                    now: {
+                        timeCursor.increment()
+                        return Date(timeIntervalSince1970: 1_704_067_200 + Double(timeCursor.value * 10))
+                    }
+                )
+            )
+
+            // First meeting fails while ANE receipt is not ready and surfaces the real error.
+            await runtime.start()
+            await runtime.stop()
+            if case .failed(let message) = await runtime.currentPhase() {
+                #expect(message.contains(ANEModelInstallError.encoderNotReady.localizedDescription))
+            } else {
+                Issue.record("Expected processing failure while model is not ready.")
+            }
+            #expect(await service.acquireCount == 0)
+            #expect(await service.releaseCount == 0)
+
+            // Once ANE preparation completes, the next meeting succeeds without restarting the app.
+            readyFlag.set(true)
+            await runtime.start()
+            await runtime.stop()
+            #expect(await runtime.currentPhase() == .idle)
+            #expect(await service.acquireCount == 1)
+            #expect(await service.releaseCount == 1)
+            #expect(await service.transcribeCount == 1)
+        }
+
+        @Test func liveProcessorDoesNotReleaseLeaseWhenAcquireFails() async throws {
+            let root = TestSupport.temporaryDirectoryURL()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let service = MeetingTranscriptionServiceFixture(
+                transcript: "after lease retry",
+                failFirstAcquire: true
+            )
+            let processor = MacMeetingRecordingRuntime.liveProcessor(
+                makeTranscriptionService: { service },
+                diarize: { _ in [] },
+                identify: { _ in SpeakerMatch(identity: .other, similarity: nil) }
+            )
+            let timeCursor = CallCounter()
+            let runtime = MacMeetingRecordingRuntime(
+                dependencies: .init(
+                    store: MeetingRecordingStore(rootDirectory: root),
+                    makeRecording: { RecordingFixture() },
+                    processor: processor,
+                    now: {
+                        timeCursor.increment()
+                        return Date(timeIntervalSince1970: 1_704_067_200 + Double(timeCursor.value * 10))
+                    }
+                )
+            )
+
+            await runtime.start()
+            await runtime.stop()
+            if case .failed = await runtime.currentPhase() {
+            } else {
+                Issue.record("Expected failure when lease acquisition fails.")
+            }
+            #expect(await service.acquireCount == 1)
+            #expect(await service.releaseCount == 0)
+
+            await runtime.start()
+            await runtime.stop()
+            #expect(await runtime.currentPhase() == .idle)
+            #expect(await service.acquireCount == 2)
+            #expect(await service.releaseCount == 1)
+            #expect(await service.transcribeCount == 1)
+        }
+
         private func makeRuntime(
             root: URL, recording: RecordingFixture,
             diarize: @escaping @Sendable ([Float]) async throws -> [DiarizedRegion] = { _ in [] }
@@ -255,5 +384,48 @@
         private var count = 0
         var value: Int { lock.withLock { count } }
         func increment() { lock.withLock { count += 1 } }
+    }
+
+    private final class AtomicFlag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var state: Bool
+        init(_ initial: Bool) { self.state = initial }
+        var value: Bool { lock.withLock { state } }
+        func set(_ newValue: Bool) { lock.withLock { state = newValue } }
+    }
+
+    private actor MeetingTranscriptionServiceFixture: MeetingTranscriptionServicing {
+        var acquireCount = 0
+        var releaseCount = 0
+        var transcribeCount = 0
+        private let transcript: String
+        private var shouldFailNextAcquire: Bool
+
+        init(transcript: String, failFirstAcquire: Bool = false) {
+            self.transcript = transcript
+            self.shouldFailNextAcquire = failFirstAcquire
+        }
+
+        func acquireContextLease() async throws {
+            acquireCount += 1
+            if shouldFailNextAcquire {
+                shouldFailNextAcquire = false
+                throw FunASRNanoContextError.modelInUse
+            }
+        }
+
+        func releaseContextLease() async {
+            releaseCount += 1
+        }
+
+        func transcribe(
+            audioFileAt fileURL: URL,
+            languageCode: String?,
+            prompt: String?,
+            audioDurationSeconds: TimeInterval?
+        ) async throws -> TranscriptionResult {
+            transcribeCount += 1
+            return TranscriptionResult(text: transcript, languageCode: nil)
+        }
     }
 #endif

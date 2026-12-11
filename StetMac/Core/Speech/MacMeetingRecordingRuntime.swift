@@ -3,6 +3,7 @@
     import FluidAudio
     import Foundation
     import StetCore
+    import os
 
     nonisolated enum MacMeetingRecordingPhase: Equatable, Sendable {
         case idle
@@ -33,6 +34,10 @@
         }
 
         private let dependencies: Dependencies
+        private let logger = Logger(
+            subsystem: Bundle.main.bundleIdentifier ?? "com.openwhispr.Stet",
+            category: "MeetingRecording"
+        )
         private var phase: MacMeetingRecordingPhase = .idle
         private var processingTask: Task<Void, Never>?
         private var session: ActiveSession?
@@ -101,6 +106,7 @@
                 isStarting = false
                 if captureFailure != nil { await requestStop() }
             } catch {
+                logger.error("Meeting recording start failed: \(error.localizedDescription, privacy: .public)")
                 if let active = session {
                     // The recorder also finalizes partial sources on a failed start.
                     _ = try? await active.recording.stop()
@@ -153,6 +159,7 @@
                     processingTask = Task { await self.process(active, audio: audio, endedAt: endedAt) }
                 }
             } catch {
+                logger.error("Meeting recording stop failed: \(error.localizedDescription, privacy: .public)")
                 try? writeRecord(
                     for: active, status: "failed", duration: endedAt.timeIntervalSince(active.startedAt),
                     recordingStatus: "failed", failure: error.localizedDescription, endedAt: endedAt
@@ -183,6 +190,7 @@
                 )
                 await setPhase(.idle)
             } catch {
+                logger.error("Meeting processing failed: \(error.localizedDescription, privacy: .public)")
                 let note = "Processing failed: \(error.localizedDescription). The recording was saved."
                 let markdown = MeetingTranscriptDocument.markdown(
                     startedAt: active.startedAt, endedAt: endedAt, turns: [], metadata: active.metadata, note: note
@@ -228,38 +236,78 @@
         }
     }
 
+    nonisolated protocol MeetingTranscriptionServicing: AudioFileTranscriptionService {
+        func acquireContextLease() async throws
+        func releaseContextLease() async
+    }
+
+    extension FunASRNanoTranscriptionService: MeetingTranscriptionServicing {}
+
+    actor MeetingTranscriptionSession {
+        typealias ServiceFactory = @Sendable () throws -> any MeetingTranscriptionServicing
+
+        private let makeService: ServiceFactory
+        private var activeService: (any MeetingTranscriptionServicing)?
+
+        init(makeService: @escaping ServiceFactory) {
+            self.makeService = makeService
+        }
+
+        func prepare() async throws {
+            guard activeService == nil else { return }
+            let service = try makeService()
+            try await service.acquireContextLease()
+            if activeService != nil {
+                await service.releaseContextLease()
+                return
+            }
+            activeService = service
+        }
+
+        func activeOrResolvedService() throws -> any MeetingTranscriptionServicing {
+            if let activeService { return activeService }
+            return try makeService()
+        }
+
+        func finish() async {
+            guard let service = activeService else { return }
+            activeService = nil
+            await service.releaseContextLease()
+        }
+    }
+
     extension MacMeetingRecordingRuntime {
-        @MainActor
-        static func live() -> MacMeetingRecordingRuntime {
-            let identity = SpeakerIdentityService(
-                profileStore: .shared,
-                modelManager: .shared
-            )
-            let nano = try? FunASRNanoTranscriptionService()
-            let processor = MeetingSessionProcessor(
+        nonisolated static func liveProcessor(
+            makeTranscriptionService: @escaping MeetingTranscriptionSession.ServiceFactory = {
+                try FunASRNanoTranscriptionService()
+            },
+            diarize: @escaping @Sendable ([Float]) async throws -> [DiarizedRegion] = { samples in
+                let analyzer = try await FluidAudioDiarizer.load(
+                    sortformerConfig: diarizationConfig
+                )
+                _ = try await analyzer.addAcceptedAudio(samples)
+                return try await analyzer.finalizeAcceptedAudio()
+            },
+            identify: @escaping @Sendable ([Float]) async throws -> SpeakerMatch
+        ) -> MeetingSessionProcessor {
+            let transcription = MeetingTranscriptionSession(makeService: makeTranscriptionService)
+            return MeetingSessionProcessor(
                 sampleRate: FluidAudioDiarizer.sampleRate,
                 prepareTranscription: {
-                    guard let nano else { throw SpeechServiceError.failedToStart }
-                    try await nano.acquireContextLease()
+                    try await transcription.prepare()
                 },
                 finishTranscription: {
-                    await nano?.releaseContextLease()
+                    await transcription.finish()
                 },
-                diarize: { samples in
-                    let analyzer = try await FluidAudioDiarizer.load(
-                        sortformerConfig: diarizationConfig
-                    )
-                    _ = try await analyzer.addAcceptedAudio(samples)
-                    return try await analyzer.finalizeAcceptedAudio()
-                },
+                diarize: diarize,
                 transcribe: { samples in
                     let url = try AudioWavWriter.writePCM16MonoWav(
                         samples: samples,
                         filePrefix: "stet-meeting-turn"
                     )
                     defer { try? FileManager.default.removeItem(at: url) }
-                    guard let nano else { throw SpeechServiceError.failedToStart }
-                    return try await nano.transcribe(
+                    let service = try await transcription.activeOrResolvedService()
+                    return try await service.transcribe(
                         audioFileAt: url,
                         languageCode: nil,
                         prompt: nil,
@@ -267,6 +315,17 @@
                             / Double(FluidAudioDiarizer.sampleRate)
                     ).text
                 },
+                identify: identify
+            )
+        }
+
+        @MainActor
+        static func live() -> MacMeetingRecordingRuntime {
+            let identity = SpeakerIdentityService(
+                profileStore: .shared,
+                modelManager: .shared
+            )
+            let processor = liveProcessor(
                 identify: { try await identity.identify($0) }
             )
             return MacMeetingRecordingRuntime(
