@@ -297,7 +297,7 @@ struct LogicPrimitiveTests {
         #expect(prompt.contains("Never translate.") == true)
         #expect(prompt.contains("preserve that exact mix") == true)
         #expect(prompt.contains("Remove filler words, hesitations") == true)
-        #expect(prompt.contains("Rewrite the transcript into clean, natural text") == true)
+        #expect(prompt.contains("Rewrite the transcript into clean, natural written text") == true)
         #expect(prompt.contains("the numbered lists from rule 5") == true)
         #expect(prompt.contains("Do not put spaces between Chinese characters and English words") == true)
         #expect(prompt.contains("Write numbers as Arabic digits") == true)
