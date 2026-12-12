@@ -44,11 +44,8 @@ struct StetMCPProtocolServerTests {
         let tools = try await listedTools(server)
         #expect(
             tools.map { $0["name"] as? String } == [
-                StetMCPProtocolServer.listMeetingsToolName,
-                StetMCPProtocolServer.listUnorganizedMeetingsToolName,
-                StetMCPProtocolServer.getMeetingTranscriptToolName,
-                MCPExpectedMeetingTools.listExpectedMeetingsToolName,
-                MCPExpectedMeetingTools.getExpectedMeetingToolName,
+                "stet_list_meetings", "stet_list_unorganized_meetings", "stet_get_meeting_transcript",
+                "stet_list_expected_meetings", "stet_get_expected_meeting",
             ])
         #expect(tools.allSatisfy { $0["inputSchema"] != nil && $0["outputSchema"] != nil })
     }
@@ -134,7 +131,7 @@ struct StetMCPProtocolServerTests {
         let result = try await callTool(
             server, name: name, arguments: name == "stet_list_meetings" ? ["limit": 0] : [:])
         #expect(result["isError"] as? Bool == true)
-        #expect((result["content"] as? [JSON])?.first?["text"] as? String == message)
+        #expect(errorText(result) == message)
     }
 
     @Test func initializeIsIdempotentForClientReconnects() async throws {
@@ -172,6 +169,9 @@ struct StetMCPProtocolServerTests {
         let writes = ["calendar_events_create", "calendar_events_update", "calendar_events_delete"]
         #expect(Array(readNames.dropFirst(5)) == reads)
         #expect(Set(readNames).isDisjoint(with: writes))
+        let denied = try await callTool(readServer, name: "calendar_events_delete", arguments: [:])
+        #expect(denied["isError"] as? Bool == true)
+        #expect(errorText(denied) == "Calendar modifications are unavailable.")
         let writeServer = try await start(write: calendar)
         defer { Task { await writeServer.stop() } }
         let tools = try await listedTools(writeServer)
@@ -206,7 +206,7 @@ struct StetMCPProtocolServerTests {
 
         let result = try await callTool(
             server,
-            name: MCPCalendarTools.fetchEventsToolName,
+            name: "calendar_events_fetch",
             arguments: [
                 "from": "2026-09-12",
                 "to": "2026-09-13",
@@ -223,6 +223,17 @@ struct StetMCPProtocolServerTests {
         #expect(events.first?["title"] as? String == "Recurring sync")
         #expect(events.first?["occurrence_start"] as? String != nil)
         #expect(events.first?["original_start_at"] as? String != nil)
+        let event = try #require(events.first)
+        #expect(event["start_at"] as? String == "2026-09-11T20:00:00Z")
+        #expect(event["is_detached"] as? Bool == true)
+        #expect(event["list_title"] as? String == "Work")
+        #expect((event["alarms"] as? [JSON])?.first?["minutes"] as? Int == 15)
+        #expect((event["recurrence_rules"] as? [JSON])?.first?["by_day"] as? [String] == ["MO"])
+        let id = try #require(event["id"] as? String)
+        let data = try #require(Data(base64Encoded: id))
+        let identity = try #require(JSONSerialization.jsonObject(with: data) as? JSON)
+        #expect(Set(identity.keys) == ["eventID", "calendarID", "sourceID", "isDetached"])
+        #expect(identity["isDetached"] as? Bool == true)
     }
 
     @Test func calendarWritesPassCreateClearAndRecurringIdentity() async throws {
@@ -230,36 +241,13 @@ struct StetMCPProtocolServerTests {
         let server = try await start(write: calendar)
         defer { Task { await server.stop() } }
 
-        let fetched = try await callTool(
-            server,
-            name: MCPCalendarTools.fetchEventsToolName,
-            arguments: [
-                "from": "2026-09-12T00:00:00Z",
-                "to": "2026-09-13T00:00:00Z",
-                "calendar_ids": ["calendar-1"],
-            ]
-        )
-        let fetchedContent = try #require(fetched["structuredContent"] as? [String: Any])
-        let fetchedEvents = try #require(fetchedContent["events"] as? [[String: Any]])
-        let wireEvent = try #require(fetchedEvents.first)
-        let id = try #require(wireEvent["id"] as? String)
-        let occurrenceStart = try #require(wireEvent["occurrence_start"] as? String)
-        let originalStart = try #require(wireEvent["original_start_at"] as? String)
-
-        _ = try await callTool(
-            server,
-            name: MCPCalendarTools.getEventToolName,
-            arguments: [
-                "id": id,
-                "occurrence_start": occurrenceStart,
-                "original_start_at": originalStart,
-            ]
-        )
+        let target = try await recurringTarget(server)
+        _ = try await callTool(server, name: "calendar_events_get", arguments: target)
         #expect(calendar.updatedIdentity?.occurrence?.isDetached == true)
 
         _ = try await callTool(
             server,
-            name: MCPCalendarTools.createEventToolName,
+            name: "calendar_events_create",
             arguments: [
                 "calendar_id": "calendar-1",
                 "title": "All day",
@@ -290,84 +278,114 @@ struct StetMCPProtocolServerTests {
         #expect(calendar.createdRequest?.alarms.count == 3)
         #expect(calendar.createdRequest?.recurrenceRules.first?.interval == 2)
 
-        _ = try await callTool(
-            server,
-            name: MCPCalendarTools.updateEventToolName,
-            arguments: [
-                "id": id,
-                "occurrence_start": occurrenceStart,
-                "original_start_at": originalStart,
-                "location": NSNull(),
-                "url": NSNull(),
-                "notes": NSNull(),
-                "span": "future_events",
-            ]
-        )
+        var clear = target
+        for key in ["location", "url", "notes", "time_zone", "alarms", "recurrence"] { clear[key] = NSNull() }
+        clear["span"] = "future_events"
+        _ = try await callTool(server, name: "calendar_events_update", arguments: clear)
         #expect(calendar.updatedIdentity?.occurrence?.isDetached == true)
         if case .futureEvents? = calendar.updatedSpan {} else { Issue.record("Expected future_events span") }
         #expect(calendar.updatedRequest?.location == .clear)
         #expect(calendar.updatedRequest?.url == .clear)
         #expect(calendar.updatedRequest?.notes == .clear)
 
-        _ = try await callTool(
-            server,
-            name: MCPCalendarTools.deleteEventToolName,
-            arguments: [
-                "id": id,
-                "occurrence_start": occurrenceStart,
-                "original_start_at": originalStart,
-                "span": "this_event",
-                "confirm": true,
-            ]
-        )
+        #expect(calendar.updatedRequest?.timeZoneIdentifier == .clear)
+        #expect(calendar.updatedRequest?.alarms == [])
+        #expect(calendar.updatedRequest?.recurrenceRules == [])
+
+        var patch = target
+        patch["notes"] = "New notes"
+        _ = try await callTool(server, name: "calendar_events_update", arguments: patch)
+        #expect(calendar.updatedRequest?.location == .unchanged)
+        #expect(calendar.updatedRequest?.notes == .set("New notes"))
+        #expect(calendar.updatedRequest?.alarms == nil)
+
+        var deletion = target
+        deletion["span"] = "this_event"
+        deletion["confirm"] = true
+        let result = try await callTool(server, name: "calendar_events_delete", arguments: deletion)
+        let deleted = try structured(result)
+        #expect(deleted["deleted"] as? Bool == true)
+        #expect(deleted["calendar_id"] as? String == "calendar-1")
+        #expect(deleted["span"] as? String == "this_event")
         #expect(calendar.deletedIdentity?.occurrence != nil)
         if case .thisEvent? = calendar.deletedSpan {} else { Issue.record("Expected this_event span") }
     }
 
-    @Test func calendarRejectsUnsafeRecurringMutationsAndEmptyUpdates() async throws {
+    private func recurringTarget(_ server: StetMCPProtocolServer) async throws -> JSON {
+        let fetched = try await callTool(
+            server, name: "calendar_events_fetch", arguments: ["from": "2026-09-12", "to": "2026-09-12"])
+        let events = try #require(try structured(fetched)["events"] as? [JSON])
+        let event = try #require(events.first)
+        return [
+            "id": try #require(event["id"] as? String),
+            "occurrence_start": try #require(event["occurrence_start"] as? String),
+            "original_start_at": try #require(event["original_start_at"] as? String),
+        ]
+    }
+
+    @Test(arguments: [
+        ("unsafe", "occurrence_start and original_start_at are required for recurring mutations."),
+        ("empty", "At least one event field must be updated."),
+        ("notes", "notes must be a string or null."), ("url", "url must be a URL string or null."),
+        ("alarms", "alarms must be an array or null."), ("recurrence", "recurrence must be an object or null."),
+        ("time_zone", "time_zone must be an IANA time zone identifier or null."),
+    ])
+    func rejectsInvalidUpdates(field: String, message: String) async throws {
         let calendar = MCPCalendarStub()
         let server = try await start(write: calendar)
         defer { Task { await server.stop() } }
-
-        let fetched = try await callTool(
-            server, name: MCPCalendarTools.fetchEventsToolName,
-            arguments: ["from": "2026-09-12", "to": "2026-09-12"])
-        let content = try #require(fetched["structuredContent"] as? [String: Any])
-        let event = try #require((content["events"] as? [[String: Any]])?.first)
-        let id = try #require(event["id"] as? String)
-
-        let unsafe = try await callTool(
-            server, name: MCPCalendarTools.updateEventToolName,
-            arguments: ["id": id, "title": "Unsafe"])
-        #expect(unsafe["isError"] as? Bool == true)
-
-        let empty = try await callTool(
-            server, name: MCPCalendarTools.updateEventToolName,
-            arguments: [
-                "id": id,
-                "occurrence_start": event["occurrence_start"] as Any,
-                "original_start_at": event["original_start_at"] as Any,
-            ])
-        #expect(empty["isError"] as? Bool == true)
-
-        for (field, invalidValue) in [
-            ("notes", 42 as Any),
-            ("url", false as Any),
-            ("alarms", ["invalid": true] as Any),
-            ("recurrence", [] as Any),
-        ] {
-            let result = try await callTool(
-                server,
-                name: MCPCalendarTools.updateEventToolName,
-                arguments: [
-                    "id": id,
-                    "occurrence_start": event["occurrence_start"] as Any,
-                    "original_start_at": event["original_start_at"] as Any,
-                    field: invalidValue,
-                ]
-            )
-            #expect(result["isError"] as? Bool == true)
+        var arguments = try await recurringTarget(server)
+        let invalid: JSON = ["notes": 42, "url": false, "alarms": ["invalid": true], "recurrence": [], "time_zone": 1]
+        if field == "unsafe" {
+            arguments = ["id": arguments["id"] as Any, "title": "Unsafe"]
+        } else {
+            arguments[field] = invalid[field]
         }
+        let result = try await callTool(server, name: "calendar_events_update", arguments: arguments)
+        #expect(result["isError"] as? Bool == true)
+        #expect(errorText(result) == message)
+        #expect(calendar.updatedRequest == nil)
+    }
+
+    @Test(arguments: [
+        ("daily", "daily recurrence does not accept BY selectors."),
+        ("weekly", "weekly recurrence has invalid selectors."),
+        ("monthly", "monthly recurrence has invalid selectors."),
+    ])
+    func invalidRecurrenceStopsCreation(frequency: String, message: String) async throws {
+        let calendar = MCPCalendarStub()
+        let server = try await start(write: calendar)
+        defer { Task { await server.stop() } }
+        let result = try await callTool(
+            server, name: "calendar_events_create",
+            arguments: [
+                "title": "Sync", "start_at": "2026-09-12", "end_at": "2026-09-13",
+                "recurrence": ["frequency": frequency, "by_day": ["6MO"]],
+            ])
+        #expect(result["isError"] as? Bool == true)
+        #expect(errorText(result) == message)
+        #expect(calendar.createdRequest == nil)
+    }
+
+    @Test func freeBusyClipsAndReturnsWindowDetails() async throws {
+        let server = try await start(read: MCPCalendarStub())
+        defer { Task { await server.stop() } }
+        let result = try await callTool(
+            server, name: "calendar_free_busy",
+            arguments: [
+                "from": "2026-09-11T20:15:00.000Z", "to": "2026-09-11T22:00:00Z", "list_names": ["work"],
+            ])
+        let output = try structured(result)
+        let busy = try #require((output["busy"] as? [JSON])?.first)
+        #expect(busy["start_at"] as? String == "2026-09-11T20:15:00Z")
+        #expect(busy["event_count"] as? Int == 1)
+        #expect((busy["events"] as? [JSON])?.first?["calendar_title"] as? String == "Work")
+        #expect((output["free"] as? [JSON])?.first?["start_at"] as? String == "2026-09-11T21:00:00Z")
+        #expect((output["conflicts"] as? [JSON])?.isEmpty == true)
+    }
+
+    private func errorText(_ result: JSON) -> String? {
+        (result["content"] as? [JSON])?.first?["text"] as? String
     }
 
     private let protocolVersion = "2025-11-25"
