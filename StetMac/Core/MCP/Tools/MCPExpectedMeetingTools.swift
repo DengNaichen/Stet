@@ -38,7 +38,7 @@ struct MCPExpectedMeetingTools: Sendable {
         let from = try requiredDate("from", in: arguments)
         let to = try requiredDate("to", in: arguments)
         let meetings = try await service.meetings(from: from, to: to)
-        let output = ListOutput(meetings: meetings.map(MeetingOutput.init))
+        let output = ["meetings": meetings]
         return try MCPToolSupport.result(text: "Found \(meetings.count) expected meetings.", output: output)
     }
 
@@ -51,11 +51,7 @@ struct MCPExpectedMeetingTools: Sendable {
         guard let id = UUID(uuidString: rawID), let meeting = await service.meeting(id: id) else {
             throw MCPToolInputError.invalid("No expected meeting found with id \(rawID).")
         }
-        return try MCPToolSupport.result(text: meeting.title ?? "Untitled meeting", output: MeetingOutput(meeting))
-    }
-
-    private nonisolated struct ListOutput: Codable, Sendable {
-        let meetings: [MeetingOutput]
+        return try MCPToolSupport.result(text: meeting.title ?? "Untitled meeting", output: meeting)
     }
 
     private nonisolated func requiredDate(_ key: String, in values: [String: Value]) throws -> Date {
@@ -63,51 +59,6 @@ struct MCPExpectedMeetingTools: Sendable {
             throw MCPToolInputError.invalid("\(key) is required.")
         }
         return date
-    }
-
-    private nonisolated struct MeetingOutput: Codable, Sendable {
-        let id: UUID
-        let source: String
-        let externalID: String
-        let scheduledStartAt: String
-        let scheduledEndAt: String
-        let title: String?
-        let attendees: [AttendeeOutput]
-        let meetingURL: String?
-        let notes: String?
-        let sourceModifiedAt: String?
-        let status: String
-        let recordedMeetingID: String?
-
-        init(_ meeting: ExpectedMeeting) {
-            id = meeting.id
-            source = meeting.source
-            externalID = meeting.externalID
-            scheduledStartAt = MCPToolSupport.iso8601(meeting.scheduledStartAt)
-            scheduledEndAt = MCPToolSupport.iso8601(meeting.scheduledEndAt)
-            title = meeting.title
-            attendees = meeting.attendees.map { AttendeeOutput(name: $0.name, email: $0.email) }
-            meetingURL = meeting.meetingURL?.absoluteString
-            notes = meeting.notes
-            sourceModifiedAt = meeting.sourceModifiedAt.map(MCPToolSupport.iso8601)
-            status = meeting.status.rawValue
-            recordedMeetingID = meeting.recordedMeetingID
-        }
-
-        private enum CodingKeys: String, CodingKey {
-            case id, source, title, attendees, notes, status
-            case externalID = "external_id"
-            case scheduledStartAt = "scheduled_start_at"
-            case scheduledEndAt = "scheduled_end_at"
-            case meetingURL = "meeting_url"
-            case sourceModifiedAt = "source_modified_at"
-            case recordedMeetingID = "recorded_meeting_id"
-        }
-    }
-
-    private nonisolated struct AttendeeOutput: Codable, Sendable {
-        let name: String
-        let email: String?
     }
 
     private nonisolated static var expectedMeetingOutputSchema: Value {

@@ -27,7 +27,7 @@
             return MCPMeetingListOutput(meetings: [])
         }
         func listUnorganizedMeetings(limit: Int) throws -> MCPMeetingListOutput { try listMeetings(limit: limit) }
-        func meetingTranscript(meetingID: String?) throws -> MCPMeetingTranscriptOutput { throw TestError.expected }
+        func meetingTranscript(meetingID: String?) throws -> MCPMeetingSummary { throw TestError.expected }
     }
 
     @MainActor

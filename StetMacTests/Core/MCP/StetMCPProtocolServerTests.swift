@@ -444,8 +444,8 @@ private struct MCPStubMeetingCatalog: MCPMeetingServing {
     var error: MCPMeetingError?
     var summary = MCPMeetingSummary(
         id: "2026-09-12 16-20-01",
-        startedAt: "2026-09-12T08:20:01Z",
-        endedAt: "2026-09-12T08:45:12Z",
+        startedAt: Date(timeIntervalSince1970: 1_789_201_201),
+        endedAt: Date(timeIntervalSince1970: 1_789_202_712),
         durationSeconds: 1511,
         status: "ready",
         speakerCount: 2,
@@ -462,19 +462,11 @@ private struct MCPStubMeetingCatalog: MCPMeetingServing {
         try listMeetings(limit: limit)
     }
 
-    func meetingTranscript(meetingID: String?) throws -> MCPMeetingTranscriptOutput {
+    func meetingTranscript(meetingID: String?) throws -> MCPMeetingSummary {
         if let error { throw error }
-        return MCPMeetingTranscriptOutput(
-            id: meetingID ?? summary.id,
-            startedAt: summary.startedAt,
-            endedAt: summary.endedAt,
-            durationSeconds: summary.durationSeconds,
-            status: summary.status,
-            speakerCount: summary.speakerCount,
-            transcript: "hello from the room",
-            failureMessage: nil,
-            metadata: nil
-        )
+        var output = summary
+        output.transcript = "hello from the room"
+        return output
     }
 }
 

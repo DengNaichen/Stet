@@ -49,8 +49,8 @@ nonisolated struct MCPCalendarTools: Sendable {
     }
 
     private func listCalendars() async throws -> CallTool.Result {
-        let output = CalendarListOutput(calendars: try await readClient.queryCalendars().map(CalendarOutput.init))
-        return try MCPToolSupport.result(text: "Found \(output.calendars.count) calendars.", output: output)
+        let calendars = try await readClient.queryCalendars().map(CalendarOutput.init)
+        return try MCPToolSupport.result(text: "Found \(calendars.count) calendars.", output: ["calendars": calendars])
     }
 
     private func fetchEvents(_ arguments: [String: Value]?) async throws -> CallTool.Result {
@@ -70,7 +70,7 @@ nonisolated struct MCPCalendarTools: Sendable {
                 && (recurring == nil || event.isRecurring == recurring)
                 && (search?.isEmpty != false || matches(event, search: search!))
         }
-        let output = EventListOutput(events: events.map(EventOutput.init))
+        let output = ["events": events.map(EventOutput.init)]
         return try MCPToolSupport.result(text: "Found \(events.count) calendar events.", output: output)
     }
 
@@ -97,11 +97,14 @@ nonisolated struct MCPCalendarTools: Sendable {
         }
         let windows = CalendarBusyWindow.merge(candidates, query: query)
         let eventByID = Dictionary(uniqueKeysWithValues: candidates.map { ($0.id, $0) })
-        let busy = windows.map { BusyWindowOutput($0, events: eventByID) }
+        let busy = windows.map { window in
+            BusyWindowOutput(
+                start: window.startAt, end: window.endAt, events: window.eventIDs.compactMap { eventByID[$0] })
+        }
         let free = freeWindows(query: query, busy: windows)
         let conflicts = conflictWindows(events: candidates, query: query)
         let output = FreeBusyOutput(
-            from: MCPToolSupport.iso8601(query.startAt), to: MCPToolSupport.iso8601(query.endAt),
+            from: query.startAt, to: query.endAt,
             busy: busy, free: free, conflicts: conflicts)
         return try MCPToolSupport.result(text: "Found \(windows.count) busy windows.", output: output)
     }
@@ -198,9 +201,9 @@ nonisolated struct MCPCalendarTools: Sendable {
         return try MCPToolSupport.result(
             text: "Deleted calendar event.",
             output: DeleteOutput(
-                deleted: true, id: calendarOpaqueID(existing),
-                occurrenceStart: identity.occurrence.map { MCPToolSupport.iso8601($0.occurrenceStart) },
-                originalStartAt: identity.occurrence.map { MCPToolSupport.iso8601($0.originalStart) },
+                deleted: true, id: Self.calendarOpaqueID(existing),
+                occurrenceStart: identity.occurrence?.occurrenceStart,
+                originalStartAt: identity.occurrence?.originalStart,
                 span: mutationSpan == .thisEvent ? "this_event" : "future_events",
                 title: existing.title ?? "", calendarID: existing.identity.calendarID,
                 calendarTitle: existing.calendarTitle))
@@ -569,10 +572,10 @@ nonisolated struct MCPCalendarTools: Sendable {
         var cursor = query.startAt
         var output: [TimeWindowOutput] = []
         for window in busy {
-            if window.startAt > cursor { output.append(TimeWindowOutput(start: cursor, end: window.startAt)) }
+            if window.startAt > cursor { output.append(TimeWindowOutput(startAt: cursor, endAt: window.startAt)) }
             cursor = max(cursor, window.endAt)
         }
-        if cursor < query.endAt { output.append(TimeWindowOutput(start: cursor, end: query.endAt)) }
+        if cursor < query.endAt { output.append(TimeWindowOutput(startAt: cursor, endAt: query.endAt)) }
         return output
     }
 
@@ -588,41 +591,32 @@ nonisolated struct MCPCalendarTools: Sendable {
     }
 
     private struct EventIdentityWire: Codable, Sendable {
+        static let encoder = JSONEncoder()
         let eventID: String
         let calendarID: String
         let sourceID: String
         let isDetached: Bool
     }
 
-    private struct CalendarListOutput: Codable, Sendable { let calendars: [CalendarOutput] }
-    private struct EventListOutput: Codable, Sendable { let events: [EventOutput] }
-    private struct FreeBusyOutput: Codable, Sendable {
-        let from: String
-        let to: String
+    private struct FreeBusyOutput: Encodable, Sendable {
+        let from: Date
+        let to: Date
         let busy: [BusyWindowOutput]
         let free: [TimeWindowOutput]
         let conflicts: [BusyWindowOutput]
     }
-    private struct DeleteOutput: Codable, Sendable {
+    private struct DeleteOutput: Encodable, Sendable {
         let deleted: Bool
         let id: String
-        let occurrenceStart: String?
-        let originalStartAt: String?
+        let occurrenceStart: Date?
+        let originalStartAt: Date?
         let span: String
         let title: String
         let calendarID: String
         let calendarTitle: String
-
-        private enum CodingKeys: String, CodingKey {
-            case deleted, id, span, title
-            case occurrenceStart = "occurrence_start"
-            case originalStartAt = "original_start_at"
-            case calendarID = "calendar_id"
-            case calendarTitle = "calendar_title"
-        }
     }
 
-    private struct CalendarOutput: Codable, Sendable {
+    private struct CalendarOutput: Encodable, Sendable {
         let id: String
         let title: String
         let sourceID: String
@@ -642,26 +636,16 @@ nonisolated struct MCPCalendarTools: Sendable {
             isEditable = calendar.isEditable
             isSubscribed = calendar.isSubscribed
         }
-
-        private enum CodingKeys: String, CodingKey {
-            case id, title
-            case sourceID = "source_id"
-            case sourceTitle = "source_title"
-            case sourceType = "source_type"
-            case colorHex = "color_hex"
-            case isEditable = "is_editable"
-            case isSubscribed = "is_subscribed"
-        }
     }
 
-    private struct EventOutput: Codable, Sendable {
+    private struct EventOutput: Encodable, Sendable {
         let id: String
         let externalID: String?
         let calendarID: String
         let calendarTitle: String
         let title: String?
-        let startAt: String
-        let endAt: String
+        let startAt: Date
+        let endAt: Date
         let isAllDay: Bool
         let status: String
         let availability: String
@@ -670,8 +654,8 @@ nonisolated struct MCPCalendarTools: Sendable {
         let notes: String?
         let structuredLocation: CalendarStructuredLocation?
         let timeZone: String?
-        let createdAt: String?
-        let modifiedAt: String?
+        let createdAt: Date?
+        let modifiedAt: Date?
         let alarms: [AlarmOutput]
         let recurrenceRules: [RecurrenceOutput]
         let hasAlarms: Bool
@@ -679,11 +663,11 @@ nonisolated struct MCPCalendarTools: Sendable {
         let listTitle: String
         let startDate: String?
         let endDate: String?
-        let occurrenceStart: String?
-        let originalStartAt: String?
+        let occurrenceStart: Date?
+        let originalStartAt: Date?
         let isDetached: Bool?
-        let organizer: ParticipantOutput?
-        let attendees: [ParticipantOutput]
+        let organizer: CalendarParticipant?
+        let attendees: [CalendarParticipant]
 
         init(_ event: CalendarEvent) {
             id = calendarOpaqueID(event)
@@ -692,8 +676,8 @@ nonisolated struct MCPCalendarTools: Sendable {
             calendarTitle = event.calendarTitle
             title = event.title
             isAllDay = event.isAllDay
-            startAt = Self.wireDate(event.startAt, isAllDay: isAllDay)
-            endAt = Self.wireDate(event.endAt, isAllDay: isAllDay)
+            startAt = event.startAt
+            endAt = event.endAt
             status = event.status.rawValue
             availability = event.availability.rawValue
             location = event.location
@@ -701,64 +685,28 @@ nonisolated struct MCPCalendarTools: Sendable {
             notes = event.notes
             structuredLocation = event.structuredLocation
             timeZone = event.timeZoneIdentifier
-            createdAt = event.createdAt.map(MCPToolSupport.iso8601)
-            modifiedAt = event.modifiedAt.map(MCPToolSupport.iso8601)
+            createdAt = event.createdAt
+            modifiedAt = event.modifiedAt
             alarms = event.alarms.map(AlarmOutput.init)
             recurrenceRules = event.recurrenceRules.map(RecurrenceOutput.init)
             hasAlarms = event.hasAlarms
             isRecurring = event.isRecurring
             listTitle = event.calendarTitle
             let eventTimeZone = event.timeZoneIdentifier.flatMap(TimeZone.init(identifier:)) ?? .current
-            startDate = event.isAllDay ? Self.dateOnly(event.startAt, timeZone: eventTimeZone) : nil
-            endDate = event.isAllDay ? Self.dateOnly(event.endAt, timeZone: eventTimeZone) : nil
-            occurrenceStart = event.identity.occurrence.map { MCPToolSupport.iso8601($0.occurrenceStart) }
-            originalStartAt = event.identity.occurrence.map { MCPToolSupport.iso8601($0.originalStart) }
+            startDate = event.isAllDay ? MCPDateCoding.dateOnly(event.startAt, timeZone: eventTimeZone) : nil
+            endDate = event.isAllDay ? MCPDateCoding.dateOnly(event.endAt, timeZone: eventTimeZone) : nil
+            occurrenceStart = event.identity.occurrence?.occurrenceStart
+            originalStartAt = event.identity.occurrence?.originalStart
             isDetached = event.identity.occurrence?.isDetached
-            organizer = event.organizer.map(ParticipantOutput.init)
-            attendees = event.attendees.map(ParticipantOutput.init)
-        }
-
-        private static func wireDate(_ date: Date, isAllDay: Bool) -> String {
-            MCPToolSupport.iso8601(date)
-        }
-
-        private static func dateOnly(_ date: Date, timeZone: TimeZone) -> String {
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.calendar = Calendar(identifier: .gregorian)
-            formatter.timeZone = timeZone
-            formatter.dateFormat = "yyyy-MM-dd"
-            return formatter.string(from: date)
-        }
-
-        private enum CodingKeys: String, CodingKey {
-            case id, title, status, availability, location, url, notes, organizer, attendees, alarms
-            case externalID = "external_id"
-            case calendarID = "calendar_id"
-            case calendarTitle = "calendar_title"
-            case startAt = "start_at"
-            case endAt = "end_at"
-            case isAllDay = "is_all_day"
-            case modifiedAt = "modified_at"
-            case structuredLocation = "structured_location"
-            case timeZone = "time_zone"
-            case createdAt = "created_at"
-            case recurrenceRules = "recurrence_rules"
-            case hasAlarms = "has_alarms"
-            case isRecurring = "is_recurring"
-            case listTitle = "list_title"
-            case startDate = "start_date"
-            case endDate = "end_date"
-            case occurrenceStart = "occurrence_start"
-            case originalStartAt = "original_start_at"
-            case isDetached = "is_detached"
+            organizer = event.organizer
+            attendees = event.attendees
         }
     }
 
-    private struct AlarmOutput: Codable, Sendable {
+    private struct AlarmOutput: Encodable, Sendable {
         let type: String
         let minutes: Int?
-        let at: String?
+        let at: Date?
         let proximity: String?
         let locationTitle: String?
         let latitude: Double?
@@ -771,7 +719,7 @@ nonisolated struct MCPCalendarTools: Sendable {
         init(_ alarm: CalendarAlarm) {
             type = alarm.kind.rawValue
             minutes = alarm.relativeOffsetMinutes.map { Int((-1 * $0).rounded()) }
-            at = alarm.absoluteAt.map(MCPToolSupport.iso8601)
+            at = alarm.absoluteAt
             proximity = alarm.proximity?.rawValue
             locationTitle = alarm.locationTitle
             latitude = alarm.latitude
@@ -781,15 +729,9 @@ nonisolated struct MCPCalendarTools: Sendable {
             emailAddress = alarm.emailAddress
             soundName = alarm.soundName
         }
-        private enum CodingKeys: String, CodingKey {
-            case type, minutes, at, proximity, latitude, longitude, radius, action
-            case locationTitle = "location_title"
-            case emailAddress = "email_address"
-            case soundName = "sound_name"
-        }
     }
 
-    private struct RecurrenceOutput: Codable, Sendable {
+    private struct RecurrenceOutput: Encodable, Sendable {
         let frequency: String
         let interval: Int
         let byDay: [String]
@@ -799,7 +741,7 @@ nonisolated struct MCPCalendarTools: Sendable {
         let byYearDay: [Int]
         let bySetPos: [Int]
         let firstDayOfWeek: String?
-        let endAt: String?
+        let endAt: Date?
         let occurrenceCount: Int?
 
         init(_ rule: CalendarRecurrenceRule) {
@@ -816,108 +758,52 @@ nonisolated struct MCPCalendarTools: Sendable {
             byYearDay = rule.daysOfTheYear
             bySetPos = rule.setPositions
             firstDayOfWeek = rule.firstDayOfTheWeek?.rawValue
-            if case .endDate(let date)? = rule.end { endAt = MCPToolSupport.iso8601(date) } else { endAt = nil }
+            if case .endDate(let date)? = rule.end { endAt = date } else { endAt = nil }
             if case .occurrenceCount(let count)? = rule.end { occurrenceCount = count } else { occurrenceCount = nil }
         }
-        private enum CodingKeys: String, CodingKey {
-            case frequency, interval
-            case byDay = "by_day"
-            case byMonthDay = "by_month_day"
-            case byMonth = "by_month"
-            case byWeekNo = "by_week_no"
-            case byYearDay = "by_year_day"
-            case bySetPos = "by_set_pos"
-            case firstDayOfWeek = "first_day_of_week"
-            case endAt = "end_at"
-            case occurrenceCount = "occurrence_count"
-        }
     }
 
-    private struct ParticipantOutput: Codable, Sendable {
-        let name: String?
-        let email: String?
-        let url: String?
-        let status: String
-        let role: String
-        let type: String
-        let isCurrentUser: Bool
-
-        init(_ participant: CalendarParticipant) {
-            name = participant.name
-            email = participant.email
-            url = participant.url?.absoluteString
-            status = participant.status.rawValue
-            role = participant.role.rawValue
-            type = participant.type.rawValue
-            isCurrentUser = participant.isCurrentUser
-        }
-
-        private enum CodingKeys: String, CodingKey {
-            case name, email, url, status, role, type
-            case isCurrentUser = "is_current_user"
-        }
-    }
-
-    private struct BusyWindowOutput: Codable, Sendable {
-        let startAt: String
-        let endAt: String
+    private struct BusyWindowOutput: Encodable, Sendable {
+        let startAt: Date
+        let endAt: Date
         let eventCount: Int
         let events: [BusyEventOutput]
 
-        init(_ window: CalendarBusyWindow, events: [String: CalendarEvent]) {
-            startAt = MCPToolSupport.iso8601(window.startAt)
-            endAt = MCPToolSupport.iso8601(window.endAt)
-            self.events = window.eventIDs.compactMap { events[$0] }.map(BusyEventOutput.init)
-            eventCount = self.events.count
-        }
-
         init(start: Date, end: Date, events: [CalendarEvent]) {
-            startAt = MCPToolSupport.iso8601(start)
-            endAt = MCPToolSupport.iso8601(end)
+            startAt = start
+            endAt = end
             self.events = events.map(BusyEventOutput.init)
             eventCount = self.events.count
         }
-
-        private enum CodingKeys: String, CodingKey {
-            case startAt = "start_at"
-            case endAt = "end_at"
-            case eventCount = "event_count"
-            case events
-        }
     }
 
-    private struct TimeWindowOutput: Codable, Sendable {
-        let startAt: String
-        let endAt: String
-        init(start: Date, end: Date) { startAt = MCPToolSupport.iso8601(start); endAt = MCPToolSupport.iso8601(end) }
-        private enum CodingKeys: String, CodingKey { case startAt = "start_at"; case endAt = "end_at" }
+    private struct TimeWindowOutput: Encodable, Sendable {
+        let startAt: Date
+        let endAt: Date
     }
 
-    private struct BusyEventOutput: Codable, Sendable {
+    private struct BusyEventOutput: Encodable, Sendable {
         let id: String
-        let occurrenceStart: String?
-        let originalStartAt: String?
+        let occurrenceStart: Date?
+        let originalStartAt: Date?
         let title: String
-        let startAt: String
-        let endAt: String
+        let startAt: Date
+        let endAt: Date
         let isAllDay: Bool
         let availability: String
         let calendarID: String
         let calendarTitle: String
         init(_ event: CalendarEvent) {
-            id = calendarOpaqueID(event);
-            occurrenceStart = event.identity.occurrence.map { MCPToolSupport.iso8601($0.occurrenceStart) }
-            originalStartAt = event.identity.occurrence.map { MCPToolSupport.iso8601($0.originalStart) }
-            title = event.title ?? ""; startAt = MCPToolSupport.iso8601(event.startAt);
-            endAt = MCPToolSupport.iso8601(event.endAt)
-            isAllDay = event.isAllDay; availability = event.availability.rawValue
-            calendarID = event.identity.calendarID; calendarTitle = event.calendarTitle
-        }
-        private enum CodingKeys: String, CodingKey {
-            case id, title, availability
-            case occurrenceStart = "occurrence_start"; case originalStartAt = "original_start_at"
-            case startAt = "start_at"; case endAt = "end_at"; case isAllDay = "is_all_day"
-            case calendarID = "calendar_id"; case calendarTitle = "calendar_title"
+            id = calendarOpaqueID(event)
+            occurrenceStart = event.identity.occurrence?.occurrenceStart
+            originalStartAt = event.identity.occurrence?.originalStart
+            title = event.title ?? ""
+            startAt = event.startAt
+            endAt = event.endAt
+            isAllDay = event.isAllDay
+            availability = event.availability.rawValue
+            calendarID = event.identity.calendarID
+            calendarTitle = event.calendarTitle
         }
     }
 
@@ -1259,17 +1145,11 @@ nonisolated struct MCPCalendarTools: Sendable {
             "uniqueItems": .bool(true), "maxItems": .int(366),
         ])
     }
-}
 
-private nonisolated func calendarOpaqueID(_ event: CalendarEvent) -> String {
-    struct Wire: Codable {
-        let eventID: String
-        let calendarID: String
-        let sourceID: String
-        let isDetached: Bool
+    private static func calendarOpaqueID(_ event: CalendarEvent) -> String {
+        let wire = EventIdentityWire(
+            eventID: event.identity.eventID, calendarID: event.identity.calendarID,
+            sourceID: event.identity.sourceID, isDetached: event.identity.occurrence?.isDetached ?? false)
+        return (try? EventIdentityWire.encoder.encode(wire).base64EncodedString()) ?? event.identity.stableID
     }
-    let wire = Wire(
-        eventID: event.identity.eventID, calendarID: event.identity.calendarID,
-        sourceID: event.identity.sourceID, isDetached: event.identity.occurrence?.isDetached ?? false)
-    return (try? JSONEncoder().encode(wire).base64EncodedString()) ?? event.identity.stableID
 }

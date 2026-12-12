@@ -1,5 +1,6 @@
 import Foundation
 import MCP
+import Synchronization
 
 nonisolated enum MCPToolSupport {
     nonisolated static func error(_ message: String) -> CallTool.Result {
@@ -9,13 +10,13 @@ nonisolated enum MCPToolSupport {
         )
     }
 
-    static func result<Output: Codable>(
+    static func result<Output: Encodable>(
         text: String,
         output: Output
     ) throws -> CallTool.Result {
         try CallTool.Result(
             content: [.text(text: text, annotations: nil, _meta: nil)],
-            structuredContent: output,
+            structuredContent: Optional.some(MCPDateCoding.structured(output)),
             isError: false
         )
     }
@@ -47,24 +48,7 @@ nonisolated enum MCPToolSupport {
             if required { throw MCPToolInputError.invalid("\(key) is required.") }
             return nil
         }
-        if let parsed = ISO8601DateFormatter.withFractionalSeconds.date(from: raw)
-            ?? ISO8601DateFormatter.internetDateTime.date(from: raw)
-        {
-            return parsed
-        }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.timeZone = timeZone
-        formatter.dateFormat = raw.count == 10 ? "yyyy-MM-dd" : "yyyy-MM-dd'T'HH:mm:ss"
-        guard let parsed = formatter.date(from: raw) else {
-            throw MCPToolInputError.invalid("\(key) must be an ISO 8601 date or date-time.")
-        }
-        return parsed
-    }
-
-    nonisolated static func iso8601(_ date: Date) -> String {
-        ISO8601DateFormatter.internetDateTime.string(from: date)
+        return try MCPDateCoding.parse(raw, key: key, timeZone: timeZone)
     }
 }
 
@@ -78,16 +62,54 @@ nonisolated enum MCPToolInputError: LocalizedError, Sendable {
     }
 }
 
-private extension ISO8601DateFormatter {
-    nonisolated static var internetDateTime: ISO8601DateFormatter {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter
+nonisolated enum MCPDateCoding {
+    private static let encoder: JSONEncoder = {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        return encoder
+    }()
+
+    static func structured(_ output: some Encodable) throws -> Value {
+        try JSONDecoder().decode(Value.self, from: encoder.encode(output))
     }
 
-    nonisolated static var withFractionalSeconds: ISO8601DateFormatter {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter
+    private struct Formatters {
+        let internet = ISO8601DateFormatter()
+        let fractional = ISO8601DateFormatter()
+        let day = DateFormatter()
+        let local = DateFormatter()
+
+        init() {
+            fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            for formatter in [day, local] {
+                formatter.locale = Locale(identifier: "en_US_POSIX")
+                formatter.calendar = Calendar(identifier: .gregorian)
+            }
+            day.dateFormat = "yyyy-MM-dd"
+            local.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
+        }
+    }
+
+    // A local date and its time zone must be read or changed together across concurrent requests.
+    private static let formatters = Mutex(Formatters())
+
+    static func parse(_ raw: String, key: String, timeZone: TimeZone = .current) throws -> Date {
+        try formatters.withLock { formats in
+            if let date = formats.fractional.date(from: raw) ?? formats.internet.date(from: raw) { return date }
+            let formatter = raw.count == 10 ? formats.day : formats.local
+            formatter.timeZone = timeZone
+            guard let date = formatter.date(from: raw) else {
+                throw MCPToolInputError.invalid("\(key) must be an ISO 8601 date or date-time.")
+            }
+            return date
+        }
+    }
+
+    static func dateOnly(_ date: Date, timeZone: TimeZone) -> String {
+        formatters.withLock { formats in
+            formats.day.timeZone = timeZone
+            return formats.day.string(from: date)
+        }
     }
 }
