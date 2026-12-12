@@ -526,3 +526,146 @@ actor TestSuspensionGate {
         for continuation in pending { continuation.resume() }
     }
 }
+
+#if os(macOS)
+    @MainActor
+    final class FakeShellPresenter: MacShellPresenting {
+        var onVisibilityChange: (() -> Void)?
+        private(set) var isPanelVisible = false
+        private(set) var applyDockVisibilityCalls: [Bool] = []
+        private(set) var openSettingsCalls: [Bool] = []
+        private(set) var settingsDidAppearCalls: [Bool] = []
+        private(set) var settingsDidDisappearCalls: [Bool] = []
+        private(set) var showTransientPanelCallCount = 0
+        private(set) var hidePanelCallCount = 0
+
+        func showPanel(appModel: any MacDictationPanelCoordinating) {
+            isPanelVisible = true
+            onVisibilityChange?()
+        }
+
+        func showTransientPanel(appModel: any MacDictationPanelCoordinating) {
+            showTransientPanelCallCount += 1
+            isPanelVisible = true
+            onVisibilityChange?()
+        }
+
+        func hidePanel() {
+            hidePanelCallCount += 1
+            isPanelVisible = false
+            onVisibilityChange?()
+        }
+
+        func togglePanel(appModel: any MacDictationPanelCoordinating) {
+            isPanelVisible.toggle()
+            onVisibilityChange?()
+        }
+
+        func panelDidHide() {
+            isPanelVisible = false
+            onVisibilityChange?()
+        }
+
+        func cancelScheduledPanelHide() {}
+
+        func scheduleTransientPanelHideIfNeeded(currentState: @escaping @MainActor () -> DictationState) {
+            _ = currentState()
+        }
+
+        func applyDockVisibility(showInDock: Bool) {
+            applyDockVisibilityCalls.append(showInDock)
+        }
+
+        func openSettings(currentShowInDockPreference: Bool, using action: () -> Void) {
+            openSettingsCalls.append(currentShowInDockPreference)
+            action()
+        }
+
+        func settingsDidAppear(currentShowInDockPreference: Bool) {
+            settingsDidAppearCalls.append(currentShowInDockPreference)
+        }
+
+        func settingsDidDisappear(currentShowInDockPreference: Bool) {
+            settingsDidDisappearCalls.append(currentShowInDockPreference)
+        }
+    }
+
+    @MainActor
+    private final class TestPermissionGatePresenter: MacPermissionGatePresenting {
+
+        func show(appModel: any MacPermissionsCoordinating) {}
+
+        func hide() {}
+    }
+
+    @MainActor
+    private final class TestHotkeyRegistrar: MacDictationHotkeyRegistering {
+
+        func clearDictationHandlers() {}
+
+        func registerDictationKeyDown(_ handler: @escaping () -> Void) {}
+    }
+
+    @MainActor
+    private final class TestMediaPlaybackController: MediaPlaybackControlling {
+        func pausePlaybackIfNeeded() {}
+
+        func resumePlaybackIfNeeded() {}
+    }
+
+    private final class SessionWorkspace: AppBranchWorkspaceObserving {
+        var frontmostApplication: AppBranchWorkspaceApplicationSnapshot?
+
+        func observeFrontmostApplicationChanges(_ handler: @escaping () -> Void) -> AppBranchWorkspaceObservationToken {
+            AppBranchWorkspaceObservationToken(observer: NSObject())
+        }
+
+        func removeObservation(_ token: AppBranchWorkspaceObservationToken) {}
+    }
+
+    @MainActor
+    final class SessionFixture {
+        let speechService = ControllableSpeechService()
+        let textInjectionService = TestTextInjectionService()
+        let clipboardService = TestClipboardService()
+        let shell = FakeShellPresenter()
+        let workflow: MacDictationWorkflowController
+        let session: MacAppSessionController
+
+        init(defaults: UserDefaults? = nil, clock: TestClock? = nil, bundleID: String? = nil) {
+            let preferences = defaults ?? TestSupport.makeUserDefaults()
+            if defaults == nil {
+                preferences.set(true, forKey: MacPreferences.onboardingCompleted)
+                preferences.set(false, forKey: MacPreferences.interactionSoundsEnabled)
+            }
+            let capture = MacDictationCaptureCoordinator(
+                clipboardService: clipboardService,
+                textInjectionService: textInjectionService,
+                pasteboard: NSPasteboard(name: .init("StetTests.\(UUID().uuidString)")),
+                frontmostBundleIdentifierProvider: { bundleID }
+            )
+            workflow = MacDictationWorkflowController(
+                dictationViewModel: DictationViewModel(session: DictationSession(speechService: speechService)),
+                captureCoordinator: capture,
+                mediaPlaybackController: TestMediaPlaybackController(),
+                settingsStore: DictationSettingsStore(defaults: preferences, secretStore: TestSecretStore()),
+                interactionSoundPlayer: InteractionSoundPlayer(),
+                mediaResumeDelay: .zero
+            )
+            session = MacAppSessionController(
+                workflowController: workflow,
+                shellPresentationController: shell,
+                permissionGateController: TestPermissionGatePresenter(),
+                permissionManager: MacPermissionManager(
+                    textInjectionService: textInjectionService, microphoneAccessStatusProvider: { .allowed }),
+                appBranchMonitor: AppBranchMonitor(workspace: SessionWorkspace()),
+                defaults: preferences,
+                notificationCenter: NotificationCenter(),
+                hotkeyRegistrar: TestHotkeyRegistrar()
+            )
+            if let clock {
+                session.clipboardPendingAutoDismissSleep = { try await clock.sleep(for: $0) }
+            }
+        }
+    }
+#endif
