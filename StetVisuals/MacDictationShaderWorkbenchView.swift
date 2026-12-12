@@ -1,4 +1,4 @@
-#if os(macOS)
+#if os(macOS) && DEBUG
     import AppKit
     import AVFoundation
     import Combine
@@ -502,14 +502,12 @@
         }
     }
 
-    #if DEBUG
-        #Preview("Shader Debug Window") {
-            if #available(macOS 15.0, *) {
-                MacDictationShaderWorkbenchView()
-            } else {
-                Text("Requires macOS 15 or newer")
-                    .padding()
-            }
+    #Preview("Shader Debug Window") {
+        if #available(macOS 15.0, *) {
+            MacDictationShaderWorkbenchView()
+        } else {
+            Text("Requires macOS 15 or newer")
+                .padding()
         }
-    #endif
+    }
 #endif
