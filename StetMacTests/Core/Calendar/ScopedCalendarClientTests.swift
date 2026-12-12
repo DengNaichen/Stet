@@ -7,21 +7,23 @@
     @MainActor
     @Suite("Scoped Calendar Client")
     struct ScopedCalendarClientTests {
-        @Test func exposesOnlySelectedCalendarsAndScopesDefaultQueries() throws {
+        @Test(arguments: [true, false])
+        func exposesOnlySelectedCalendarsAndScopesDefaultQueries(asyncRead: Bool) async throws {
             let client = ScopedCalendarFake()
             let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
             let selection = SelectedCalendarStore(defaults: defaults, key: "selected")
             selection.save(["work"])
             let scoped = ScopedCalendarClient(client: client, selectionStore: selection)
 
-            #expect(try scoped.calendars().map(\.id) == ["work"])
-            _ = try scoped.events(
-                matching: CalendarEventQuery(
-                    startAt: Date(timeIntervalSince1970: 1),
-                    endAt: Date(timeIntervalSince1970: 2),
-                    calendarIDs: []
-                )
-            )
+            let query = CalendarEventQuery(
+                startAt: Date(timeIntervalSince1970: 1), endAt: Date(timeIntervalSince1970: 2), calendarIDs: [])
+            if asyncRead {
+                #expect(try await scoped.queryCalendars().map(\.id) == ["work"])
+                _ = try await scoped.queryEvents(matching: query)
+            } else {
+                #expect(try scoped.calendars().map(\.id) == ["work"])
+                _ = try scoped.events(matching: query)
+            }
             #expect(client.lastQuery?.calendarIDs == ["work"])
         }
 

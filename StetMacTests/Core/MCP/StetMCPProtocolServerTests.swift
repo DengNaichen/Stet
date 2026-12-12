@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Testing
 
@@ -6,145 +7,68 @@ import Testing
 @MainActor
 @Suite("Stet MCP Protocol Server")
 struct StetMCPProtocolServerTests {
-    @Test func clientCancellationReachesTheRunningToolQuery() async throws {
+    @Test(arguments: [true, false])
+    func cancellationReachesRunningToolQuery(byClient: Bool) async throws {
         let calendar = MCPCalendarStub()
         let gate = CalendarQueryGate()
         calendar.queryGate = gate
-        let server = StetMCPProtocolServer(catalog: MCPStubMeetingCatalog(), calendarWriteClient: calendar)
-        try await server.start()
-        try await initialize(server)
-        let body = try jsonData([
-            "jsonrpc": "2.0", "id": 2, "method": "tools/call",
-            "params": ["name": MCPCalendarTools.listCalendarsToolName, "arguments": [:]],
-        ])
+        let server = try await start(write: calendar)
+
+        let body = try requestData("tools/call", params: ["name": "calendar_calendars_list", "arguments": [:]])
         let request = Task {
             await server.handleRawRequest(method: "POST", headers: protocolHeaders, body: body)
         }
         #expect(await TestSupport.eventuallyAsync { await gate.started })
 
-        let cancellation = await server.handleRawRequest(
-            method: "POST", headers: protocolHeaders,
-            body: try jsonData([
-                "jsonrpc": "2.0", "method": "notifications/cancelled",
-                "params": ["requestId": 2, "reason": "Client no longer needs this query"],
-            ])
-        )
-        #expect(cancellation.statusCode == 202)
-        // Assert before stop() so server-wide cleanup cannot hide lost client cancellation.
-        #expect(await TestSupport.eventuallyAsync { await gate.cancelled })
-
-        await server.stop()
-        _ = await request.value
-    }
-
-    @Test func stoppingCancelsAndDrainsToolHandlers() async throws {
-        let calendar = MCPCalendarStub()
-        let gate = CalendarQueryGate()
-        calendar.queryGate = gate
-        let server = StetMCPProtocolServer(catalog: MCPStubMeetingCatalog(), calendarWriteClient: calendar)
-        try await server.start()
-        try await initialize(server)
-        let body = try jsonData([
-            "jsonrpc": "2.0", "id": 2, "method": "tools/call",
-            "params": ["name": MCPCalendarTools.listCalendarsToolName, "arguments": [:]],
-        ])
-        let request = Task {
-            await server.handleRawRequest(method: "POST", headers: protocolHeaders, body: body)
+        if byClient {
+            let cancellation = await server.handleRawRequest(
+                method: "POST", headers: protocolHeaders,
+                body: try jsonData([
+                    "jsonrpc": "2.0", "method": "notifications/cancelled",
+                    "params": ["requestId": 2, "reason": "Client no longer needs this query"],
+                ])
+            )
+            #expect(cancellation.statusCode == 202)
+            // Check before stop() so server cleanup cannot hide lost client cancellation.
+            #expect(await TestSupport.eventuallyAsync { await gate.cancelled })
         }
-        #expect(await TestSupport.eventuallyAsync { await gate.started })
         await server.stop()
         #expect(await gate.cancelled)
         _ = await request.value
     }
 
     @Test func listsMeetingTools() async throws {
-        let server = StetMCPProtocolServer(catalog: MCPStubMeetingCatalog())
-        try await server.start()
+        let server = try await start()
         defer { Task { await server.stop() } }
-        try await initialize(server)
 
-        let listResponse = await server.handleRawRequest(
-            method: "POST",
-            headers: protocolHeaders,
-            body: try jsonData([
-                "jsonrpc": "2.0",
-                "id": 2,
-                "method": "tools/list",
-                "params": [:],
-            ])
-        )
-        #expect(listResponse.statusCode == 200)
-        let listJSON = try responseJSON(listResponse)
-        let listResult = try #require(listJSON["result"] as? [String: Any])
-        let tools = try #require(listResult["tools"] as? [[String: Any]])
+        let tools = try await listedTools(server)
         #expect(
             tools.map { $0["name"] as? String } == [
-                StetMCPProtocolServer.listMeetingsToolName,
-                StetMCPProtocolServer.listUnorganizedMeetingsToolName,
-                StetMCPProtocolServer.getMeetingTranscriptToolName,
-                MCPExpectedMeetingTools.listExpectedMeetingsToolName,
-                MCPExpectedMeetingTools.getExpectedMeetingToolName,
+                "stet_list_meetings", "stet_list_unorganized_meetings", "stet_get_meeting_transcript",
+                "stet_list_expected_meetings", "stet_get_expected_meeting",
             ])
         #expect(tools.allSatisfy { $0["inputSchema"] != nil && $0["outputSchema"] != nil })
     }
 
-    @Test func callsMeetingToolsAndReturnsStructuredContent() async throws {
-        let catalog = MCPStubMeetingCatalog()
-        let server = StetMCPProtocolServer(catalog: catalog)
-        try await server.start()
+    @Test(arguments: ["stet_list_meetings", "stet_list_unorganized_meetings"])
+    func listsRecordings(_ name: String) async throws {
+        let server = try await start()
         defer { Task { await server.stop() } }
-        try await initialize(server)
-
-        let listResponse = await server.handleRawRequest(
-            method: "POST",
-            headers: protocolHeaders,
-            body: try jsonData([
-                "jsonrpc": "2.0",
-                "id": 2,
-                "method": "tools/call",
-                "params": [
-                    "name": StetMCPProtocolServer.listMeetingsToolName,
-                    "arguments": ["limit": 5],
-                ],
-            ])
-        )
-        let listResult = try #require(try responseJSON(listResponse)["result"] as? [String: Any])
-        #expect(listResult["isError"] as? Bool == false)
-        let listStructured = try #require(listResult["structuredContent"] as? [String: Any])
-        let meetings = try #require(listStructured["meetings"] as? [[String: Any]])
+        let result = try await callTool(
+            server, name: name, arguments: name == "stet_list_meetings" ? ["limit": 5] : [:])
+        #expect(result["isError"] as? Bool == false)
+        let meetings = try #require(try structured(result)["meetings"] as? [JSON])
         #expect(meetings.first?["id"] as? String == "2026-09-12 16-20-01")
         #expect(meetings.first?["status"] as? String == "ready")
+        #expect(meetings.first?["started_at"] as? String == "2026-09-12T08:20:01Z")
+        #expect(meetings.first?["transcript"] == nil)
+    }
 
-        let inboxResponse = await server.handleRawRequest(
-            method: "POST",
-            headers: protocolHeaders,
-            body: try jsonData([
-                "jsonrpc": "2.0",
-                "id": 3,
-                "method": "tools/call",
-                "params": [
-                    "name": StetMCPProtocolServer.listUnorganizedMeetingsToolName,
-                    "arguments": [:],
-                ],
-            ])
-        )
-        let inboxResult = try #require(try responseJSON(inboxResponse)["result"] as? [String: Any])
-        #expect(inboxResult["isError"] as? Bool == false)
-
-        let getResponse = await server.handleRawRequest(
-            method: "POST",
-            headers: protocolHeaders,
-            body: try jsonData([
-                "jsonrpc": "2.0",
-                "id": 4,
-                "method": "tools/call",
-                "params": [
-                    "name": StetMCPProtocolServer.getMeetingTranscriptToolName,
-                    "arguments": ["meeting_id": "2026-09-12 16-20-01"],
-                ],
-            ])
-        )
-        let getResult = try #require(try responseJSON(getResponse)["result"] as? [String: Any])
+    @Test func getsTranscript() async throws {
+        let server = try await start()
+        defer { Task { await server.stop() } }
+        let getResult = try await callTool(
+            server, name: "stet_get_meeting_transcript", arguments: ["meeting_id": "2026-09-12 16-20-01"])
         #expect(getResult["isError"] as? Bool == false)
         let content = try #require(getResult["content"] as? [[String: Any]])
         #expect(content.first?["text"] as? String == "hello from the room")
@@ -177,103 +101,37 @@ struct StetMCPProtocolServerTests {
         defer { Task { await server.stop() } }
         try await initialize(server)
 
-        let listResponse = await server.handleRawRequest(
-            method: "POST",
-            headers: protocolHeaders,
-            body: try jsonData([
-                "jsonrpc": "2.0",
-                "id": 2,
-                "method": "tools/call",
-                "params": [
-                    "name": MCPExpectedMeetingTools.listExpectedMeetingsToolName,
-                    "arguments": [
-                        "from": "2026-09-12T00:00:00+08:00",
-                        "to": "2026-09-14T00:00:00+08:00",
-                    ],
-                ],
-            ])
-        )
-        let listResult = try #require(try responseJSON(listResponse)["result"] as? [String: Any])
-        let listStructured = try #require(listResult["structuredContent"] as? [String: Any])
+        let list = try await callTool(
+            server, name: "stet_list_expected_meetings",
+            arguments: ["from": "2026-09-12T00:00:00+08:00", "to": "2026-09-14T00:00:00+08:00"])
+        let listStructured = try structured(list)
         let meetings = try #require(listStructured["meetings"] as? [[String: Any]])
         #expect(meetings.first?["title"] as? String == "Project sync")
 
-        let getResponse = await server.handleRawRequest(
-            method: "POST",
-            headers: protocolHeaders,
-            body: try jsonData([
-                "jsonrpc": "2.0",
-                "id": 3,
-                "method": "tools/call",
-                "params": [
-                    "name": MCPExpectedMeetingTools.getExpectedMeetingToolName,
-                    "arguments": ["id": expected.id.uuidString],
-                ],
-            ])
-        )
-        let getResult = try #require(try responseJSON(getResponse)["result"] as? [String: Any])
-        let getStructured = try #require(getResult["structuredContent"] as? [String: Any])
-        #expect(getStructured["external_id"] as? String == "event-1")
+        let result = try await callTool(
+            server, name: "stet_get_expected_meeting", arguments: ["id": expected.id.uuidString])
+        let meeting = try structured(result)
+        #expect(meeting["external_id"] as? String == "event-1")
+        #expect(meeting["scheduled_start_at"] as? String == "2026-09-11T20:00:00Z")
+        #expect(meeting["meeting_url"] as? String == "https://example.com/meeting")
+        #expect(meeting["source_modified_at"] == nil)
+        #expect(NSDictionary(dictionary: meeting).isEqual(to: try #require(meetings.first)))
     }
 
-    @Test func unknownToolInvalidLimitAndCatalogFailuresAreToolErrors() async throws {
-        let catalog = MCPStubMeetingCatalog(error: MCPMeetingError.noReadyMeeting)
-        let server = StetMCPProtocolServer(catalog: catalog)
-        try await server.start()
+    @Test(arguments: [
+        ("stet_transcribe_audio", "Unknown tool: stet_transcribe_audio"),
+        ("stet_list_meetings", "limit must be an integer of at least 1."),
+        ("stet_get_meeting_transcript", "No unorganized meeting transcript is available."),
+        ("calendar_events_fetch", "Calendar access is unavailable."),
+        ("stet_get_expected_meeting", "Expected meeting access is unavailable."),
+    ])
+    func toolErrors(name: String, message: String) async throws {
+        let server = try await start(catalog: MCPStubMeetingCatalog(error: .noReadyMeeting))
         defer { Task { await server.stop() } }
-        try await initialize(server)
-
-        let unknown = await server.handleRawRequest(
-            method: "POST",
-            headers: protocolHeaders,
-            body: try jsonData([
-                "jsonrpc": "2.0",
-                "id": 2,
-                "method": "tools/call",
-                "params": [
-                    "name": "stet_transcribe_audio",
-                    "arguments": [:],
-                ],
-            ])
-        )
-        let unknownResult = try #require(try responseJSON(unknown)["result"] as? [String: Any])
-        #expect(unknownResult["isError"] as? Bool == true)
-
-        let invalidLimit = await server.handleRawRequest(
-            method: "POST",
-            headers: protocolHeaders,
-            body: try jsonData([
-                "jsonrpc": "2.0",
-                "id": 3,
-                "method": "tools/call",
-                "params": [
-                    "name": StetMCPProtocolServer.listMeetingsToolName,
-                    "arguments": ["limit": 0],
-                ],
-            ])
-        )
-        let invalidLimitResult = try #require(
-            try responseJSON(invalidLimit)["result"] as? [String: Any]
-        )
-        #expect(invalidLimitResult["isError"] as? Bool == true)
-
-        let emptyInbox = await server.handleRawRequest(
-            method: "POST",
-            headers: protocolHeaders,
-            body: try jsonData([
-                "jsonrpc": "2.0",
-                "id": 4,
-                "method": "tools/call",
-                "params": [
-                    "name": StetMCPProtocolServer.getMeetingTranscriptToolName,
-                    "arguments": [:],
-                ],
-            ])
-        )
-        let emptyInboxResult = try #require(
-            try responseJSON(emptyInbox)["result"] as? [String: Any]
-        )
-        #expect(emptyInboxResult["isError"] as? Bool == true)
+        let result = try await callTool(
+            server, name: name, arguments: name == "stet_list_meetings" ? ["limit": 0] : [:])
+        #expect(result["isError"] as? Bool == true)
+        #expect(errorText(result) == message)
     }
 
     @Test func initializeIsIdempotentForClientReconnects() async throws {
@@ -284,21 +142,7 @@ struct StetMCPProtocolServerTests {
         try await initialize(server, id: 1)
         try await initialize(server, id: 2)
 
-        let listResponse = await server.handleRawRequest(
-            method: "POST",
-            headers: protocolHeaders,
-            body: try jsonData([
-                "jsonrpc": "2.0",
-                "id": 3,
-                "method": "tools/list",
-                "params": [:],
-            ])
-        )
-        #expect(listResponse.statusCode == 200)
-        let listJSON = try responseJSON(listResponse)
-        #expect(listJSON["error"] == nil)
-        let listResult = try #require(listJSON["result"] as? [String: Any])
-        let tools = try #require(listResult["tools"] as? [[String: Any]])
+        let tools = try await listedTools(server, id: 3)
         #expect(tools.count == 5)
     }
 
@@ -318,42 +162,51 @@ struct StetMCPProtocolServerTests {
 
     @Test func calendarToolsRespectReadAndWriteCapabilities() async throws {
         let calendar = MCPCalendarStub()
-        let readServer = StetMCPProtocolServer(
-            catalog: MCPStubMeetingCatalog(),
-            calendarReadClient: calendar
-        )
-        try await readServer.start()
+        let readServer = try await start(read: calendar)
         defer { Task { await readServer.stop() } }
-        try await initialize(readServer)
-
-        let readNames = try await listedToolNames(readServer)
-        #expect(Set(readNames).isSuperset(of: MCPCalendarTools.readNames))
-        #expect(Set(readNames).isDisjoint(with: MCPCalendarTools.writeNames))
-
-        let writeServer = StetMCPProtocolServer(
-            catalog: MCPStubMeetingCatalog(),
-            calendarWriteClient: calendar
-        )
-        try await writeServer.start()
+        let readNames = try await listedTools(readServer).compactMap { $0["name"] as? String }
+        let reads = ["calendar_calendars_list", "calendar_events_fetch", "calendar_events_get", "calendar_free_busy"]
+        let writes = ["calendar_events_create", "calendar_events_update", "calendar_events_delete"]
+        #expect(Array(readNames.dropFirst(5)) == reads)
+        #expect(Set(readNames).isDisjoint(with: writes))
+        let denied = try await callTool(readServer, name: "calendar_events_delete", arguments: [:])
+        #expect(denied["isError"] as? Bool == true)
+        #expect(errorText(denied) == "Calendar modifications are unavailable.")
+        let writeServer = try await start(write: calendar)
         defer { Task { await writeServer.stop() } }
-        try await initialize(writeServer)
-        let writeNames = try await listedToolNames(writeServer)
-        #expect(Set(writeNames).isSuperset(of: MCPCalendarTools.readNames.union(MCPCalendarTools.writeNames)))
+        let tools = try await listedTools(writeServer)
+        #expect(Array(tools.compactMap { $0["name"] as? String }.dropFirst(5)) == reads + writes)
+        // Hash each complete tools/list entry from 61d62f1, including descriptions, annotations and both schemas.
+        let baseline = [
+            "stet_list_meetings": "IgU7lPHU++TyZ6lNztfVWsU4DG1OjpY7ijGzMBsPGT8=",
+            "stet_list_unorganized_meetings": "NpRsFRh2Zyg34cbt+SnzlsQJMavbJz2ph7VSiIDZ27A=",
+            "stet_get_meeting_transcript": "pSnfUSuqu3QfxIEz6Du6bWUgmYMGGph22vZkqcTkuP4=",
+            "stet_list_expected_meetings": "RPBZ/USNEJ0hY/VylGSbzpewz082NFnevydJFtOf2q0=",
+            "stet_get_expected_meeting": "h11Isbu52ebeAChakwaQDrb9Yl1L6peGQPbACjNi2yY=",
+            "calendar_calendars_list": "TIkzv3gGIOxaW3GjN81OHDMjB2xzbzBli5TA9KBfGUU=",
+            "calendar_events_fetch": "8Runp4KzPFYDQ797KBGR5tEkmzeZbzWGHnbioZKCKb0=",
+            "calendar_events_get": "hTIeA2DkKrKLz98bzNXRdqzhfbTpVaIKPQWRH039w2Y=",
+            "calendar_free_busy": "ztFfqmMqOPEKqy+IM4Wj1xdxRCub0aKdl1yyzqpWJGI=",
+            "calendar_events_create": "6vnbYhA/AZJwAUrtjzNINXgkMCvBjfV9S7iYt2FcMDQ=",
+            "calendar_events_update": "PbEU/1Qc+QJ8yrMeuQR95H0kX5qIWDJmx0KozPU0pzA=",
+            "calendar_events_delete": "0O6I9mY777shs/dOwg1gnUY4ldtgHnEIfF8b+SjIAnA=",
+        ]
+        #expect(tools.count == baseline.count)
+        for tool in tools {
+            let name = try #require(tool["name"] as? String)
+            let data = try JSONSerialization.data(withJSONObject: tool, options: [.sortedKeys])
+            #expect(Data(SHA256.hash(data: data)).base64EncodedString() == baseline[name], "\(name)")
+        }
     }
 
     @Test func calendarFetchSupportsDateOnlyAndReturnsWireDTO() async throws {
         let calendar = MCPCalendarStub()
-        let server = StetMCPProtocolServer(
-            catalog: MCPStubMeetingCatalog(),
-            calendarReadClient: calendar
-        )
-        try await server.start()
+        let server = try await start(read: calendar)
         defer { Task { await server.stop() } }
-        try await initialize(server)
 
         let result = try await callTool(
             server,
-            name: MCPCalendarTools.fetchEventsToolName,
+            name: "calendar_events_fetch",
             arguments: [
                 "from": "2026-09-12",
                 "to": "2026-09-13",
@@ -370,48 +223,31 @@ struct StetMCPProtocolServerTests {
         #expect(events.first?["title"] as? String == "Recurring sync")
         #expect(events.first?["occurrence_start"] as? String != nil)
         #expect(events.first?["original_start_at"] as? String != nil)
+        let event = try #require(events.first)
+        #expect(event["start_at"] as? String == "2026-09-11T20:00:00Z")
+        #expect(event["is_detached"] as? Bool == true)
+        #expect(event["list_title"] as? String == "Work")
+        #expect((event["alarms"] as? [JSON])?.first?["minutes"] as? Int == 15)
+        #expect((event["recurrence_rules"] as? [JSON])?.first?["by_day"] as? [String] == ["MO"])
+        let id = try #require(event["id"] as? String)
+        let data = try #require(Data(base64Encoded: id))
+        let identity = try #require(JSONSerialization.jsonObject(with: data) as? JSON)
+        #expect(Set(identity.keys) == ["eventID", "calendarID", "sourceID", "isDetached"])
+        #expect(identity["isDetached"] as? Bool == true)
     }
 
     @Test func calendarWritesPassCreateClearAndRecurringIdentity() async throws {
         let calendar = MCPCalendarStub()
-        let server = StetMCPProtocolServer(
-            catalog: MCPStubMeetingCatalog(),
-            calendarWriteClient: calendar
-        )
-        try await server.start()
+        let server = try await start(write: calendar)
         defer { Task { await server.stop() } }
-        try await initialize(server)
 
-        let fetched = try await callTool(
-            server,
-            name: MCPCalendarTools.fetchEventsToolName,
-            arguments: [
-                "from": "2026-09-12T00:00:00Z",
-                "to": "2026-09-13T00:00:00Z",
-                "calendar_ids": ["calendar-1"],
-            ]
-        )
-        let fetchedContent = try #require(fetched["structuredContent"] as? [String: Any])
-        let fetchedEvents = try #require(fetchedContent["events"] as? [[String: Any]])
-        let wireEvent = try #require(fetchedEvents.first)
-        let id = try #require(wireEvent["id"] as? String)
-        let occurrenceStart = try #require(wireEvent["occurrence_start"] as? String)
-        let originalStart = try #require(wireEvent["original_start_at"] as? String)
-
-        _ = try await callTool(
-            server,
-            name: MCPCalendarTools.getEventToolName,
-            arguments: [
-                "id": id,
-                "occurrence_start": occurrenceStart,
-                "original_start_at": originalStart,
-            ]
-        )
+        let target = try await recurringTarget(server)
+        _ = try await callTool(server, name: "calendar_events_get", arguments: target)
         #expect(calendar.updatedIdentity?.occurrence?.isDetached == true)
 
         _ = try await callTool(
             server,
-            name: MCPCalendarTools.createEventToolName,
+            name: "calendar_events_create",
             arguments: [
                 "calendar_id": "calendar-1",
                 "title": "All day",
@@ -442,86 +278,114 @@ struct StetMCPProtocolServerTests {
         #expect(calendar.createdRequest?.alarms.count == 3)
         #expect(calendar.createdRequest?.recurrenceRules.first?.interval == 2)
 
-        _ = try await callTool(
-            server,
-            name: MCPCalendarTools.updateEventToolName,
-            arguments: [
-                "id": id,
-                "occurrence_start": occurrenceStart,
-                "original_start_at": originalStart,
-                "location": NSNull(),
-                "url": NSNull(),
-                "notes": NSNull(),
-                "span": "future_events",
-            ]
-        )
+        var clear = target
+        for key in ["location", "url", "notes", "time_zone", "alarms", "recurrence"] { clear[key] = NSNull() }
+        clear["span"] = "future_events"
+        _ = try await callTool(server, name: "calendar_events_update", arguments: clear)
         #expect(calendar.updatedIdentity?.occurrence?.isDetached == true)
         if case .futureEvents? = calendar.updatedSpan {} else { Issue.record("Expected future_events span") }
         #expect(calendar.updatedRequest?.location == .clear)
         #expect(calendar.updatedRequest?.url == .clear)
         #expect(calendar.updatedRequest?.notes == .clear)
 
-        _ = try await callTool(
-            server,
-            name: MCPCalendarTools.deleteEventToolName,
-            arguments: [
-                "id": id,
-                "occurrence_start": occurrenceStart,
-                "original_start_at": originalStart,
-                "span": "this_event",
-                "confirm": true,
-            ]
-        )
+        #expect(calendar.updatedRequest?.timeZoneIdentifier == .clear)
+        #expect(calendar.updatedRequest?.alarms == [])
+        #expect(calendar.updatedRequest?.recurrenceRules == [])
+
+        var patch = target
+        patch["notes"] = "New notes"
+        _ = try await callTool(server, name: "calendar_events_update", arguments: patch)
+        #expect(calendar.updatedRequest?.location == .unchanged)
+        #expect(calendar.updatedRequest?.notes == .set("New notes"))
+        #expect(calendar.updatedRequest?.alarms == nil)
+
+        var deletion = target
+        deletion["span"] = "this_event"
+        deletion["confirm"] = true
+        let result = try await callTool(server, name: "calendar_events_delete", arguments: deletion)
+        let deleted = try structured(result)
+        #expect(deleted["deleted"] as? Bool == true)
+        #expect(deleted["calendar_id"] as? String == "calendar-1")
+        #expect(deleted["span"] as? String == "this_event")
         #expect(calendar.deletedIdentity?.occurrence != nil)
         if case .thisEvent? = calendar.deletedSpan {} else { Issue.record("Expected this_event span") }
     }
 
-    @Test func calendarRejectsUnsafeRecurringMutationsAndEmptyUpdates() async throws {
-        let calendar = MCPCalendarStub()
-        let server = StetMCPProtocolServer(catalog: MCPStubMeetingCatalog(), calendarWriteClient: calendar)
-        try await server.start()
-        defer { Task { await server.stop() } }
-        try await initialize(server)
-
+    private func recurringTarget(_ server: StetMCPProtocolServer) async throws -> JSON {
         let fetched = try await callTool(
-            server, name: MCPCalendarTools.fetchEventsToolName,
-            arguments: ["from": "2026-09-12", "to": "2026-09-12"])
-        let content = try #require(fetched["structuredContent"] as? [String: Any])
-        let event = try #require((content["events"] as? [[String: Any]])?.first)
-        let id = try #require(event["id"] as? String)
+            server, name: "calendar_events_fetch", arguments: ["from": "2026-09-12", "to": "2026-09-12"])
+        let events = try #require(try structured(fetched)["events"] as? [JSON])
+        let event = try #require(events.first)
+        return [
+            "id": try #require(event["id"] as? String),
+            "occurrence_start": try #require(event["occurrence_start"] as? String),
+            "original_start_at": try #require(event["original_start_at"] as? String),
+        ]
+    }
 
-        let unsafe = try await callTool(
-            server, name: MCPCalendarTools.updateEventToolName,
-            arguments: ["id": id, "title": "Unsafe"])
-        #expect(unsafe["isError"] as? Bool == true)
-
-        let empty = try await callTool(
-            server, name: MCPCalendarTools.updateEventToolName,
-            arguments: [
-                "id": id,
-                "occurrence_start": event["occurrence_start"] as Any,
-                "original_start_at": event["original_start_at"] as Any,
-            ])
-        #expect(empty["isError"] as? Bool == true)
-
-        for (field, invalidValue) in [
-            ("notes", 42 as Any),
-            ("url", false as Any),
-            ("alarms", ["invalid": true] as Any),
-            ("recurrence", [] as Any),
-        ] {
-            let result = try await callTool(
-                server,
-                name: MCPCalendarTools.updateEventToolName,
-                arguments: [
-                    "id": id,
-                    "occurrence_start": event["occurrence_start"] as Any,
-                    "original_start_at": event["original_start_at"] as Any,
-                    field: invalidValue,
-                ]
-            )
-            #expect(result["isError"] as? Bool == true)
+    @Test(arguments: [
+        ("unsafe", "occurrence_start and original_start_at are required for recurring mutations."),
+        ("empty", "At least one event field must be updated."),
+        ("notes", "notes must be a string or null."), ("url", "url must be a URL string or null."),
+        ("alarms", "alarms must be an array or null."), ("recurrence", "recurrence must be an object or null."),
+        ("time_zone", "time_zone must be an IANA time zone identifier or null."),
+    ])
+    func rejectsInvalidUpdates(field: String, message: String) async throws {
+        let calendar = MCPCalendarStub()
+        let server = try await start(write: calendar)
+        defer { Task { await server.stop() } }
+        var arguments = try await recurringTarget(server)
+        let invalid: JSON = ["notes": 42, "url": false, "alarms": ["invalid": true], "recurrence": [], "time_zone": 1]
+        if field == "unsafe" {
+            arguments = ["id": arguments["id"] as Any, "title": "Unsafe"]
+        } else {
+            arguments[field] = invalid[field]
         }
+        let result = try await callTool(server, name: "calendar_events_update", arguments: arguments)
+        #expect(result["isError"] as? Bool == true)
+        #expect(errorText(result) == message)
+        #expect(calendar.updatedRequest == nil)
+    }
+
+    @Test(arguments: [
+        ("daily", "daily recurrence does not accept BY selectors."),
+        ("weekly", "weekly recurrence has invalid selectors."),
+        ("monthly", "monthly recurrence has invalid selectors."),
+    ])
+    func invalidRecurrenceStopsCreation(frequency: String, message: String) async throws {
+        let calendar = MCPCalendarStub()
+        let server = try await start(write: calendar)
+        defer { Task { await server.stop() } }
+        let result = try await callTool(
+            server, name: "calendar_events_create",
+            arguments: [
+                "title": "Sync", "start_at": "2026-09-12", "end_at": "2026-09-13",
+                "recurrence": ["frequency": frequency, "by_day": ["6MO"]],
+            ])
+        #expect(result["isError"] as? Bool == true)
+        #expect(errorText(result) == message)
+        #expect(calendar.createdRequest == nil)
+    }
+
+    @Test func freeBusyClipsAndReturnsWindowDetails() async throws {
+        let server = try await start(read: MCPCalendarStub())
+        defer { Task { await server.stop() } }
+        let result = try await callTool(
+            server, name: "calendar_free_busy",
+            arguments: [
+                "from": "2026-09-11T20:15:00.000Z", "to": "2026-09-11T22:00:00Z", "list_names": ["work"],
+            ])
+        let output = try structured(result)
+        let busy = try #require((output["busy"] as? [JSON])?.first)
+        #expect(busy["start_at"] as? String == "2026-09-11T20:15:00Z")
+        #expect(busy["event_count"] as? Int == 1)
+        #expect((busy["events"] as? [JSON])?.first?["calendar_title"] as? String == "Work")
+        #expect((output["free"] as? [JSON])?.first?["start_at"] as? String == "2026-09-11T21:00:00Z")
+        #expect((output["conflicts"] as? [JSON])?.isEmpty == true)
+    }
+
+    private func errorText(_ result: JSON) -> String? {
+        (result["content"] as? [JSON])?.first?["text"] as? String
     }
 
     private let protocolVersion = "2025-11-25"
@@ -542,56 +406,55 @@ struct StetMCPProtocolServerTests {
         headers: [String: String]? = nil,
         id: Int = 1
     ) async throws {
-        let response = await server.handleRawRequest(
-            method: "POST",
-            headers: headers ?? baseHeaders,
-            body: try jsonData([
-                "jsonrpc": "2.0",
-                "id": id,
-                "method": "initialize",
-                "params": [
-                    "protocolVersion": protocolVersion,
-                    "capabilities": [:],
-                    "clientInfo": ["name": "StetTests", "version": "1.0"],
-                ],
+        let result = try await request(
+            server, "initialize", id: id, headers: headers ?? baseHeaders,
+            params: [
+                "protocolVersion": protocolVersion, "capabilities": [:],
+                "clientInfo": ["name": "StetTests", "version": "1.0"],
             ])
-        )
-        #expect(response.statusCode == 200)
-        let json = try responseJSON(response)
-        #expect(json["error"] == nil)
-        let result = try #require(json["result"] as? [String: Any])
         #expect(result["protocolVersion"] as? String == protocolVersion)
         let serverInfo = try #require(result["serverInfo"] as? [String: Any])
         #expect(serverInfo["name"] as? String == "stet")
     }
 
-    private func listedToolNames(_ server: StetMCPProtocolServer) async throws -> [String] {
-        let response = await server.handleRawRequest(
-            method: "POST",
-            headers: protocolHeaders,
-            body: try jsonData(["jsonrpc": "2.0", "id": 20, "method": "tools/list", "params": [:]])
-        )
-        let result = try #require(try responseJSON(response)["result"] as? [String: Any])
-        let tools = try #require(result["tools"] as? [[String: Any]])
-        return tools.compactMap { $0["name"] as? String }
+    private typealias JSON = [String: Any]
+
+    private func start(
+        catalog: MCPStubMeetingCatalog = .init(), read: MCPCalendarStub? = nil, write: MCPCalendarStub? = nil
+    ) async throws -> StetMCPProtocolServer {
+        let server = StetMCPProtocolServer(catalog: catalog, calendarReadClient: read, calendarWriteClient: write)
+        try await server.start()
+        try await initialize(server)
+        return server
     }
 
-    private func callTool(
-        _ server: StetMCPProtocolServer,
-        name: String,
-        arguments: [String: Any]
-    ) async throws -> [String: Any] {
+    private func requestData(_ method: String, id: Int = 2, params: JSON) throws -> Data {
+        try jsonData(["jsonrpc": "2.0", "id": id, "method": method, "params": params])
+    }
+
+    private func request(
+        _ server: StetMCPProtocolServer, _ method: String, id: Int = 2, headers: [String: String]? = nil,
+        params: JSON = [:]
+    ) async throws -> JSON {
         let response = await server.handleRawRequest(
-            method: "POST",
-            headers: protocolHeaders,
-            body: try jsonData([
-                "jsonrpc": "2.0",
-                "id": 21,
-                "method": "tools/call",
-                "params": ["name": name, "arguments": arguments],
-            ])
-        )
-        return try #require(try responseJSON(response)["result"] as? [String: Any])
+            method: "POST", headers: headers ?? protocolHeaders, body: try requestData(method, id: id, params: params))
+        #expect(response.statusCode == 200)
+        let json = try responseJSON(response)
+        #expect(json["error"] == nil)
+        return try #require(json["result"] as? JSON)
+    }
+
+    private func listedTools(_ server: StetMCPProtocolServer, id: Int = 2) async throws -> [JSON] {
+        let result = try await request(server, "tools/list", id: id)
+        return try #require(result["tools"] as? [JSON])
+    }
+
+    private func callTool(_ server: StetMCPProtocolServer, name: String, arguments: JSON) async throws -> JSON {
+        try await request(server, "tools/call", params: ["name": name, "arguments": arguments])
+    }
+
+    private func structured(_ result: JSON) throws -> JSON {
+        try #require(result["structuredContent"] as? JSON)
     }
 }
 
@@ -599,8 +462,8 @@ private struct MCPStubMeetingCatalog: MCPMeetingServing {
     var error: MCPMeetingError?
     var summary = MCPMeetingSummary(
         id: "2026-09-12 16-20-01",
-        startedAt: "2026-09-12T08:20:01Z",
-        endedAt: "2026-09-12T08:45:12Z",
+        startedAt: Date(timeIntervalSince1970: 1_789_201_201),
+        endedAt: Date(timeIntervalSince1970: 1_789_202_712),
         durationSeconds: 1511,
         status: "ready",
         speakerCount: 2,
@@ -617,19 +480,11 @@ private struct MCPStubMeetingCatalog: MCPMeetingServing {
         try listMeetings(limit: limit)
     }
 
-    func meetingTranscript(meetingID: String?) throws -> MCPMeetingTranscriptOutput {
+    func meetingTranscript(meetingID: String?) throws -> MCPMeetingSummary {
         if let error { throw error }
-        return MCPMeetingTranscriptOutput(
-            id: meetingID ?? summary.id,
-            startedAt: summary.startedAt,
-            endedAt: summary.endedAt,
-            durationSeconds: summary.durationSeconds,
-            status: summary.status,
-            speakerCount: summary.speakerCount,
-            transcript: "hello from the room",
-            failureMessage: nil,
-            metadata: nil
-        )
+        var output = summary
+        output.transcript = "hello from the room"
+        return output
     }
 }
 

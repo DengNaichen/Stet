@@ -71,7 +71,7 @@
         func calendars() throws -> [CalendarRecord] { try Self.readCalendars(store: store) }
 
         func defaultCalendarID() throws -> String? {
-            try requireAccess()
+            try Self.requireReadAccess()
             return store.defaultCalendarForNewEvents?.calendarIdentifier
         }
 
@@ -125,7 +125,7 @@
         }
 
         func create(_ request: CalendarEventCreateRequest) throws -> CalendarEvent {
-            try requireAccess()
+            try Self.requireReadAccess()
             let calendar = try resolveWritableCalendar(request.calendarID)
             let range = try normalizedRange(
                 start: request.startAt,
@@ -156,7 +156,7 @@
             with request: CalendarEventUpdateRequest,
             span: CalendarEventMutationSpan
         ) throws -> CalendarEvent {
-            try requireAccess()
+            try Self.requireReadAccess()
             guard request.hasChanges else {
                 throw CalendarClientError.invalidInput("At least one event field must be updated.")
             }
@@ -196,7 +196,7 @@
         }
 
         func delete(_ identity: CalendarEventIdentity, span: CalendarEventMutationSpan) throws {
-            try requireAccess()
+            try Self.requireReadAccess()
             let event = try Self.resolveEvent(identity, store: store)
             guard event.calendar.allowsContentModifications else {
                 throw CalendarClientError.calendarNotWritable(event.calendar.calendarIdentifier)
@@ -206,34 +206,9 @@
 
         func freeBusy(matching query: CalendarEventQuery) throws -> [CalendarBusyWindow] {
             let candidates = try events(matching: query).filter {
-                $0.status != .canceled && $0.availability != .free && $0.endAt > $0.startAt
+                $0.blocksTime
             }
-            guard let first = candidates.first else { return [] }
-            var windows: [CalendarBusyWindow] = []
-            var current = CalendarBusyWindow(
-                startAt: max(first.startAt, query.startAt),
-                endAt: min(first.endAt, query.endAt),
-                eventIDs: [first.id]
-            )
-            for event in candidates.dropFirst() {
-                let start = max(event.startAt, query.startAt)
-                let end = min(event.endAt, query.endAt)
-                guard end > start else { continue }
-                if start <= current.endAt {
-                    current.endAt = max(current.endAt, end)
-                    current.eventIDs.append(event.id)
-                } else {
-                    windows.append(current)
-                    current = CalendarBusyWindow(startAt: start, endAt: end, eventIDs: [event.id])
-                }
-            }
-            windows.append(current)
-            return windows
-        }
-
-        private func requireAccess() throws {
-            let status = authorizationStatus()
-            guard status == .fullAccess else { throw CalendarClientError.accessNotGranted(status) }
+            return CalendarBusyWindow.merge(candidates, query: query)
         }
 
         private func resolveCalendar(_ id: String) throws -> EKCalendar {
@@ -311,7 +286,6 @@
         }
 
         private func makeRecurrence(_ rule: CalendarRecurrenceRule) throws -> EKRecurrenceRule {
-            try validateRecurrence(rule)
             let end: EKRecurrenceEnd?
             switch rule.end {
             case .occurrenceCount(let count): end = EKRecurrenceEnd(occurrenceCount: count)
@@ -332,54 +306,10 @@
 
         private func validateRecurrences(_ rules: [CalendarRecurrenceRule], start: Date) throws {
             for rule in rules {
-                try validateRecurrence(rule)
+                try rule.validate()
                 if case .endDate(let end)? = rule.end, end < start {
                     throw CalendarClientError.invalidInput("recurrence.end_at must not precede event start.")
                 }
-            }
-        }
-
-        private func validateRecurrence(_ rule: CalendarRecurrenceRule) throws {
-            guard (1...CalendarRecurrenceRule.maximumInterval).contains(rule.interval) else {
-                throw CalendarClientError.invalidInput("recurrence.interval is out of range.")
-            }
-            func valid(_ values: [Int], maximum: Int, positive: Bool = false) -> Bool {
-                Set(values).count == values.count
-                    && values.allSatisfy { (positive ? $0 > 0 : $0 != 0) && abs($0) <= maximum }
-            }
-            guard valid(rule.daysOfTheMonth, maximum: 31), valid(rule.monthsOfTheYear, maximum: 12, positive: true),
-                valid(rule.weeksOfTheYear, maximum: 53), valid(rule.daysOfTheYear, maximum: 366),
-                valid(rule.setPositions, maximum: 366), Set(rule.daysOfTheWeek).count == rule.daysOfTheWeek.count
-            else { throw CalendarClientError.invalidInput("recurrence contains invalid or duplicate selectors.") }
-            if case .occurrenceCount(let count)? = rule.end, count < 1 {
-                throw CalendarClientError.invalidInput("recurrence.occurrence_count must be positive.")
-            }
-            switch rule.frequency {
-            case .daily:
-                guard rule.daysOfTheWeek.isEmpty, rule.daysOfTheMonth.isEmpty,
-                    rule.monthsOfTheYear.isEmpty, rule.weeksOfTheYear.isEmpty,
-                    rule.daysOfTheYear.isEmpty, rule.setPositions.isEmpty
-                else { throw CalendarClientError.invalidInput("daily recurrence does not accept BY selectors.") }
-            case .weekly:
-                guard rule.daysOfTheMonth.isEmpty, rule.monthsOfTheYear.isEmpty,
-                    rule.weeksOfTheYear.isEmpty, rule.daysOfTheYear.isEmpty,
-                    rule.daysOfTheWeek.allSatisfy({ $0.weekNumber == 0 })
-                else { throw CalendarClientError.invalidInput("weekly recurrence has invalid selectors.") }
-            case .monthly:
-                guard rule.monthsOfTheYear.isEmpty, rule.weeksOfTheYear.isEmpty,
-                    rule.daysOfTheYear.isEmpty,
-                    rule.daysOfTheWeek.allSatisfy({ abs($0.weekNumber) <= 5 })
-                else { throw CalendarClientError.invalidInput("monthly recurrence has invalid selectors.") }
-            case .yearly:
-                guard rule.daysOfTheMonth.isEmpty,
-                    rule.daysOfTheWeek.allSatisfy({ abs($0.weekNumber) <= 53 })
-                else { throw CalendarClientError.invalidInput("yearly recurrence has invalid selectors.") }
-            }
-            if !rule.setPositions.isEmpty, rule.daysOfTheWeek.isEmpty,
-                rule.daysOfTheMonth.isEmpty, rule.monthsOfTheYear.isEmpty,
-                rule.weeksOfTheYear.isEmpty, rule.daysOfTheYear.isEmpty
-            {
-                throw CalendarClientError.invalidInput("recurrence.by_set_pos requires another selector.")
             }
         }
 
@@ -605,14 +535,7 @@
 
     private extension EKEventAvailability {
         nonisolated var modelValue: CalendarEventAvailability {
-            switch self {
-            case .notSupported: .unknown
-            case .busy: .busy
-            case .free: .free
-            case .tentative: .tentative
-            case .unavailable: .unavailable
-            @unknown default: .unknown
-            }
+            CalendarEventAvailability.allCases.first { $0.eventKitValue == self } ?? .unknown
         }
     }
 
@@ -686,9 +609,9 @@
     private extension CalendarRecurrenceFrequency {
         nonisolated var eventKitValue: EKRecurrenceFrequency {
             switch self {
-            case .daily: .daily;
-            case .weekly: .weekly;
-            case .monthly: .monthly;
+            case .daily: .daily
+            case .weekly: .weekly
+            case .monthly: .monthly
             case .yearly: .yearly
             }
         }
@@ -696,25 +619,19 @@
 
     private extension EKRecurrenceFrequency {
         nonisolated var modelValue: CalendarRecurrenceFrequency {
-            switch self {
-            case .daily: .daily;
-            case .weekly: .weekly;
-            case .monthly: .monthly;
-            case .yearly: .yearly;
-            @unknown default: .daily
-            }
+            CalendarRecurrenceFrequency.allCases.first { $0.eventKitValue == self } ?? .daily
         }
     }
 
     private extension CalendarWeekday {
         nonisolated var eventKitValue: EKWeekday {
             switch self {
-            case .sunday: .sunday;
-            case .monday: .monday;
-            case .tuesday: .tuesday;
-            case .wednesday: .wednesday;
-            case .thursday: .thursday;
-            case .friday: .friday;
+            case .sunday: .sunday
+            case .monday: .monday
+            case .tuesday: .tuesday
+            case .wednesday: .wednesday
+            case .thursday: .thursday
+            case .friday: .friday
             case .saturday: .saturday
             }
         }
@@ -722,26 +639,17 @@
 
     private extension EKWeekday {
         nonisolated var modelValue: CalendarWeekday {
-            switch self {
-            case .sunday: .sunday;
-            case .monday: .monday;
-            case .tuesday: .tuesday;
-            case .wednesday: .wednesday;
-            case .thursday: .thursday;
-            case .friday: .friday;
-            case .saturday: .saturday;
-            @unknown default: .sunday
-            }
+            CalendarWeekday.allCases.first { $0.eventKitValue == self } ?? .sunday
         }
     }
 
     private extension EKAlarmType {
         nonisolated var modelValue: CalendarAlarmAction {
             switch self {
-            case .display: .display;
-            case .audio: .audio;
-            case .procedure: .procedure;
-            case .email: .email;
+            case .display: .display
+            case .audio: .audio
+            case .procedure: .procedure
+            case .email: .email
             @unknown default: .unknown
             }
         }

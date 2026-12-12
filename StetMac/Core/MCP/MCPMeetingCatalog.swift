@@ -9,93 +9,20 @@
         case failed
     }
 
-    nonisolated struct MCPMeetingSummary: Codable, Equatable, Sendable {
+    nonisolated struct MCPMeetingSummary: Encodable, Equatable, Sendable {
         let id: String
-        let startedAt: String
-        let endedAt: String?
+        let startedAt: Date
+        let endedAt: Date?
         let durationSeconds: Double
         let status: String
         let speakerCount: Int
         let failureMessage: String?
-        let metadata: MCPMeetingMetadata?
-
-        private enum CodingKeys: String, CodingKey {
-            case id
-            case startedAt = "started_at"
-            case endedAt = "ended_at"
-            case durationSeconds = "duration_seconds"
-            case status
-            case speakerCount = "speaker_count"
-            case failureMessage = "failure_message"
-            case metadata
-        }
+        let metadata: MeetingMetadata?
+        var transcript: String?
     }
 
-    nonisolated struct MCPMeetingListOutput: Codable, Equatable, Sendable {
+    nonisolated struct MCPMeetingListOutput: Encodable, Equatable, Sendable {
         let meetings: [MCPMeetingSummary]
-    }
-
-    nonisolated struct MCPMeetingTranscriptOutput: Codable, Equatable, Sendable {
-        let id: String
-        let startedAt: String
-        let endedAt: String?
-        let durationSeconds: Double
-        let status: String
-        let speakerCount: Int
-        let transcript: String?
-        let failureMessage: String?
-        let metadata: MCPMeetingMetadata?
-
-        private enum CodingKeys: String, CodingKey {
-            case id
-            case startedAt = "started_at"
-            case endedAt = "ended_at"
-            case durationSeconds = "duration_seconds"
-            case status
-            case speakerCount = "speaker_count"
-            case transcript
-            case failureMessage = "failure_message"
-            case metadata
-        }
-    }
-
-    nonisolated struct MCPMeetingMetadata: Codable, Equatable, Sendable {
-        let expectedMeetingID: UUID?
-        let source: String?
-        let externalID: String?
-        let title: String?
-        let scheduledStartAt: String?
-        let scheduledEndAt: String?
-        let attendees: [MeetingAttendee]
-        let meetingURL: URL?
-
-        init(_ metadata: MeetingMetadata) {
-            self.expectedMeetingID = metadata.expectedMeetingID
-            self.source = metadata.source
-            self.externalID = metadata.externalID
-            self.title = metadata.title
-            self.scheduledStartAt = metadata.scheduledStartAt.map(Self.iso8601String)
-            self.scheduledEndAt = metadata.scheduledEndAt.map(Self.iso8601String)
-            self.attendees = metadata.attendees
-            self.meetingURL = metadata.meetingURL
-        }
-
-        private enum CodingKeys: String, CodingKey {
-            case expectedMeetingID = "expected_meeting_id"
-            case source
-            case externalID = "external_id"
-            case title
-            case scheduledStartAt = "scheduled_start_at"
-            case scheduledEndAt = "scheduled_end_at"
-            case attendees
-            case meetingURL = "meeting_url"
-        }
-
-        private nonisolated static func iso8601String(_ date: Date) -> String {
-            let formatter = ISO8601DateFormatter()
-            formatter.formatOptions = [.withInternetDateTime]
-            return formatter.string(from: date)
-        }
     }
 
     nonisolated enum MCPMeetingError: LocalizedError, Equatable, Sendable {
@@ -118,7 +45,7 @@
     nonisolated protocol MCPMeetingServing: Sendable {
         func listMeetings(limit: Int) throws -> MCPMeetingListOutput
         func listUnorganizedMeetings(limit: Int) throws -> MCPMeetingListOutput
-        func meetingTranscript(meetingID: String?) throws -> MCPMeetingTranscriptOutput
+        func meetingTranscript(meetingID: String?) throws -> MCPMeetingSummary
     }
 
     nonisolated final class MCPLiveMeetingPhaseStore: @unchecked Sendable {
@@ -157,31 +84,32 @@
         }
 
         func listMeetings(limit: Int) throws -> MCPMeetingListOutput {
-            MCPMeetingListOutput(meetings: Array(try loadMeetings().prefix(limit)).map(\.summary))
+            MCPMeetingListOutput(meetings: try loadMeetings().prefix(limit).map(\.summary))
         }
 
         func listUnorganizedMeetings(limit: Int) throws -> MCPMeetingListOutput {
-            let meetings = try loadMeetings().filter { $0.status == .ready }
-            return MCPMeetingListOutput(meetings: Array(meetings.prefix(limit)).map(\.summary))
+            let meetings = try loadMeetings().filter { $0.summary.status == MCPMeetingStatus.ready.rawValue }
+            return MCPMeetingListOutput(meetings: meetings.prefix(limit).map(\.summary))
         }
 
-        func meetingTranscript(meetingID: String?) throws -> MCPMeetingTranscriptOutput {
+        func meetingTranscript(meetingID: String?) throws -> MCPMeetingSummary {
             let meetings = try loadMeetings()
             let trimmedID = meetingID?.trimmingCharacters(in: .whitespacesAndNewlines)
             let meeting: ResolvedMeeting
             if let trimmedID, !trimmedID.isEmpty {
-                guard let found = meetings.first(where: { $0.id == trimmedID }) else {
+                guard let found = meetings.first(where: { $0.summary.id == trimmedID }) else {
                     throw MCPMeetingError.meetingNotFound(trimmedID)
                 }
                 meeting = found
-            } else if let found = meetings.first(where: { $0.status == .ready }) {
+            } else if let found = meetings.first(where: { $0.summary.status == MCPMeetingStatus.ready.rawValue }) {
                 meeting = found
             } else {
                 throw MCPMeetingError.noReadyMeeting
             }
 
-            let transcript = try store.transcriptText(for: meeting.directory)
-            return meeting.transcriptOutput(transcript: transcript)
+            var output = meeting.summary
+            output.transcript = try store.transcriptText(for: meeting.directory)
+            return output
         }
 
         static func resolvedLimit(_ raw: Int?) throws -> Int {
@@ -195,7 +123,7 @@
             return try store.sessionDirectories().compactMap { url in
                 resolvedMeeting(url: url, overlay: overlay)
             }
-            .sorted { $0.startedAt > $1.startedAt }
+            .sorted { $0.summary.startedAt > $1.summary.startedAt }
         }
 
         private func resolvedMeeting(
@@ -213,17 +141,17 @@
             } else {
                 durationSeconds = max(0, now().timeIntervalSince(startedAt))
             }
-            return ResolvedMeeting(
+            let summary = MCPMeetingSummary(
                 id: id,
                 startedAt: startedAt,
                 endedAt: record?.endedAt,
                 durationSeconds: durationSeconds,
-                status: status,
+                status: status.rawValue,
                 speakerCount: record?.speakerCount ?? 0,
                 failureMessage: record?.failureMessage,
-                metadata: record?.metadata.map { MCPMeetingMetadata($0) },
-                directory: directory
+                metadata: record?.metadata
             )
+            return ResolvedMeeting(summary: summary, directory: directory)
         }
 
         private nonisolated static func status(
@@ -252,47 +180,7 @@
     }
 
     private nonisolated struct ResolvedMeeting {
-        let id: String
-        let startedAt: Date
-        let endedAt: Date?
-        let durationSeconds: Double
-        let status: MCPMeetingStatus
-        let speakerCount: Int
-        let failureMessage: String?
-        let metadata: MCPMeetingMetadata?
+        let summary: MCPMeetingSummary
         let directory: MeetingSessionDirectory
-
-        var summary: MCPMeetingSummary {
-            MCPMeetingSummary(
-                id: id,
-                startedAt: Self.iso8601String(startedAt),
-                endedAt: endedAt.map(Self.iso8601String),
-                durationSeconds: durationSeconds,
-                status: status.rawValue,
-                speakerCount: speakerCount,
-                failureMessage: failureMessage,
-                metadata: metadata
-            )
-        }
-
-        func transcriptOutput(transcript: String?) -> MCPMeetingTranscriptOutput {
-            MCPMeetingTranscriptOutput(
-                id: id,
-                startedAt: Self.iso8601String(startedAt),
-                endedAt: endedAt.map(Self.iso8601String),
-                durationSeconds: durationSeconds,
-                status: status.rawValue,
-                speakerCount: speakerCount,
-                transcript: transcript,
-                failureMessage: failureMessage,
-                metadata: metadata
-            )
-        }
-
-        private nonisolated static func iso8601String(_ date: Date) -> String {
-            let formatter = ISO8601DateFormatter()
-            formatter.formatOptions = [.withInternetDateTime]
-            return formatter.string(from: date)
-        }
     }
 #endif
