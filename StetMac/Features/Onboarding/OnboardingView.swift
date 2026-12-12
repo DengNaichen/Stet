@@ -21,7 +21,7 @@
         }
 
         private var activeTheme: MacDictationVisualTheme {
-            if viewModel.onboardingStep == .appearance {
+            if viewModel.coordinator.onboardingStep == .appearance {
                 return viewModel.onboardingPreviewTheme
             }
             return appearanceViewModel.shaderTheme
@@ -32,7 +32,7 @@
         }
 
         private var isShowingWelcome: Bool {
-            showWelcome && viewModel.onboardingStep == .language
+            showWelcome && viewModel.coordinator.onboardingStep == .language
         }
 
         var body: some View {
@@ -46,7 +46,7 @@
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .animation(
                             .easeOut(duration: 0.22),
-                            value: isShowingWelcome ? 0 : viewModel.onboardingStep.rawValue
+                            value: isShowingWelcome ? 0 : viewModel.coordinator.onboardingStep.rawValue
                         )
                 }
             }
@@ -88,10 +88,10 @@
             HStack {
                 Spacer()
 
-                if !isShowingWelcome && viewModel.onboardingStep != .done {
+                if !isShowingWelcome && viewModel.coordinator.onboardingStep != .done {
                     HStack(spacing: 6) {
                         ForEach(1...5, id: \.self) { index in
-                            let current = viewModel.onboardingStep.progressIndex
+                            let current = viewModel.coordinator.onboardingStep.progressIndex
                             Capsule(style: .continuous)
                                 .fill(progressDotColor(for: index, current: current))
                                 .frame(width: index == current ? 30 : 18, height: 4)
@@ -124,7 +124,7 @@
             if isShowingWelcome {
                 welcomeStep
             } else {
-                switch viewModel.onboardingStep {
+                switch viewModel.coordinator.onboardingStep {
                 case .language:
                     OnboardingLanguageStep(
                         viewModel: viewModel,
@@ -232,11 +232,7 @@
             showWelcome: Bool = false
         ) -> OnboardingView {
             let coordinator = MockOnboardingCoordinator(step: step)
-            let viewModel = OnboardingViewModel(
-                coordinator: coordinator,
-                credentialValidationService: PreviewOnboardingAPIKeyValidationService()
-            )
-
+            let viewModel = OnboardingViewModel(coordinator: coordinator)
             return OnboardingView(viewModel: viewModel, showWelcome: showWelcome)
         }
 

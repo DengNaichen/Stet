@@ -33,9 +33,6 @@
                 audioViewModel.onAppear()
                 openAIViewModel.load()
             }
-            .onDisappear {
-                audioViewModel.onDisappear()
-            }
         }
     }
 #endif

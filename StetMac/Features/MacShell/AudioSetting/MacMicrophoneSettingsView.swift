@@ -2,21 +2,17 @@
     import SwiftUI
 
     struct MacMicrophoneSettingsView: View {
-        @StateObject private var viewModel = MacAudioSettingsViewModel()
+        @State private var deviceList = AudioInputDeviceListViewModel()
+        @StateObject private var microphoneTest = MicrophoneTestViewModel()
 
         var body: some View {
             LinearPageContainer(title: "Microphone") {
                 AudioInputDeviceSettingsSection(
-                    deviceList: viewModel.deviceList,
-                    microphoneTestViewModel: viewModel.microphoneTestViewModel
+                    deviceList: deviceList,
+                    microphoneTestViewModel: microphoneTest
                 )
             }
-            .task {
-                viewModel.onAppear()
-            }
-            .onDisappear {
-                viewModel.onDisappear()
-            }
+
         }
     }
 #endif

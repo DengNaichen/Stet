@@ -1,6 +1,6 @@
 #if os(macOS)
     import Foundation
-    import StetCore
+    @_exported import StetCore
     import os
 
     /// One-time recount of Overview stats using History transcripts.
@@ -41,4 +41,12 @@
             )
         }
     }
+
+    typealias DictationWordCounter = StetCore.DictationWordCounter
+
+    typealias DictationSessionRecord = StetCore.DictationSessionRecord
+    typealias DictationAppUsage = StetCore.DictationAppUsage
+    typealias DictationDailySummary = StetCore.DictationDailySummary
+    typealias DictationUsageSummary = StetCore.DictationUsageSummary
+    typealias DictationStatsModel = StetCore.DictationStatsModel
 #endif

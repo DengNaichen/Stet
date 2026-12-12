@@ -116,8 +116,6 @@
         var recordingLevel: Double = 0
         var audioFeatures: MacDictationCapsuleVisualSignals = .zero
         var detectedTargetApplication: AppInfo?
-        var autoPasteStatusText: String = "Enabled"
-        var microphoneAccessStatusText: String = "Allowed"
         var microphoneAccessNeedsAttention = false
         var microphonePermissionActionTitle: String = "Request Access"
         var autoPasteAccessNeedsAttention = false

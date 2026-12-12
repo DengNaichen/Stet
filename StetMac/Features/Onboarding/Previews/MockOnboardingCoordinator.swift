@@ -1,157 +1,34 @@
-#if os(macOS)
+#if os(macOS) && DEBUG
     import Combine
-    import StetAI
-    import StetCore
-    import SwiftUI
 
     @MainActor
-    final class MockOnboardingCoordinator: MacPermissionsCoordinating {
-        private let updatesSubject = PassthroughSubject<Void, Never>()
+    final class MockOnboardingCoordinator: MacPermissionsCoordinating, ObservableObject {
+        var updates: AnyPublisher<Void, Never> { objectWillChange.eraseToAnyPublisher() }
 
-        var updates: AnyPublisher<Void, Never> {
-            updatesSubject.eraseToAnyPublisher()
-        }
+        @Published var onboardingStep: MacOnboardingStep
+        @Published var microphoneAccessNeedsAttention = false
+        @Published var autoPasteAccessNeedsAttention = false
+        let microphonePermissionActionTitle = "Grant"
+        let firstSuccessPreviewText: String? = "Tomorrow at 3 PM, help me book it."
+        let canContinueFirstSuccessOnboarding = true
+        let canSkipFirstSuccessOnboarding = true
 
-        var mockStep: MacOnboardingStep {
-            didSet { notifyChange() }
-        }
+        init(step: MacOnboardingStep = .language) { onboardingStep = step }
 
-        var autoPasteStatusText: String {
-            didSet { notifyChange() }
-        }
-
-        var microphoneAccessStatusText: String {
-            didSet { notifyChange() }
-        }
-
-        var microphoneAccessNeedsAttention: Bool {
-            didSet { notifyChange() }
-        }
-
-        var microphonePermissionActionTitle: String {
-            didSet { notifyChange() }
-        }
-
-        var autoPasteAccessNeedsAttention: Bool {
-            didSet { notifyChange() }
-        }
-
-        var firstSuccessPreviewText: String? {
-            didSet { notifyChange() }
-        }
-
-        var firstSuccessFailureMessage: String? {
-            didSet { notifyChange() }
-        }
-
-        var canContinueFirstSuccessOnboarding: Bool {
-            didSet { notifyChange() }
-        }
-
-        var canSkipFirstSuccessOnboarding: Bool {
-            didSet { notifyChange() }
-        }
-
-        var shortcutSummaryText: String = "Shortcut configured" {
-            didSet { notifyChange() }
-        }
-
-        var onboardingStep: MacOnboardingStep { mockStep }
-
-        init(step: MacOnboardingStep = .language) {
-            self.mockStep = step
-            self.autoPasteStatusText = "Granted"
-            self.microphoneAccessStatusText = "Granted"
-            self.microphoneAccessNeedsAttention = false
-            self.microphonePermissionActionTitle = "Grant"
-            self.autoPasteAccessNeedsAttention = false
-            self.autoPasteAccessNeedsAttention = false
-            self.firstSuccessPreviewText = "Tomorrow at 3 PM, help me book it."
-            self.firstSuccessFailureMessage = nil
-            self.canContinueFirstSuccessOnboarding = true
-            self.canSkipFirstSuccessOnboarding = true
-            configurePreviewState(for: step)
-        }
-
-        func requestAutoPasteAccess() {
-            autoPasteStatusText = "Granted"
-        }
-
-        func resolveMicrophoneAccess() {
-            microphoneAccessStatusText = "Granted"
-        }
-
+        func requestAutoPasteAccess() { autoPasteAccessNeedsAttention = false }
+        func resolveMicrophoneAccess() { microphoneAccessNeedsAttention = false }
         func openAccessibilitySettings() {}
 
-        func selectOnboardingAppearanceTheme(_ theme: MacDictationVisualTheme) {
-            _ = theme
-        }
-
-        func applyOnboardingAppearanceTheme() {
-        }
-
         func advanceOnboarding() {
-            switch mockStep {
-            case .language:
-                mockStep = .permissions
-            case .permissions:
-                mockStep = .shortcut
-            case .shortcut:
-                mockStep = .firstSuccess
-            case .firstSuccess:
-                mockStep = .appearance
-            case .done:
-                break
-            case .appearance:
-                mockStep = .done
-            }
+            onboardingStep = MacOnboardingStep(rawValue: onboardingStep.rawValue + 1) ?? .done
         }
 
         func retreatOnboarding() {
-            switch mockStep {
-            case .language:
-                break
-            case .permissions:
-                mockStep = .language
-            case .shortcut:
-                mockStep = .permissions
-            case .firstSuccess:
-                mockStep = .shortcut
-            case .done:
-                mockStep = .firstSuccess
-            case .appearance:
-                mockStep = .firstSuccess
-            }
+            onboardingStep =
+                onboardingStep == .done
+                ? .firstSuccess : MacOnboardingStep(rawValue: onboardingStep.rawValue - 1) ?? .language
         }
 
-        func finishOnboarding() {
-            mockStep = .done
-        }
-
-        private func configurePreviewState(for step: MacOnboardingStep) {
-            switch step {
-            case .language:
-                break
-            case .permissions:
-                break
-            case .shortcut:
-                mockStep = .shortcut
-            case .firstSuccess:
-                mockStep = .firstSuccess
-            case .done:
-                mockStep = .done
-            case .appearance:
-                mockStep = .appearance
-            }
-        }
-
-        private func notifyChange() {
-            updatesSubject.send(())
-        }
+        func finishOnboarding() { onboardingStep = .done }
     }
-
-    struct PreviewOnboardingAPIKeyValidationService: ProviderCredentialValidating {
-        func validateCredential(apiKey _: String, provider _: DictationProvider) async throws {}
-    }
-
 #endif

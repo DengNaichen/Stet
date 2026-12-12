@@ -12,7 +12,7 @@
     struct MacDictationCapsuleVisualRenderer: View {
         let state: DictationState
         let panelSize: CGSize
-        let signals: MacDictationPanelVisualSignals
+        let signals: MacDictationCapsuleVisualSignals
         let theme: MacDictationVisualTheme
         let onDismiss: () -> Void
         let onConfirm: () -> Void

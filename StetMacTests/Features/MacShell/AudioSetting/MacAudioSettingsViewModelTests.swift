@@ -29,7 +29,6 @@
             )
 
             viewModel.onAppear()
-            defer { viewModel.onDisappear() }
 
             #expect(viewModel.localTranscriptionEngine == .funASRNano)
             #expect(settingsStore.loadTranscriptionEngine() == .funASRNano)
@@ -54,7 +53,6 @@
             let viewModel = MacAudioSettingsViewModel(settingsStore: settingsStore)
 
             viewModel.onAppear()
-            defer { viewModel.onDisappear() }
 
             #expect(viewModel.localTranscriptionEngine == .appleSpeech)
             #expect(settingsStore.loadTranscriptionEngine() == .appleSpeech)
@@ -72,7 +70,6 @@
             )
 
             viewModel.onAppear()
-            defer { viewModel.onDisappear() }
 
             #expect(viewModel.localTranscriptionEngine == .funASRNano)
             #expect(settingsStore.loadTranscriptionEngine() == .funASRNano)
@@ -112,7 +109,7 @@
                 revision: "test-revision",
                 dimension: 2
             )
-            let viewModel = MacAudioSettingsViewModel(
+            let viewModel = SpeakerEnrollmentSession(
                 microphoneTestService: microphone,
                 speakerProfileStore: persistence.makeStore(),
                 extractEnrollmentEmbedding: { url in
@@ -156,7 +153,7 @@
 
         @Test func knownSpeakerEnrollmentRequiresExplicitConsent() async {
             let microphone = SettingsMicrophoneTestService(recordingCount: 1)
-            let viewModel = MacAudioSettingsViewModel(
+            let viewModel = SpeakerEnrollmentSession(
                 microphoneTestService: microphone,
                 speakerProfileStore: SettingsSpeakerProfilePersistence().makeStore(),
                 extractEnrollmentEmbedding: { _ in
@@ -173,8 +170,8 @@
             viewModel.enrollmentRole = .known
             viewModel.enrollmentName = "Alice"
 
-            #expect(MacAudioSettingsViewModel.speakerEnrollmentConsentCopy.contains("permission"))
-            #expect(MacAudioSettingsViewModel.speakerEnrollmentConsentCopy.contains("deletes"))
+            #expect(SpeakerEnrollmentSession.speakerEnrollmentConsentCopy.contains("permission"))
+            #expect(SpeakerEnrollmentSession.speakerEnrollmentConsentCopy.contains("deletes"))
 
             await viewModel.startSpeakerEnrollmentClip()
 
@@ -205,7 +202,7 @@
             try await store.save(profile(role: .known, name: "B", centroid: [0, -1]))
             try await store.save(profile(role: .known, name: "C", centroid: [-1, 0]))
             let microphone = SettingsMicrophoneTestService(recordingCount: 1)
-            let viewModel = MacAudioSettingsViewModel(
+            let viewModel = SpeakerEnrollmentSession(
                 microphoneTestService: microphone,
                 speakerProfileStore: store,
                 extractEnrollmentEmbedding: { _ in throw TestError.expected }

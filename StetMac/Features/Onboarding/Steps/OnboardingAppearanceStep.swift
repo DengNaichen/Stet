@@ -33,11 +33,11 @@
 
                 OnboardingFooterBar {
                     OnboardingBackButton {
-                        viewModel.retreatOnboarding()
+                        viewModel.coordinator.retreatOnboarding()
                     }
                 } trailing: {
                     OnboardingPrimaryButton("Apply & Finish") {
-                        viewModel.applyOnboardingAppearanceTheme()
+                        viewModel.coordinator.applyOnboardingAppearanceTheme()
                         viewModel.finishOnboarding()
                     }
                 }

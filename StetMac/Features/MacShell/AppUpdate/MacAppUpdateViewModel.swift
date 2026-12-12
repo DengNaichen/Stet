@@ -7,15 +7,12 @@
     @Observable
     final class MacAppUpdateViewModel: MacAppUpdateCoordinating {
         private let coordinator: any MacAppUpdateCoordinating
-        private var snapshot: MacAppUpdateSnapshot
-        @ObservationIgnored private var cancellable: AnyCancellable?
+        private let observed: PresentationValue<MacAppUpdateSnapshot>
+        private var snapshot: MacAppUpdateSnapshot { observed.value }
 
         init(coordinator: any MacAppUpdateCoordinating) {
             self.coordinator = coordinator
-            snapshot = coordinator.updateSnapshot
-            cancellable = coordinator.updateSnapshots.sink { [weak self] in
-                self?.snapshot = $0
-            }
+            observed = PresentationValue(coordinator.updateSnapshot, updates: coordinator.updateSnapshots)
         }
 
         var updateSnapshot: MacAppUpdateSnapshot { snapshot }
@@ -27,12 +24,8 @@
         var canCheckForUpdates: Bool { snapshot.canCheckForUpdates }
         var automaticallyChecksForUpdates: Bool { snapshot.automaticallyChecksForUpdates }
 
-        func checkForUpdates() {
-            coordinator.checkForUpdates()
-        }
+        func checkForUpdates() { coordinator.checkForUpdates() }
 
-        func setAutomaticallyChecksForUpdates(_ enabled: Bool) {
-            coordinator.setAutomaticallyChecksForUpdates(enabled)
-        }
+        func setAutomaticallyChecksForUpdates(_ enabled: Bool) { coordinator.setAutomaticallyChecksForUpdates(enabled) }
     }
 #endif

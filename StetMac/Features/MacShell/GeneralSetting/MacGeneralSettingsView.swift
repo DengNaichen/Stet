@@ -40,7 +40,7 @@
                 }
             }
             .task {
-                viewModel.configure(appModel: settingsShellViewModel, appUpdateManager: appUpdateViewModel)
+                viewModel.configure(appModel: settingsShellViewModel.coordinator, appUpdateManager: appUpdateViewModel)
                 viewModel.load()
             }
         }

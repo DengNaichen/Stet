@@ -1,7 +1,22 @@
 #if os(macOS)
     import Combine
     import Foundation
+    import Observation
     import StetVisuals
+
+    /// Reflect publisher values synchronously so Observation reads see the new snapshot
+    /// even when the source publishes from willSet.
+    @MainActor
+    @Observable
+    final class PresentationValue<Value> {
+        var value: Value
+        @ObservationIgnored private var subscription: AnyCancellable?
+
+        init(_ initial: Value, updates: some Publisher<Value, Never>) {
+            value = initial
+            subscription = updates.sink { [weak self] in self?.value = $0 }
+        }
+    }
 
     @MainActor
     protocol MacAppStatusObserving: AnyObject {
@@ -39,8 +54,6 @@
 
     @MainActor
     protocol MacPermissionsCoordinating: MacAppStatusObserving {
-        var autoPasteStatusText: String { get }
-        var microphoneAccessStatusText: String { get }
         var microphoneAccessNeedsAttention: Bool { get }
         var microphonePermissionActionTitle: String { get }
         var autoPasteAccessNeedsAttention: Bool { get }
@@ -107,5 +120,19 @@
         var meetingSnapshot: MacMeetingSnapshot { get }
         var meetingSnapshots: AnyPublisher<MacMeetingSnapshot, Never> { get }
         func toggleMeetingRecording()
+    }
+
+    enum MacWindowSceneID {
+        static let preferences = "preferences-window"
+        static let shaderDebug = "shader-debug-window"
+    }
+
+    struct MacAppUpdateSnapshot: Equatable {
+        var state: MacAppUpdateState
+        var isConfigured: Bool
+        var canCheckForUpdates: Bool
+        var automaticallyChecksForUpdates: Bool
+
+        var isChecking: Bool { state == .checking }
     }
 #endif

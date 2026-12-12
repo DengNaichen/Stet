@@ -1,5 +1,4 @@
 #if os(macOS)
-    import AuthenticationServices
     import StetAI
     import StetCore
     import Combine
@@ -37,25 +36,22 @@
         @Published private(set) var onboardingPreviewTheme: MacDictationVisualTheme = .egg
         @Published private(set) var engineDownloadState: EngineDownloadState = .idle
 
-        private let coordinator: any MacPermissionsCoordinating
+        let coordinator: any MacPermissionsCoordinating
         private let settingsStore: DictationSettingsStore
-        private let credentialValidationService: any ProviderCredentialValidating
         private let fluidAudioModelManager: FluidAudioModelManager
         private let funASRNanoModelManager: FunASRNanoModelManager
         private var engineDownloadTask: Task<Void, Never>?
         private var engineDownloadID: UUID?
-        private var cancellables = Set<AnyCancellable>()
+        private var coordinatorUpdates: AnyCancellable?
 
         init(
             coordinator: any MacPermissionsCoordinating,
             settingsStore: DictationSettingsStore = DictationSettingsStore(),
-            credentialValidationService: (any ProviderCredentialValidating)? = nil,
             fluidAudioModelManager: FluidAudioModelManager = FluidAudioModelManager(),
             funASRNanoModelManager: FunASRNanoModelManager = FunASRNanoModelManager()
         ) {
             self.coordinator = coordinator
             self.settingsStore = settingsStore
-            self.credentialValidationService = credentialValidationService ?? ProviderCredentialValidationService()
             self.fluidAudioModelManager = fluidAudioModelManager
             self.funASRNanoModelManager = funASRNanoModelManager
 
@@ -65,55 +61,11 @@
                 primary: transcriptionPrimaryLanguage,
                 secondary: transcriptionSecondaryLanguage
             )
-            coordinator.updates
-                .sink { [weak self] _ in
-                    self?.objectWillChange.send()
-                }
-                .store(in: &cancellables)
-        }
-
-        var autoPasteStatusText: String {
-            coordinator.autoPasteStatusText
-        }
-
-        var microphoneAccessStatusText: String {
-            coordinator.microphoneAccessStatusText
-        }
-
-        var microphoneAccessNeedsAttention: Bool {
-            coordinator.microphoneAccessNeedsAttention
-        }
-
-        var microphonePermissionActionTitle: String {
-            coordinator.microphonePermissionActionTitle
-        }
-
-        var autoPasteAccessNeedsAttention: Bool {
-            coordinator.autoPasteAccessNeedsAttention
+            coordinatorUpdates = coordinator.updates.sink { [weak self] in self?.objectWillChange.send() }
         }
 
         var hasRequiredPermissions: Bool {
-            !microphoneAccessNeedsAttention && !autoPasteAccessNeedsAttention
-        }
-
-        var onboardingStep: MacOnboardingStep {
-            coordinator.onboardingStep
-        }
-
-        var firstSuccessPreviewText: String? {
-            coordinator.firstSuccessPreviewText
-        }
-
-        var firstSuccessFailureMessage: String? {
-            coordinator.firstSuccessFailureMessage
-        }
-
-        var canContinueFirstSuccessOnboarding: Bool {
-            coordinator.canContinueFirstSuccessOnboarding
-        }
-
-        var canSkipFirstSuccessOnboarding: Bool {
-            coordinator.canSkipFirstSuccessOnboarding
+            !coordinator.microphoneAccessNeedsAttention && !coordinator.autoPasteAccessNeedsAttention
         }
 
         var engineDownloadPrimaryButtonTitle: String {
@@ -151,18 +103,6 @@
         var engineDownloadProgress: FunASRNanoInstallationProgress? {
             if case .running(let progress) = engineDownloadState { return progress }
             return nil
-        }
-
-        func requestAutoPasteAccess() {
-            coordinator.requestAutoPasteAccess()
-        }
-
-        func resolveMicrophoneAccess() {
-            coordinator.resolveMicrophoneAccess()
-        }
-
-        func openAccessibilitySettings() {
-            coordinator.openAccessibilitySettings()
         }
 
         private func updateEngineRouting() {
@@ -259,10 +199,6 @@
             coordinator.selectOnboardingAppearanceTheme(theme)
         }
 
-        func applyOnboardingAppearanceTheme() {
-            coordinator.applyOnboardingAppearanceTheme()
-        }
-
         func continueOnboarding() {
             let stepString: String
             switch coordinator.onboardingStep {
@@ -277,11 +213,6 @@
             coordinator.advanceOnboarding()
         }
 
-        func retreatOnboarding() {
-            clearFlowMessages()
-            coordinator.retreatOnboarding()
-        }
-
         func finishOnboarding() {
             AnalyticsService.track("onboarding_step_completed", parameters: ["step": "done"])
             coordinator.finishOnboarding()
@@ -290,8 +221,6 @@
         func updateShortcutSummary(_ shortcut: KeyboardShortcuts.Shortcut?) {
             shortcutSummaryText = shortcut.map { "\($0)" } ?? String(localized: "Shortcut configured")
         }
-
-        private func clearFlowMessages() {}
 
     }
 #endif

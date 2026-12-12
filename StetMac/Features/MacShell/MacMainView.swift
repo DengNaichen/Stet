@@ -97,11 +97,11 @@
                 navigationState.openSettings()
             }
             .onAppear {
-                settingsShellViewModel.settingsDidAppear()
+                settingsShellViewModel.coordinator.settingsDidAppear()
                 dictionaryViewModel.load()
             }
             .onDisappear {
-                settingsShellViewModel.settingsDidDisappear()
+                settingsShellViewModel.coordinator.settingsDidDisappear()
             }
         }
 

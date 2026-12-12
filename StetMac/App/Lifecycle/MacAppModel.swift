@@ -96,7 +96,7 @@
             self.calendarSyncController = calendarSyncController
             self.mcpServerState = mcpServerController?.state ?? .disabled
             let launchConfiguration = bootstrapper.prepareForLaunch()
-            if !ProcessInfo.processInfo.isRunningTests {
+            if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
                 DictationWordCountMigration.migrateIfNeeded()
             }
             sessionController.onChange = { [weak self] in
@@ -228,10 +228,6 @@
         }
 
         var hasRequiredPermissions: Bool { sessionController.hasRequiredPermissions }
-
-        var autoPasteStatusText: String { sessionController.permissionManager.autoPasteStatusText }
-
-        var microphoneAccessStatusText: String { sessionController.permissionManager.microphoneAccessStatusText }
 
         var microphoneAccessNeedsAttention: Bool { sessionController.permissionManager.microphoneAccessNeedsAttention }
 

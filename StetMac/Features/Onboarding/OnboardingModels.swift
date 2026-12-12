@@ -1,5 +1,5 @@
 #if os(macOS)
-    import Foundation
+    import StetCore
 
     enum MacOnboardingStep: Int, CaseIterable, Sendable {
         case language = 1
@@ -32,5 +32,9 @@
                 return false
             }
         }
+    }
+
+    enum TranscriptionLanguageRouting {
+        static func resolveEngine(primary _: String, secondary _: String?) -> TranscriptionEngine { .funASRNano }
     }
 #endif

@@ -8,22 +8,17 @@
     @Observable
     final class AudioInputDeviceListViewModel {
         private let deviceManager: AudioDeviceSelectionManager
-        @ObservationIgnored private var cancellables = Set<AnyCancellable>()
+        private let selected: PresentationValue<AudioHardwareDevice?>
+        private let devices: PresentationValue<[AudioHardwareDevice]>
 
         init(deviceManager: AudioDeviceSelectionManager = .shared) {
             self.deviceManager = deviceManager
-            selectedDevice = deviceManager.selectedDevice
-            externalDevices = deviceManager.availableDevices.filter { !$0.isBuiltIn }
-            deviceManager.$selectedDevice
-                .sink { [weak self] in self?.selectedDevice = $0 }
-                .store(in: &cancellables)
-            deviceManager.$availableDevices
-                .sink { [weak self] in self?.externalDevices = $0.filter { !$0.isBuiltIn } }
-                .store(in: &cancellables)
+            selected = PresentationValue(deviceManager.selectedDevice, updates: deviceManager.$selectedDevice)
+            devices = PresentationValue(deviceManager.availableDevices, updates: deviceManager.$availableDevices)
         }
 
-        private(set) var selectedDevice: AudioHardwareDevice?
-        private(set) var externalDevices: [AudioHardwareDevice]
+        var selectedDevice: AudioHardwareDevice? { selected.value }
+        var externalDevices: [AudioHardwareDevice] { devices.value.filter { !$0.isBuiltIn } }
 
         /// Refreshes the device list and keeps it current while a device UI is visible.
         func startMonitoring() {
@@ -31,20 +26,12 @@
             AudioDeviceChangeMonitor.shared.startMonitoring()
         }
 
-        func stopMonitoring() {
-            AudioDeviceChangeMonitor.shared.stopMonitoring()
-        }
+        func stopMonitoring() { AudioDeviceChangeMonitor.shared.stopMonitoring() }
 
-        func refreshDevices() {
-            deviceManager.refreshDevices()
-        }
+        func refreshDevices() { deviceManager.refreshDevices() }
 
-        func selectDevice(_ device: AudioHardwareDevice) {
-            deviceManager.selectDevice(device)
-        }
+        func selectDevice(_ device: AudioHardwareDevice) { deviceManager.selectDevice(device) }
 
-        func selectBuiltInDefault() {
-            deviceManager.selectBuiltInDefault()
-        }
+        func selectBuiltInDefault() { deviceManager.selectBuiltInDefault() }
     }
 #endif

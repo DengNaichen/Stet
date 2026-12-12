@@ -76,7 +76,7 @@
 
                 OnboardingFooterBar {
                     OnboardingBackButton {
-                        viewModel.retreatOnboarding()
+                        viewModel.coordinator.retreatOnboarding()
                     }
                 } trailing: {
                     OnboardingPrimaryButton("Continue") {

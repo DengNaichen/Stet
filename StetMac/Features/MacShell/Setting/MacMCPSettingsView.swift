@@ -116,7 +116,7 @@
                 }
             }
             .task {
-                viewModel.configure(appModel: settingsShellViewModel)
+                viewModel.configure(appModel: settingsShellViewModel.coordinator)
             }
         }
 
