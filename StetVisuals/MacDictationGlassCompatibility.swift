@@ -44,16 +44,6 @@
         }
 
         @ViewBuilder
-        public func stetGlassEffect() -> some View {
-            if #available(macOS 26.0, *) {
-                self.glassEffect(.regular.tint(nil))
-            } else {
-                self.background(.ultraThinMaterial)
-                    .clipShape(Capsule())
-            }
-        }
-
-        @ViewBuilder
         public func stetGlassID(_ id: String, in namespace: Namespace.ID) -> some View {
             if #available(macOS 26.0, *) {
                 self.glassEffectID(id, in: namespace)

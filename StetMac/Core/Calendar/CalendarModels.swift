@@ -64,7 +64,7 @@
         case canceled
     }
 
-    nonisolated enum CalendarEventAvailability: String, Codable, Sendable {
+    nonisolated enum CalendarEventAvailability: String, Codable, CaseIterable, Sendable {
         case unknown
         case busy
         case free
@@ -148,8 +148,10 @@
         var soundName: String?
     }
 
-    nonisolated enum CalendarRecurrenceFrequency: String, Codable, Sendable { case daily, weekly, monthly, yearly }
-    nonisolated enum CalendarWeekday: String, Codable, Sendable {
+    nonisolated enum CalendarRecurrenceFrequency: String, Codable, CaseIterable, Sendable {
+        case daily, weekly, monthly, yearly
+    }
+    nonisolated enum CalendarWeekday: String, Codable, CaseIterable, Sendable {
         case sunday, monday, tuesday, wednesday, thursday, friday, saturday
     }
     nonisolated struct CalendarRecurrenceWeekday: Codable, Equatable, Hashable, Sendable {
@@ -172,6 +174,50 @@
         var setPositions: [Int] = []
         var firstDayOfTheWeek: CalendarWeekday?
         var end: CalendarRecurrenceEnd?
+
+        func validate() throws {
+            guard (1...CalendarRecurrenceRule.maximumInterval).contains(interval) else {
+                throw CalendarClientError.invalidInput("recurrence.interval is out of range.")
+            }
+            func valid(_ values: [Int], maximum: Int, positive: Bool = false) -> Bool {
+                Set(values).count == values.count
+                    && values.allSatisfy { (positive ? $0 > 0 : $0 != 0) && (-maximum...maximum).contains($0) }
+            }
+            guard valid(daysOfTheMonth, maximum: 31), valid(monthsOfTheYear, maximum: 12, positive: true),
+                valid(weeksOfTheYear, maximum: 53), valid(daysOfTheYear, maximum: 366),
+                valid(setPositions, maximum: 366), Set(daysOfTheWeek).count == daysOfTheWeek.count
+            else { throw CalendarClientError.invalidInput("recurrence contains invalid or duplicate selectors.") }
+            if case .occurrenceCount(let count)? = end, count < 1 {
+                throw CalendarClientError.invalidInput("recurrence.occurrence_count must be positive.")
+            }
+            switch frequency {
+            case .daily:
+                guard daysOfTheWeek.isEmpty, daysOfTheMonth.isEmpty,
+                    monthsOfTheYear.isEmpty, weeksOfTheYear.isEmpty,
+                    daysOfTheYear.isEmpty, setPositions.isEmpty
+                else { throw CalendarClientError.invalidInput("daily recurrence does not accept BY selectors.") }
+            case .weekly:
+                guard daysOfTheMonth.isEmpty, monthsOfTheYear.isEmpty,
+                    weeksOfTheYear.isEmpty, daysOfTheYear.isEmpty,
+                    daysOfTheWeek.allSatisfy({ $0.weekNumber == 0 })
+                else { throw CalendarClientError.invalidInput("weekly recurrence has invalid selectors.") }
+            case .monthly:
+                guard monthsOfTheYear.isEmpty, weeksOfTheYear.isEmpty,
+                    daysOfTheYear.isEmpty,
+                    daysOfTheWeek.allSatisfy({ (-5...5).contains($0.weekNumber) })
+                else { throw CalendarClientError.invalidInput("monthly recurrence has invalid selectors.") }
+            case .yearly:
+                guard daysOfTheMonth.isEmpty,
+                    daysOfTheWeek.allSatisfy({ (-53...53).contains($0.weekNumber) })
+                else { throw CalendarClientError.invalidInput("yearly recurrence has invalid selectors.") }
+            }
+            if !setPositions.isEmpty, daysOfTheWeek.isEmpty,
+                daysOfTheMonth.isEmpty, monthsOfTheYear.isEmpty,
+                weeksOfTheYear.isEmpty, daysOfTheYear.isEmpty
+            {
+                throw CalendarClientError.invalidInput("recurrence.by_set_pos requires another selector.")
+            }
+        }
     }
 
     nonisolated struct CalendarEvent: Codable, Equatable, Identifiable, Sendable {
@@ -197,6 +243,7 @@
         var attendees: [CalendarParticipant]
 
         var id: String { identity.stableID }
+        var blocksTime: Bool { status != .canceled && availability != .free && endAt > startAt }
         var hasAlarms: Bool { !alarms.isEmpty }
         var isRecurring: Bool { !recurrenceRules.isEmpty || identity.occurrence != nil }
     }
@@ -267,6 +314,23 @@
         var startAt: Date
         var endAt: Date
         var eventIDs: [String]
+
+        static func merge(_ events: [CalendarEvent], query: CalendarEventQuery) -> [CalendarBusyWindow] {
+            let sorted = events.sorted { $0.startAt < $1.startAt }
+            var output: [CalendarBusyWindow] = []
+            for event in sorted {
+                let start = max(event.startAt, query.startAt)
+                let end = min(event.endAt, query.endAt)
+                guard end > start else { continue }
+                if let last = output.last, start <= last.endAt {
+                    output[output.count - 1].endAt = max(last.endAt, end)
+                    output[output.count - 1].eventIDs.append(event.id)
+                } else {
+                    output.append(CalendarBusyWindow(startAt: start, endAt: end, eventIDs: [event.id]))
+                }
+            }
+            return output
+        }
     }
 
     nonisolated enum CalendarClientError: LocalizedError, Equatable, Sendable {

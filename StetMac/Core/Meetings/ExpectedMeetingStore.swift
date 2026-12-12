@@ -1,12 +1,12 @@
 #if os(macOS)
     import Foundation
 
-    struct MeetingAttendee: Codable, Equatable, Sendable {
+    nonisolated struct MeetingAttendee: Codable, Equatable, Sendable {
         var name: String
         var email: String?
     }
 
-    enum ExpectedMeetingStatus: String, Codable, Sendable {
+    nonisolated enum ExpectedMeetingStatus: String, Codable, Sendable {
         case scheduled
         case recording
         case skipped
@@ -14,7 +14,7 @@
         case completed
     }
 
-    struct ExpectedMeeting: Codable, Equatable, Identifiable, Sendable {
+    nonisolated struct ExpectedMeeting: Codable, Equatable, Identifiable, Sendable {
         var id: UUID
         var source: String
         var externalID: String
@@ -48,7 +48,7 @@
         }
     }
 
-    struct MeetingMetadata: Codable, Equatable, Sendable {
+    nonisolated struct MeetingMetadata: Codable, Equatable, Sendable {
         var expectedMeetingID: UUID?
         var source: String?
         var externalID: String?

@@ -8,10 +8,6 @@ struct StetMCPHTTPResult: Sendable {
 }
 
 actor StetMCPProtocolServer {
-    static let listMeetingsToolName = MCPRecordingTools.listMeetingsToolName
-    static let listUnorganizedMeetingsToolName = MCPRecordingTools.listUnorganizedMeetingsToolName
-    static let getMeetingTranscriptToolName = MCPRecordingTools.getMeetingTranscriptToolName
-
     private static let serverName = "stet"
     private static let serverVersion = "1.0.0"
     private static let serverTitle = "Stet Meetings"
@@ -19,9 +15,8 @@ actor StetMCPProtocolServer {
         "Read Stet meeting recordings, synchronize expected meetings, and access local calendars."
     private static let serverCapabilities = Server.Capabilities(tools: .init(listChanged: false))
 
-    private let recordings: MCPRecordingTools
-    private let expectedMeetings: MCPExpectedMeetingTools
-    private let calendar: MCPCalendarTools?
+    private let tools: [Tool]
+    private let registry: [String: MCPToolDefinition]
     private let transport = StatelessHTTPServerTransport()
     private let server: Server
     private var started = false
@@ -33,10 +28,12 @@ actor StetMCPProtocolServer {
         calendarReadClient: (any CalendarReadClient)? = nil,
         calendarWriteClient: (any CalendarWriteClient)? = nil
     ) {
-        recordings = MCPRecordingTools(catalog: catalog)
-        self.expectedMeetings = MCPExpectedMeetingTools(service: expectedMeetings)
-        let readClient = calendarReadClient ?? calendarWriteClient
-        calendar = readClient.map { MCPCalendarTools(readClient: $0, writeClient: calendarWriteClient) }
+        let definitions =
+            MCPRecordingTools(catalog: catalog).definitions
+            + MCPExpectedMeetingTools(service: expectedMeetings).definitions
+            + MCPCalendarTools.definitions(read: calendarReadClient, write: calendarWriteClient)
+        tools = definitions.filter(\.listed).map(\.tool)
+        registry = Dictionary(uniqueKeysWithValues: definitions.map { ($0.tool.name, $0) })
         server = Server(
             name: Self.serverName,
             version: Self.serverVersion,
@@ -48,10 +45,9 @@ actor StetMCPProtocolServer {
 
     func start() async throws {
         guard !started else { return }
-        let tools = MCPRecordingTools.tools + MCPExpectedMeetingTools.tools + (calendar?.tools ?? [])
-        await server.withMethodHandler(ListTools.self) { _ in .init(tools: tools) }
+        await server.withMethodHandler(ListTools.self) { [tools] _ in .init(tools: tools) }
         await server.withMethodHandler(CallTool.self) { [weak self] parameters in
-            guard let self else { return MCPToolSupport.error("Server stopped.") }
+            guard let self else { return MCPToolDefinition.error("Server stopped.") }
             return await self.callTool(parameters)
         }
         try await server.start(transport: transport)
@@ -72,21 +68,14 @@ actor StetMCPProtocolServer {
     }
 
     private func callTool(_ parameters: CallTool.Parameters) async -> CallTool.Result {
-        guard started else { return MCPToolSupport.error("Server stopped.") }
+        guard started else { return MCPToolDefinition.error("Server stopped.") }
         let id = UUID()
-        let task = Task { [recordings, expectedMeetings, calendar] in
-            guard !Task.isCancelled else { return MCPToolSupport.error("Request cancelled.") }
-            if MCPRecordingTools.names.contains(parameters.name) { return await recordings.call(parameters) }
-            if MCPExpectedMeetingTools.names.contains(parameters.name) {
-                return await expectedMeetings.call(parameters)
+        let task = Task { [registry] in
+            guard !Task.isCancelled else { return MCPToolDefinition.error("Request cancelled.") }
+            guard let definition = registry[parameters.name] else {
+                return MCPToolDefinition.error("Unknown tool: \(parameters.name)")
             }
-            if MCPCalendarTools.readNames.contains(parameters.name)
-                || MCPCalendarTools.writeNames.contains(parameters.name)
-            {
-                guard let calendar else { return MCPToolSupport.error("Calendar access is unavailable.") }
-                return await calendar.call(parameters)
-            }
-            return MCPToolSupport.error("Unknown tool: \(parameters.name)")
+            return await definition.call(parameters.arguments)
         }
         toolTasks[id] = task
         defer { toolTasks.removeValue(forKey: id) }

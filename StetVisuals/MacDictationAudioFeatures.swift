@@ -1,128 +1,62 @@
 import Foundation
 import simd
 
-public struct MacDictationAudioBandFeature: Equatable, Sendable {
-    public var x: Float
-    public var y: Float
-    public var weight: Float
-
-    public init(x: Float, y: Float, weight: Float) {
-        self.x = x
-        self.y = y
-        self.weight = max(0, weight)
-    }
-
-    static let zero = MacDictationAudioBandFeature(x: 0, y: 0, weight: 0)
-}
-
 public struct MacDictationAudioVisualSummary: Equatable, Sendable {
-    public var level: Float
-    public var flowX: Float
-    public var flowY: Float
-    public var groupedBands: SIMD4<Float>
-
-    public init(
-        level: Float,
-        flowX: Float,
-        flowY: Float,
-        groupedBands: SIMD4<Float>
-    ) {
-        self.level = max(0, min(level, 1))
-        self.flowX = flowX
-        self.flowY = flowY
-        self.groupedBands = simd_clamp(groupedBands, .zero, SIMD4<Float>(repeating: 1))
-    }
-
-    public static let zero = MacDictationAudioVisualSummary(
-        level: 0,
-        flowX: 0,
-        flowY: 0,
-        groupedBands: .zero
-    )
+    public let level: Float
+    public let groupedBands: SIMD4<Float>
 }
 
 public struct MacDictationCapsuleVisualSignals: Equatable, Sendable {
-    public static let bandCount = 12
-
-    public let bands: [MacDictationAudioBandFeature]
-    public let estimatedSummary: MacDictationAudioVisualSummary
-    /// Unwindowed mono RMS, when supplied by capture. Separate from the legacy perceptual level.
+    /// Unwindowed mono RMS for microphone input. Manual previews supply a normalized level instead.
     public let inputRMS: Float?
+    public let estimatedSummary: MacDictationAudioVisualSummary
+    public var body: Double { Double(estimatedSummary.level) }
 
-    public init(
-        bands: [MacDictationAudioBandFeature],
-        estimatedSummary: MacDictationAudioVisualSummary = .zero,
-        inputRMS: Float? = nil
-    ) {
-        let normalizedBands = Array(
-            (bands + Array(repeating: .zero, count: Self.bandCount)).prefix(Self.bandCount)
-        )
-        self.bands = normalizedBands
-        self.estimatedSummary = estimatedSummary
-        self.inputRMS = inputRMS.map { $0.isFinite ? max(0, $0) : 0 }
+    public static let zero = Self(inputRMS: nil, level: 0)
+
+    private init(inputRMS: Float?, level: Float, groups: SIMD4<Float> = .zero) {
+        self.inputRMS = inputRMS
+        estimatedSummary = MacDictationAudioVisualSummary(level: level, groupedBands: groups)
     }
 
-    public init(
-        body: Double,
-        presence: Double,
-        pulse: Double,
-        articulation: Double
-    ) {
-        let groupedBands = SIMD4<Float>(
-            Float(max(0, min(body, 1))),
-            Float(max(0, min(presence, 1))),
-            Float(max(0, min(pulse, 1))),
-            Float(max(0, min(articulation, 1)))
-        )
+    public init(inputRMS: Float) {
+        let rms = inputRMS.isFinite ? max(0, inputRMS) : 0
+        // Preserve the legacy shader's perceptual response between -60 and -20 dBFS.
+        let level = rms > 0 ? min(1, max(0, (20 * log10(rms) + 60) / 40)) : 0
+        let softKnee = level * level * (3 - 2 * level)
+        self.init(inputRMS: rms, level: pow(softKnee, 0.65))
+    }
 
-        var bands: [MacDictationAudioBandFeature] = []
-        for index in 0..<Self.bandCount {
-            let bucket = min(3, index / 3)
-            bands.append(
-                MacDictationAudioBandFeature(
-                    x: Float(index + 1) / Float(Self.bandCount + 1),
-                    y: 0.25 + 0.12 * Float(bucket),
-                    weight: groupedBands[bucket] / 3
-                )
+    public init(body: Double, presence: Double, pulse: Double, articulation: Double) {
+        let values = SIMD4<Float>(Float(body), Float(presence), Float(pulse), Float(articulation))
+        let groups = simd_clamp(values, .zero, SIMD4(repeating: 1))
+        self.init(inputRMS: nil, level: groups.max(), groups: groups)
+    }
+
+    public func scaled(by gain: Float) -> Self {
+        let gain = max(0, gain)
+        return Self(
+            inputRMS: inputRMS.map { $0 * gain },
+            level: min(1, estimatedSummary.level * gain),
+            groups: simd_min(estimatedSummary.groupedBands * gain, SIMD4(repeating: 1))
+        )
+    }
+
+    // Only scalar shader previews use synthetic bands. Capture never builds an array.
+    public var bands: [MacDictationAudioBandFeature] {
+        (0..<12).map { index in
+            let group = index / 3
+            return MacDictationAudioBandFeature(
+                x: Float(index + 1) / 13,
+                y: 0.25 + 0.12 * Float(group),
+                weight: estimatedSummary.groupedBands[group] / 3
             )
         }
-
-        self.init(
-            bands: bands,
-            estimatedSummary: MacDictationAudioVisualSummary(
-                level: groupedBands.max(),
-                flowX: (groupedBands[2] - groupedBands[0]) * 0.18,
-                flowY: (groupedBands[3] - groupedBands[1]) * 0.18,
-                groupedBands: groupedBands
-            )
-        )
-    }
-
-    public static let zero = MacDictationCapsuleVisualSignals(bands: [])
-
-    public var body: Double { Double(estimatedSummary.level) }
-    public var presence: Double { Double(estimatedSummary.groupedBands[1]) }
-    public var pulse: Double { Double(estimatedSummary.groupedBands[2]) }
-    public var articulation: Double { Double(estimatedSummary.groupedBands[3]) }
-
-    public func scaled(by gain: Float) -> MacDictationCapsuleVisualSignals {
-        MacDictationCapsuleVisualSignals(
-            bands: bands.map {
-                MacDictationAudioBandFeature(x: $0.x, y: $0.y, weight: $0.weight * gain)
-            },
-            estimatedSummary: MacDictationAudioVisualSummary(
-                level: estimatedSummary.level * gain,
-                flowX: estimatedSummary.flowX * gain,
-                flowY: estimatedSummary.flowY * gain,
-                groupedBands: estimatedSummary.groupedBands * gain
-            ),
-            inputRMS: inputRMS.map { $0 * max(0, gain) }
-        )
     }
 }
 
-public enum MacDictationAudioFieldConstants {
-    public static let minFrequency: Float = 80
-    public static let maxFrequency: Float = 9_000
-    public static let fftSize = 2_048
+public struct MacDictationAudioBandFeature: Equatable, Sendable {
+    public let x: Float
+    public let y: Float
+    public let weight: Float
 }
