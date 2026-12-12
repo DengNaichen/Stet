@@ -11,7 +11,7 @@
         @Published private(set) var state: DictationState
         @Published private(set) var statusText: String
         @Published private(set) var recordingLevel: Double
-        @Published private(set) var visualSignals: MacDictationPanelVisualSignals
+        @Published private(set) var visualSignals: MacDictationCapsuleVisualSignals
         @Published private(set) var detectedTargetApplication: AppInfo?
 
         var displayState: DictationState {
@@ -46,7 +46,7 @@
         private static func visualSignals(
             for state: DictationState,
             appModel: any MacDictationPanelCoordinating
-        ) -> MacDictationPanelVisualSignals {
+        ) -> MacDictationCapsuleVisualSignals {
             switch state {
             case .starting, .listening:
                 return appModel.audioFeatures

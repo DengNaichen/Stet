@@ -15,7 +15,6 @@
             let bootstrapper = MacAppBootstrapper(
                 defaults: defaults,
                 settingsStore: settingsStore,
-                launchAtLoginStatusProvider: { true },
                 setLaunchAtLogin: { _ in }
             )
 
@@ -54,7 +53,6 @@
             let bootstrapper = MacAppBootstrapper(
                 defaults: defaults,
                 settingsStore: settingsStore,
-                launchAtLoginStatusProvider: { false },
                 setLaunchAtLogin: { _ in }
             )
 
@@ -81,7 +79,6 @@
             let bootstrapper = MacAppBootstrapper(
                 defaults: defaults,
                 settingsStore: settingsStore,
-                launchAtLoginStatusProvider: { false },
                 setLaunchAtLogin: { _ in }
             )
 

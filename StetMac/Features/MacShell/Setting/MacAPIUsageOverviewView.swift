@@ -89,14 +89,7 @@
                 .padding(.horizontal, 14)
                 .padding(.vertical, 11)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: MacUI.LinearMetrics.cardCornerRadius, style: .continuous)
-                        .fill(MacUI.LinearSurfaces.card)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: MacUI.LinearMetrics.cardCornerRadius, style: .continuous)
-                        .strokeBorder(MacUI.LinearSurfaces.hairline, lineWidth: 1)
-                )
+                .linearCard()
             }
         }
 
@@ -126,14 +119,7 @@
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: MacUI.LinearMetrics.cardCornerRadius, style: .continuous)
-                        .fill(MacUI.LinearSurfaces.card)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: MacUI.LinearMetrics.cardCornerRadius, style: .continuous)
-                        .strokeBorder(MacUI.LinearSurfaces.hairline, lineWidth: 1)
-                )
+                .linearCard()
                 .clipShape(RoundedRectangle(cornerRadius: MacUI.LinearMetrics.cardCornerRadius, style: .continuous))
             }
         }
@@ -224,7 +210,7 @@
         private var kpiStrip: some View {
             HStack(spacing: 0) {
                 // 1. Spend
-                kpiCell(label: "Spend") {
+                LinearKPICell(label: Text(verbatim: "Spend")) {
                     Text(verbatim: spendHeadline)
                         .font(MacUI.LinearTypography.statValue)
                         .monospacedDigit()
@@ -237,7 +223,7 @@
                 verticalDivider
 
                 // 2. Cache hit rate + green savings tag
-                kpiCell(label: "Cache") {
+                LinearKPICell(label: Text(verbatim: "Cache")) {
                     HStack(alignment: .firstTextBaseline, spacing: 5) {
                         Text(verbatim: String(format: "%.0f%%", summary.cacheHitRate * 100))
                             .font(MacUI.LinearTypography.statValue)
@@ -262,7 +248,7 @@
                 verticalDivider
 
                 // 3. Tokens + silent 3pt color composition bar (color instead of words)
-                kpiCell(label: "Tokens") {
+                LinearKPICell(label: Text(verbatim: "Tokens")) {
                     VStack(alignment: .leading, spacing: 5) {
                         Text(verbatim: APIUsageDashboardSummary.formatTokens(summary.totalTokens))
                             .font(MacUI.LinearTypography.statValue)
@@ -279,12 +265,12 @@
 
                 // 4. Balance (when provider supports it) OR Calls
                 if case .supported = balanceCapability {
-                    kpiCell(label: "Balance") {
+                    LinearKPICell(label: Text(verbatim: "Balance")) {
                         balanceValueView
                     }
                     .help(balanceTooltip)
                 } else {
-                    kpiCell(label: "Calls") {
+                    LinearKPICell(label: Text(verbatim: "Calls")) {
                         HStack(alignment: .firstTextBaseline, spacing: 5) {
                             Text(verbatim: summary.callCount.formatted())
                                 .font(MacUI.LinearTypography.statValue)
@@ -408,20 +394,6 @@
             if !snap.isAvailable || snap.totalBalance <= 0 { return MacUI.Foreground.error }
             if snap.isLowBalance { return MacUI.Foreground.warning }
             return MacUI.Foreground.primary
-        }
-
-        private func kpiCell<Content: View>(label: String, @ViewBuilder content: () -> Content) -> some View {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: label)
-                    .font(MacUI.LinearTypography.statLabel)
-                    .foregroundStyle(MacUI.Foreground.secondary)
-                    .lineLimit(1)
-
-                content()
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
 
         private var verticalDivider: some View {
@@ -579,71 +551,21 @@
         // MARK: - Compact Controls
 
         private var periodControl: some View {
-            HStack(spacing: 2) {
-                ForEach(APIUsagePeriod.allCases) { option in
-                    let isSelected = selectedPeriod == option
-                    Button {
-                        selectedPeriod = option
-                    } label: {
-                        Text(verbatim: option.shortLabel)
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(isSelected ? MacUI.Foreground.primary : MacUI.Foreground.secondaryColor)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2.5)
-                            .background {
-                                if isSelected {
-                                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                                        .fill(MacUI.LinearSurfaces.card)
-                                        .shadow(color: .black.opacity(0.06), radius: 1, y: 0.5)
-                                }
-                            }
-                    }
-                    .buttonStyle(.plain)
-                }
+            LinearSegmentedControl(options: APIUsagePeriod.allCases, selection: $selectedPeriod) { option in
+                Text(verbatim: option.shortLabel)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2.5)
             }
-            .padding(2)
-            .background(
-                RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                    .fill(MacUI.LinearSurfaces.elevated)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                    .strokeBorder(MacUI.LinearSurfaces.hairline, lineWidth: 1)
-            )
         }
 
         private var deviceScopeControl: some View {
-            HStack(spacing: 2) {
-                ForEach(APIUsageDeviceScope.allCases) { scope in
-                    let isSelected = selectedDeviceScope == scope
-                    Button {
-                        selectedDeviceScope = scope
-                    } label: {
-                        Image(systemName: deviceIconName(for: scope))
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(isSelected ? MacUI.Foreground.primary : MacUI.Foreground.secondaryColor)
-                            .frame(width: 22, height: 18)
-                            .background {
-                                if isSelected {
-                                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                                        .fill(MacUI.LinearSurfaces.card)
-                                        .shadow(color: .black.opacity(0.06), radius: 1, y: 0.5)
-                                }
-                            }
-                    }
-                    .buttonStyle(.plain)
+            LinearSegmentedControl(options: APIUsageDeviceScope.allCases, selection: $selectedDeviceScope) { scope in
+                Image(systemName: deviceIconName(for: scope))
+                    .font(.system(size: 10, weight: .medium))
+                    .frame(width: 22, height: 18)
                     .help(scope.shortLabel)
-                }
             }
-            .padding(2)
-            .background(
-                RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                    .fill(MacUI.LinearSurfaces.elevated)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                    .strokeBorder(MacUI.LinearSurfaces.hairline, lineWidth: 1)
-            )
         }
 
         private func deviceIconName(for scope: APIUsageDeviceScope) -> String {

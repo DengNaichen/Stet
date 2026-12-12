@@ -2,6 +2,9 @@ import AppKit
 @preconcurrency import AVFoundation
 import Foundation
 import StetAI
+import StetCore
+import Testing
+import CoreAudio
 
 @testable import Stet
 
@@ -37,6 +40,11 @@ enum TestSupport {
         }
     }
 
+    static func jsonBody(from request: URLRequest) throws -> [String: Any] {
+        let data = try requestBodyData(from: request)
+        return try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+
     static func requestBodyData(from request: URLRequest) throws -> Data {
         if let httpBody = request.httpBody {
             return httpBody
@@ -51,18 +59,16 @@ enum TestSupport {
 
         var data = Data()
         let bufferSize = 4_096
-        let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: bufferSize)
-        defer { buffer.deallocate() }
-
+        var buffer = [UInt8](repeating: 0, count: bufferSize)
         while stream.hasBytesAvailable {
-            let bytesRead = stream.read(buffer, maxLength: bufferSize)
+            let bytesRead = stream.read(&buffer, maxLength: bufferSize)
             if bytesRead < 0 {
                 throw stream.streamError ?? TestError.expected
             }
             if bytesRead == 0 {
                 break
             }
-            data.append(buffer, count: bytesRead)
+            data.append(contentsOf: buffer.prefix(bytesRead))
         }
 
         return data
@@ -217,7 +223,7 @@ final class TestTextInjectionService: TextInjectionService {
     }
 }
 
-actor ControllableSpeechService: SpeechService, AudioLevelSource {
+actor ControllableSpeechService: SpeechService, TestAudioLevelSource {
     enum StartBehavior: Sendable {
         case immediate
         case suspended
@@ -236,7 +242,7 @@ actor ControllableSpeechService: SpeechService, AudioLevelSource {
         case fail(any Error & Sendable)
     }
 
-    private let audioLevelBridge = LatestValueBroadcast<Double>()
+    let audioLevelBridge = LatestValueBroadcast<Double>()
     private var startContinuation: CheckedContinuation<Void, Error>?
     private var activationContinuation: CheckedContinuation<Void, Error>?
     private var stopContinuation: CheckedContinuation<SpeechTranscriptionResult, Error>?
@@ -369,9 +375,6 @@ actor ControllableSpeechService: SpeechService, AudioLevelSource {
         audioLevelBridge.emit(level)
     }
 
-    func makeAudioLevelStream() async -> AsyncStream<Double> {
-        audioLevelBridge.makeStream()
-    }
 }
 
 actor RecordingRewriteService: TextRewriteService {
@@ -416,41 +419,29 @@ actor RecordingRewriteService: TextRewriteService {
     }
 }
 
-final class URLProtocolStub: URLProtocol {
+final class URLProtocolStub: URLProtocol, @unchecked Sendable {
     static let sessionIdentifierHeader = "X-Stet-Test-Session-ID"
 
     private static let lock = NSLock()
     private static var handlers: [String: @Sendable (URLRequest) throws -> (HTTPURLResponse, Data)] = [:]
 
-    static func configure(
-        sessionID: String,
-        handler: @escaping @Sendable (URLRequest) throws -> (HTTPURLResponse, Data)
-    ) {
-        lock.lock()
-        defer { lock.unlock() }
-        handlers[sessionID] = handler
+    static func makeSession(
+        handler: (@Sendable (URLRequest) throws -> (HTTPURLResponse, Data))? = nil
+    ) -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [URLProtocolStub.self]
+        let id = UUID().uuidString
+        configuration.httpAdditionalHeaders = [sessionIdentifierHeader: id]
+        lock.withLock { handlers[id] = handler }
+        return URLSession(configuration: configuration)
     }
 
-    static func reset(sessionID: String) {
-        lock.lock()
-        defer { lock.unlock() }
-        handlers.removeValue(forKey: sessionID)
-    }
-
-    override class func canInit(with request: URLRequest) -> Bool {
-        true
-    }
-
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest {
-        request
-    }
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
-        URLProtocolStub.lock.lock()
-        let sessionID = request.value(forHTTPHeaderField: URLProtocolStub.sessionIdentifierHeader)
-        let handler = sessionID.flatMap { URLProtocolStub.handlers[$0] }
-        URLProtocolStub.lock.unlock()
-
+        let sessionID = request.value(forHTTPHeaderField: Self.sessionIdentifierHeader)
+        let handler = Self.lock.withLock { sessionID.flatMap { Self.handlers[$0] } }
         guard let handler else {
             client?.urlProtocol(self, didFailWithError: TestError.expected)
             return
@@ -467,30 +458,6 @@ final class URLProtocolStub: URLProtocol {
     }
 
     override func stopLoading() {}
-}
-
-enum TestURLSessionFactory {
-    static func makeSession() -> URLSession {
-        makeSession(handler: nil)
-    }
-
-    static func makeSession(
-        handler: (@Sendable (URLRequest) throws -> (HTTPURLResponse, Data))? = nil
-    ) -> URLSession {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.protocolClasses = [URLProtocolStub.self]
-
-        let sessionID = UUID().uuidString
-        var additionalHeaders = configuration.httpAdditionalHeaders ?? [:]
-        additionalHeaders[URLProtocolStub.sessionIdentifierHeader] = sessionID
-        configuration.httpAdditionalHeaders = additionalHeaders
-
-        if let handler {
-            URLProtocolStub.configure(sessionID: sessionID, handler: handler)
-        }
-
-        return URLSession(configuration: configuration)
-    }
 }
 
 /// Holds an async dependency at a known suspension, even if its caller is cancelled.
@@ -524,5 +491,334 @@ actor TestSuspensionGate {
         let pending = continuations
         continuations.removeAll()
         for continuation in pending { continuation.resume() }
+    }
+}
+
+#if os(macOS)
+    @MainActor
+    final class FakeShellPresenter: MacShellPresenting {
+        var onVisibilityChange: (() -> Void)?
+        private(set) var isPanelVisible = false
+        private(set) var applyDockVisibilityCalls: [Bool] = []
+        private(set) var openSettingsCalls: [Bool] = []
+        private(set) var settingsDidAppearCalls: [Bool] = []
+        private(set) var settingsDidDisappearCalls: [Bool] = []
+        private(set) var showTransientPanelCallCount = 0
+        private(set) var hidePanelCallCount = 0
+
+        func showPanel(appModel: any MacDictationPanelCoordinating) {
+            isPanelVisible = true
+            onVisibilityChange?()
+        }
+
+        func showTransientPanel(appModel: any MacDictationPanelCoordinating) {
+            showTransientPanelCallCount += 1
+            isPanelVisible = true
+            onVisibilityChange?()
+        }
+
+        func hidePanel() {
+            hidePanelCallCount += 1
+            isPanelVisible = false
+            onVisibilityChange?()
+        }
+
+        func togglePanel(appModel: any MacDictationPanelCoordinating) {
+            isPanelVisible.toggle()
+            onVisibilityChange?()
+        }
+
+        func panelDidHide() {
+            isPanelVisible = false
+            onVisibilityChange?()
+        }
+
+        func cancelScheduledPanelHide() {}
+
+        func scheduleTransientPanelHideIfNeeded(currentState: @escaping @MainActor () -> DictationState) {
+            _ = currentState()
+        }
+
+        func applyDockVisibility(showInDock: Bool) {
+            applyDockVisibilityCalls.append(showInDock)
+        }
+
+        func openSettings(currentShowInDockPreference: Bool, using action: () -> Void) {
+            openSettingsCalls.append(currentShowInDockPreference)
+            action()
+        }
+
+        func settingsDidAppear(currentShowInDockPreference: Bool) {
+            settingsDidAppearCalls.append(currentShowInDockPreference)
+        }
+
+        func settingsDidDisappear(currentShowInDockPreference: Bool) {
+            settingsDidDisappearCalls.append(currentShowInDockPreference)
+        }
+    }
+
+    @MainActor
+    private final class TestPermissionGatePresenter: MacPermissionGatePresenting {
+
+        func show(appModel: any MacPermissionsCoordinating) {}
+
+        func hide() {}
+    }
+
+    @MainActor
+    private final class TestHotkeyRegistrar: MacDictationHotkeyRegistering {
+
+        func clearDictationHandlers() {}
+
+        func registerDictationKeyDown(_ handler: @escaping () -> Void) {}
+    }
+
+    @MainActor
+    private final class TestMediaPlaybackController: MediaPlaybackControlling {
+        func pausePlaybackIfNeeded() {}
+
+        func resumePlaybackIfNeeded() {}
+    }
+
+    private final class SessionWorkspace: AppBranchWorkspaceObserving {
+        var frontmostApplication: AppBranchWorkspaceApplicationSnapshot?
+
+        func observeFrontmostApplicationChanges(_ handler: @escaping () -> Void) -> AppBranchWorkspaceObservationToken {
+            AppBranchWorkspaceObservationToken(observer: NSObject())
+        }
+
+        func removeObservation(_ token: AppBranchWorkspaceObservationToken) {}
+    }
+
+    @MainActor
+    final class SessionFixture {
+        let speechService = ControllableSpeechService()
+        let textInjectionService = TestTextInjectionService()
+        let clipboardService = TestClipboardService()
+        let shell = FakeShellPresenter()
+        let workflow: MacDictationWorkflowController
+        let session: MacAppSessionController
+
+        init(defaults: UserDefaults? = nil, clock: TestClock? = nil, bundleID: String? = nil) {
+            let preferences = defaults ?? TestSupport.makeUserDefaults()
+            if defaults == nil {
+                preferences.set(true, forKey: MacPreferences.onboardingCompleted)
+                preferences.set(false, forKey: MacPreferences.interactionSoundsEnabled)
+            }
+            let capture = MacDictationCaptureCoordinator(
+                clipboardService: clipboardService,
+                textInjectionService: textInjectionService,
+                pasteboard: NSPasteboard(name: .init("StetTests.\(UUID().uuidString)")),
+                frontmostBundleIdentifierProvider: { bundleID }
+            )
+            workflow = MacDictationWorkflowController(
+                dictationViewModel: DictationViewModel(session: DictationSession(speechService: speechService)),
+                captureCoordinator: capture,
+                mediaPlaybackController: TestMediaPlaybackController(),
+                settingsStore: DictationSettingsStore(defaults: preferences, secretStore: TestSecretStore()),
+                interactionSoundPlayer: InteractionSoundPlayer(),
+                mediaResumeDelay: .zero
+            )
+            session = MacAppSessionController(
+                workflowController: workflow,
+                shellPresentationController: shell,
+                permissionGateController: TestPermissionGatePresenter(),
+                permissionManager: MacPermissionManager(
+                    textInjectionService: textInjectionService, microphoneAccessStatusProvider: { .allowed }),
+                appBranchMonitor: AppBranchMonitor(workspace: SessionWorkspace()),
+                defaults: preferences,
+                notificationCenter: NotificationCenter(),
+                hotkeyRegistrar: TestHotkeyRegistrar()
+            )
+            if let clock {
+                session.clipboardPendingAutoDismissSleep = { try await clock.sleep(for: $0) }
+            }
+        }
+    }
+#endif
+
+protocol TestAudioLevelSource: AudioLevelSource {
+    var audioLevelBridge: LatestValueBroadcast<Double> { get }
+}
+
+extension TestAudioLevelSource {
+    func makeAudioLevelStream() async -> AsyncStream<Double> { audioLevelBridge.makeStream() }
+}
+
+extension TestSupport {
+    nonisolated static func makeAudioFile() throws -> URL {
+        let url = temporaryFileURL(ext: "wav")
+        try Data("audio-bytes".utf8).write(to: url)
+        return url
+    }
+}
+actor TestTranscriptionService: AudioFileTranscriptionService {
+    enum Outcome: Sendable {
+        case success(String)
+        case failure(any Error & Sendable)
+    }
+
+    private(set) var outcome: Outcome
+    private var gate: TestSuspensionGate?
+    private var nilPromptGate: TestSuspensionGate?
+    private var nilPromptOutcome: Outcome?
+
+    func setGate(_ gate: TestSuspensionGate) { self.gate = gate }
+    func setNilPromptGate(_ gate: TestSuspensionGate) { nilPromptGate = gate }
+    func setNilPromptOutcome(_ outcome: Outcome) { nilPromptOutcome = outcome }
+    private var callCountValue = 0
+    private var lastInvocationValue: (fileURL: URL, languageCode: String?, prompt: String?, duration: TimeInterval?)?
+    private var promptsValue: [String?] = []
+
+    init(result: String) {
+        self.outcome = .success(result)
+    }
+
+    init(outcome: Outcome) {
+        self.outcome = outcome
+    }
+
+    func setOutcome(_ outcome: Outcome) {
+        self.outcome = outcome
+    }
+
+    func transcribe(
+        audioFileAt fileURL: URL,
+        languageCode: String?,
+        prompt: String?,
+        audioDurationSeconds: TimeInterval?
+    ) async throws -> TranscriptionResult {
+        callCountValue += 1
+        lastInvocationValue = (
+            fileURL: fileURL, languageCode: languageCode, prompt: prompt, duration: audioDurationSeconds
+        )
+        promptsValue.append(prompt)
+        #expect(!fileURL.path.isEmpty)
+        if prompt == nil {
+            await nilPromptGate?.wait()
+            try Task.checkCancellation()
+            if let nilPromptOutcome { return try result(for: nilPromptOutcome, languageCode: languageCode) }
+        }
+        await gate?.wait()
+        return try result(for: outcome, languageCode: languageCode)
+    }
+
+    private func result(for outcome: Outcome, languageCode: String?) throws -> TranscriptionResult {
+        switch outcome {
+        case .success(let value):
+            return TranscriptionResult(text: value, languageCode: languageCode)
+        case .failure(let error):
+            throw error
+        }
+    }
+
+    func callCount() -> Int {
+        callCountValue
+    }
+
+    func prompts() -> [String?] {
+        promptsValue
+    }
+
+    func lastInvocation() -> (fileURL: URL, languageCode: String?, prompt: String?, duration: TimeInterval?)? {
+        lastInvocationValue
+    }
+}
+
+extension TestSupport {
+    nonisolated static let builtInMic = Stet.AudioHardwareDevice(
+        id: 1, uid: "built-in", name: "MacBook Microphone", transportType: kAudioDeviceTransportTypeBuiltIn)
+    nonisolated static let usbMic = Stet.AudioHardwareDevice(
+        id: 2, uid: "usb", name: "USB Mic", transportType: kAudioDeviceTransportTypeUSB)
+
+    nonisolated static func makePCMFileURL(samples: [Int16]) throws -> URL {
+        let fileURL = TestSupport.temporaryFileURL(ext: "wav")
+        let outputFormat = try #require(
+            AVAudioFormat(
+                commonFormat: .pcmFormatInt16,
+                sampleRate: TranscriptionUploadAudioFormat.macSampleRate,
+                channels: TranscriptionUploadAudioFormat.macChannelCount,
+                interleaved: false
+            )
+        )
+        let audioFile = try AVAudioFile(
+            forWriting: fileURL,
+            settings: outputFormat.settings,
+            commonFormat: outputFormat.commonFormat,
+            interleaved: outputFormat.isInterleaved
+        )
+
+        let chunkSize = 4_096
+        for startIndex in stride(from: 0, to: samples.count, by: chunkSize) {
+            let endIndex = min(startIndex + chunkSize, samples.count)
+            let frameCount = endIndex - startIndex
+            let buffer = try #require(
+                AVAudioPCMBuffer(
+                    pcmFormat: outputFormat,
+                    frameCapacity: AVAudioFrameCount(frameCount)
+                )
+            )
+            buffer.frameLength = AVAudioFrameCount(frameCount)
+            let channelData = try #require(buffer.int16ChannelData)
+
+            for sampleIndex in 0..<frameCount {
+                channelData[0][sampleIndex] = samples[startIndex + sampleIndex]
+            }
+
+            try audioFile.write(from: buffer)
+        }
+
+        return fileURL
+    }
+
+    private nonisolated static func speech(at time: Double) -> (envelope: Double, signal: Double) {
+        let envelope = 0.55 + 0.45 * sin(2 * .pi * 2.8 * time)
+        let glide = 170.0 + 35.0 * sin(2 * .pi * 1.3 * time)
+        let carrier =
+            sin(2 * .pi * glide * time)
+            + 0.45 * sin(2 * .pi * glide * 2.0 * time)
+            + 0.18 * sin(2 * .pi * glide * 3.0 * time)
+        return (envelope, 0.72 * carrier + 0.08 * sin(2 * .pi * 2_300 * time))
+    }
+
+    nonisolated static func makeSpeechLikeSamples(count: Int, amplitude: Float) -> [Float] {
+        var samples = Array(repeating: Float(0), count: count)
+        for index in 2_400..<(count - 2_400) {
+            let (envelope, signal) = speech(at: Double(index) / 16_000)
+            samples[index] = max(-1, min(amplitude * Float(envelope) * Float(signal), 1))
+        }
+        return samples
+    }
+
+    nonisolated static func makeSpeechLikeSamples(amplitude: Int16) -> [Int16] {
+        let silence = Array(repeating: Int16(0), count: 2_400)
+        let spoken = (0..<11_200).map { index -> Int16 in
+            let (envelope, signal) = speech(at: Double(index) / 16_000)
+            return Int16(clamping: Int(Double(amplitude) * envelope * signal))
+        }
+        return silence + spoken + silence
+    }
+
+    private nonisolated static func noise<T>(count: Int, sample: (Double, Double) -> T) -> [T] {
+        var state: UInt32 = 0x1234_ABCD
+        return (0..<count).map { index in
+            state = 1_664_525 &* state &+ 1_013_904_223
+            return sample(Double(index) / 16_000, Double(Int32(bitPattern: state)) / Double(Int32.max))
+        }
+    }
+
+    nonisolated static func makeStationaryNoiseSamples(count: Int, harmonic: Double = 0) -> [Float] {
+        noise(count: count) { time, white in
+            let hum = 0.3 * sin(2 * .pi * 90.0 * time) + harmonic * sin(2 * .pi * 180.0 * time)
+            return Float(0.015 * white + 0.02 * hum)
+        }
+    }
+
+    nonisolated static func makeStationaryNoiseSamples() -> [Int16] {
+        noise(count: 16_000) { time, white in
+            let hum =
+                sin(2 * .pi * 90.0 * time) + 0.55 * sin(2 * .pi * 180.0 * time) + 0.2 * sin(2 * .pi * 1_700.0 * time)
+            return Int16(clamping: Int(180.0 * hum + 35.0 * white))
+        }
     }
 }

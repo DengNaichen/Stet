@@ -78,7 +78,7 @@
             }
 
             cancelPendingStateTasks()
-            updateOnboardingProgress(previousState: previousState, state: state)
+            updateOnboardingProgress(state: state)
             workflowController.handleStateTransition(from: previousState, to: state)
         }
 
@@ -91,7 +91,6 @@
                 scheduleClipboardPendingAutoDismiss()
             case .idle:
                 guard workflowController.activeRecordingSource == nil else { return }
-                workflowController.resetWorkflowIfNeeded()
                 scheduleTransientPanelHideIfNeeded()
             case .processing, .result:
                 break
@@ -127,19 +126,19 @@
 
                 guard !Task.isCancelled else {
                     Self.logger.info(
-                        "OutputTrace stage=session_result_mapping_skipped reason=task_cancelled outcome=\(self.completionOutcomeLabel(outcome))"
+                        "OutputTrace stage=session_result_mapping_skipped reason=task_cancelled outcome=\(outcome.traceLabel)"
                     )
                     return
                 }
                 guard case .result = dictationState else {
                     Self.logger.info(
-                        "OutputTrace stage=session_result_mapping_skipped reason=state_changed currentState=\(self.stateLabel(self.dictationState)) outcome=\(self.completionOutcomeLabel(outcome))"
+                        "OutputTrace stage=session_result_mapping_skipped reason=state_changed currentState=\(self.stateLabel(self.dictationState)) outcome=\(outcome.traceLabel)"
                     )
                     return
                 }
 
                 Self.logger.info(
-                    "OutputTrace stage=session_result_mapping_apply outcome=\(self.completionOutcomeLabel(outcome)) recoveredTextPreserved=\(recoveredTextPreserved) panelVisible=\(self.isPanelVisible)"
+                    "OutputTrace stage=session_result_mapping_apply outcome=\(outcome.traceLabel) recoveredTextPreserved=\(recoveredTextPreserved) panelVisible=\(self.isPanelVisible)"
                 )
 
                 switch outcome {
@@ -330,34 +329,5 @@
             }
         }
 
-        func completionOutcomeLabel(
-            _ outcome: MacDictationCaptureCoordinator.CompletionOutcome
-        ) -> String {
-            switch outcome {
-            case .completed:
-                return "completed"
-            case .clipboardPending:
-                return "clipboardPending"
-            case .cancelled:
-                return "cancelled"
-            case .failed(let failure):
-                return "failed:\(failureLabel(failure))"
-            }
-        }
-
-        func failureLabel(_ failure: DictationFailure) -> String {
-            switch failure {
-            case .clipboardWriteFailed:
-                return "clipboardWriteFailed"
-            case .autoPastePermissionMissing:
-                return "autoPastePermissionMissing"
-            case .pasteVerificationUnavailable:
-                return "pasteVerificationUnavailable"
-            case .pasteVerificationFailed:
-                return "pasteVerificationFailed"
-            default:
-                return "other"
-            }
-        }
     }
 #endif

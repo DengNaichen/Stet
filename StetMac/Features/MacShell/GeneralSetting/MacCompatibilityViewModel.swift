@@ -8,21 +8,15 @@
     @Observable
     final class MacCompatibilityViewModel {
         private let store: AppCompatibilityStore
-        @ObservationIgnored private var cancellable: AnyCancellable?
+        private let state: PresentationValue<AppCompatibilityStore.RefreshState>
 
         init(store: AppCompatibilityStore) {
             self.store = store
-            refreshState = store.refreshState
-            cancellable = store.$refreshState
-                .sink { [weak self] state in
-                    self?.refreshState = state
-                }
+            state = PresentationValue(store.refreshState, updates: store.$refreshState)
         }
 
-        private(set) var refreshState: AppCompatibilityStore.RefreshState
+        var refreshState: AppCompatibilityStore.RefreshState { state.value }
 
-        func refresh() async {
-            await store.refresh()
-        }
+        func refresh() async { await store.refresh() }
     }
 #endif

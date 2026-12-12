@@ -8,7 +8,7 @@
     @Suite("Mac Capture Audio Device Planner")
     nonisolated struct MacCaptureAudioDevicePlannerTests {
         @Test func inputDeviceCandidatesWithSelectedDeviceIncludesSelectedFirst() {
-            let selectedDevice = makeDevice(
+            let selectedDevice = Stet.AudioHardwareDevice(
                 id: 2,
                 uid: "test-selected-device-uid",
                 name: "USB Mic",
@@ -55,17 +55,4 @@
         }
     }
 
-    private nonisolated func makeDevice(
-        id: AudioDeviceID,
-        uid: String,
-        name: String,
-        transportType: UInt32
-    ) -> Stet.AudioHardwareDevice {
-        Stet.AudioHardwareDevice(
-            id: id,
-            uid: uid,
-            name: name,
-            transportType: transportType
-        )
-    }
 #endif

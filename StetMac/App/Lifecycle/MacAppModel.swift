@@ -13,9 +13,7 @@
             subsystem: Bundle.main.bundleIdentifier ?? "com.openwhispr.Stet",
             category: "dictation"
         )
-        private let settingsStore: DictationSettingsStore
         private let sessionController: MacAppSessionController
-        private let interactionSoundPlayer: InteractionSoundPlayer
         private let hotwordLearningCoordinator: HotwordLearningBatchCoordinator
         private let appearanceSettingsViewModel: MacAppearanceSettingsViewModel
         private let mcpServerController: StetMCPServerController?
@@ -74,12 +72,12 @@
             )
             let sessionController = MacAppSessionController(
                 workflowController: workflowController,
+                shellPresentationController: MacShellPresentationController(),
+                permissionGateController: HostedWindowController(.permissions),
                 permissionManager: MacPermissionManager(textInjectionService: textInjectionService),
-                pipelineFactory: .live()
+                hotkeyRegistrar: KeyboardShortcutsHotkeyRegistrar()
             )
-            self.settingsStore = settingsStore
             self.sessionController = sessionController
-            self.interactionSoundPlayer = interactionSoundPlayer
             self.hotwordLearningCoordinator = HotwordLearningBatchCoordinator(settings: settingsStore)
             self.appearanceSettingsViewModel = .shared
             self.mcpServerController = mcpServerController
@@ -98,7 +96,7 @@
             self.calendarSyncController = calendarSyncController
             self.mcpServerState = mcpServerController?.state ?? .disabled
             let launchConfiguration = bootstrapper.prepareForLaunch()
-            if !ProcessInfo.processInfo.isRunningTests {
+            if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
                 DictationWordCountMigration.migrateIfNeeded()
             }
             sessionController.onChange = { [weak self] in
@@ -158,9 +156,7 @@
             }
         }
 
-        var updates: AnyPublisher<Void, Never> {
-            objectWillChange.eraseToAnyPublisher()
-        }
+        var updates: AnyPublisher<Void, Never> { objectWillChange.eraseToAnyPublisher() }
 
         var meetingSnapshot: MacMeetingSnapshot {
             makeMeetingSnapshot(phase: meetingRecordingPhase, calendarState: calendarSyncState)
@@ -196,7 +192,7 @@
                 return "Permissions Required"
             }
 
-            return sessionController.statusText
+            return sessionController.workflowController.statusText
         }
 
         var primaryButtonTitle: String {
@@ -231,99 +227,27 @@
             return sessionController.isPanelVisible ? "Hide Capsule" : "Show Capsule"
         }
 
-        var rewriteButtonTitle: String {
-            "Rewrite"
-        }
+        var hasRequiredPermissions: Bool { sessionController.hasRequiredPermissions }
 
-        var idleHintText: String {
-            let hotkeyAction = "use"
-
-            if settingsSnapshot.isRewriteEnabled {
-                return "Use \(hotkeyAction) to capture audio"
-            }
-
-            return "Use \(hotkeyAction) to capture audio"
-        }
-
-        var processingStatusText: String {
-            sessionController.processingStatusText
-        }
-
-        var hasRequiredPermissions: Bool {
-            sessionController.hasRequiredPermissions
-        }
-
-        var autoPasteStatusText: String {
-            sessionController.autoPasteStatusText
-        }
-
-        var speechRecognitionStatusText: String {
-            sessionController.speechRecognitionStatusText
-        }
-
-        var microphoneAccessStatusText: String {
-            sessionController.microphoneAccessStatusText
-        }
-
-        var microphoneAccessNeedsAttention: Bool {
-            sessionController.microphoneAccessNeedsAttention
-        }
+        var microphoneAccessNeedsAttention: Bool { sessionController.permissionManager.microphoneAccessNeedsAttention }
 
         var microphonePermissionActionTitle: String {
-            sessionController.microphonePermissionActionTitle
+            sessionController.permissionManager.microphonePermissionActionTitle
         }
 
-        var autoPasteAccessNeedsAttention: Bool {
-            sessionController.autoPasteAccessNeedsAttention
-        }
+        var autoPasteAccessNeedsAttention: Bool { sessionController.permissionManager.autoPasteAccessNeedsAttention }
 
-        var onboardingStep: MacOnboardingStep {
-            sessionController.onboardingStep
-        }
+        var onboardingStep: MacOnboardingStep { sessionController.onboardingStep }
 
-        var onboardingMode: MacOnboardingMode? {
-            sessionController.onboardingMode
-        }
+        var firstSuccessPreviewText: String? { sessionController.firstSuccessPreviewText }
 
-        var shortcutTestDetectedPress: Bool {
-            sessionController.shortcutTestDetectedPress
-        }
+        var firstSuccessFailureMessage: String? { sessionController.firstSuccessFailureMessage }
 
-        var shortcutTestCompletedRoundTrip: Bool {
-            sessionController.shortcutTestCompletedRoundTrip
-        }
+        var canContinueFirstSuccessOnboarding: Bool { sessionController.canContinueFirstSuccessOnboarding }
 
-        var shortcutTestPreviewText: String? {
-            sessionController.shortcutTestPreviewText
-        }
+        var canSkipFirstSuccessOnboarding: Bool { sessionController.canSkipFirstSuccessOnboarding }
 
-        var canContinueShortcutOnboarding: Bool {
-            sessionController.canContinueShortcutOnboarding
-        }
-
-        var firstSuccessPreviewText: String? {
-            sessionController.firstSuccessPreviewText
-        }
-
-        var firstSuccessFailureMessage: String? {
-            sessionController.firstSuccessFailureMessage
-        }
-
-        var canContinueFirstSuccessOnboarding: Bool {
-            sessionController.canContinueFirstSuccessOnboarding
-        }
-
-        var canSkipFirstSuccessOnboarding: Bool {
-            sessionController.canSkipFirstSuccessOnboarding
-        }
-
-        var canFinishAppearanceOnboarding: Bool {
-            appearanceSettingsViewModel.hasAppliedSelectedTheme
-        }
-
-        var menuBarSymbolName: String {
-            return "mic"
-        }
+        var menuBarSymbolName: String { return "mic" }
 
         var isMeetingBusy: Bool { meetingWorkflow.isBusy }
 
@@ -334,132 +258,49 @@
             return false
         }
 
-        var meetingStatusText: String { meetingSnapshot.meetingStatusText }
+        var dictationState: DictationState { sessionController.dictationState }
 
-        var meetingMenuSymbolName: String { meetingSnapshot.meetingMenuSymbolName }
-
-        var meetingToggleTitle: String { meetingSnapshot.meetingToggleTitle }
-
-        var canToggleMeetingRecording: Bool { meetingSnapshot.canToggleMeetingRecording }
-
-        var stateAccentName: String {
-            guard hasRequiredPermissions else {
-                return "Permissions"
-            }
-
-            switch dictationState {
-            case .idle:
-                return "Standby"
-            case .starting:
-                return "Starting"
-            case .listening:
-                return "Live"
-            case .processing:
-                return "Finishing"
-            case .clipboardPending:
-                return "Copy"
-            case .result:
-                return "Captured"
-            case .error:
-                return "Attention"
-            }
-        }
-
-        var dictationState: DictationState {
-            sessionController.dictationState
-        }
-
-        var recordingLevel: Double {
-            sessionController.recordingLevel
-        }
+        var recordingLevel: Double { sessionController.workflowController.dictationViewModel.recordingLevel }
 
         var audioFeatures: MacDictationCapsuleVisualSignals {
-            sessionController.audioFeatures
+            sessionController.workflowController.dictationViewModel.audioFeatures
         }
 
-        var detectedTargetApplication: AppInfo? {
-            sessionController.detectedTargetApplication
-        }
+        var detectedTargetApplication: AppInfo? { sessionController.detectedTargetApplication }
 
-        func performPrimaryAction() {
-            sessionController.performPrimaryAction()
-        }
+        func performPrimaryAction() { sessionController.performPrimaryAction() }
 
-        func cancelActiveCapture() {
-            sessionController.cancelActiveCapture()
-        }
+        func cancelActiveCapture() { sessionController.cancelActiveCapture() }
 
-        func requestAutoPasteAccess() {
-            sessionController.requestAutoPasteAccess()
-        }
+        func requestAutoPasteAccess() { sessionController.requestAutoPasteAccess() }
 
-        func resolveMicrophoneAccess() {
-            sessionController.resolveMicrophoneAccess()
-        }
+        func resolveMicrophoneAccess() { sessionController.resolveMicrophoneAccess() }
 
-        func openAccessibilitySettings() {
-            sessionController.openAccessibilitySettings()
-        }
-
-        func chooseOnboardingMode(_ mode: MacOnboardingMode) {
-            sessionController.chooseOnboardingMode(mode)
-        }
+        func openAccessibilitySettings() { sessionController.openAccessibilitySettings() }
 
         func selectOnboardingAppearanceTheme(_ theme: MacDictationVisualTheme) {
             appearanceSettingsViewModel.updateShaderTheme(theme, persist: false)
         }
 
-        func applyOnboardingAppearanceTheme() {
-            appearanceSettingsViewModel.applySelectedTheme()
-        }
+        func applyOnboardingAppearanceTheme() { appearanceSettingsViewModel.applySelectedTheme() }
 
-        func advanceOnboarding() {
-            sessionController.advanceOnboarding()
-        }
+        func advanceOnboarding() { sessionController.advanceOnboarding() }
 
-        func retreatOnboarding() {
-            sessionController.retreatOnboarding()
-        }
+        func retreatOnboarding() { sessionController.retreatOnboarding() }
 
-        func finishOnboarding() {
-            sessionController.finishOnboarding()
-        }
+        func finishOnboarding() { sessionController.finishOnboarding() }
 
-        func openMicrophoneSettings() {
-            sessionController.openMicrophoneSettings()
-        }
+        func hidePanel() { sessionController.hidePanel() }
 
-        func showPanel() {
-            sessionController.showPanel()
-        }
+        func dismissPendingCopy() { sessionController.dismissPendingCopy() }
 
-        func hidePanel() {
-            sessionController.hidePanel()
-        }
+        func togglePanel() { sessionController.togglePanel() }
 
-        func dismissPendingCopy() {
-            sessionController.dismissPendingCopy()
-        }
+        func toggleMeetingRecording() { meetingWorkflow.toggle() }
 
-        func togglePanel() {
-            sessionController.togglePanel()
-        }
+        func setLaunchAtLoginEnabled(_ enabled: Bool) throws { try MacAppBehaviorController.setLaunchAtLogin(enabled) }
 
-        func toggleMeetingRecording() {
-            meetingWorkflow.toggle()
-        }
-
-        func previewInteractionSound(_ preset: InteractionSoundPreset) {
-            interactionSoundPlayer.playPreview(preset: preset)
-        }
-
-        func setLaunchAtLoginEnabled(_ enabled: Bool) throws {
-            try MacAppBehaviorController.setLaunchAtLogin(enabled)
-        }
-
-        func applyDockVisibility(showInDock: Bool) {
-            sessionController.applyDockVisibility(showInDock: showInDock)
-        }
+        func applyDockVisibility(showInDock: Bool) { sessionController.applyDockVisibility(showInDock: showInDock) }
 
         func setMCPServerEnabled(_ enabled: Bool) async -> StetMCPServerState {
             guard let mcpServerController else { return .disabled }
@@ -480,13 +321,9 @@
             calendarSyncController?.authorizationStatus ?? .denied
         }
 
-        var selectedCalendarIDs: Set<String> {
-            calendarSyncController?.selectedCalendarIDs ?? []
-        }
+        var selectedCalendarIDs: Set<String> { calendarSyncController?.selectedCalendarIDs ?? [] }
 
-        func availableCalendars() throws -> [CalendarRecord] {
-            try calendarSyncController?.calendars() ?? []
-        }
+        func availableCalendars() throws -> [CalendarRecord] { try calendarSyncController?.calendars() ?? [] }
 
         func setCalendarMeetingsEnabled(_ enabled: Bool) async {
             guard let calendarSyncController else { return }
@@ -519,33 +356,18 @@
             sessionController.setDebugForceOnboardingEnabled(enabled)
         }
 
-        func resetOnboardingForDebug() {
-            sessionController.resetOnboardingForDebug()
-        }
+        func resetOnboardingForDebug() { sessionController.resetOnboardingForDebug() }
 
-        func openSettings(using action: () -> Void) {
-            sessionController.openSettings(using: action)
-        }
+        func openSettings(using action: () -> Void) { sessionController.openSettings(using: action) }
 
-        func settingsDidAppear() {
-            sessionController.settingsDidAppear()
-        }
+        func settingsDidAppear() { sessionController.settingsDidAppear() }
 
-        func settingsDidDisappear() {
-            sessionController.settingsDidDisappear()
-        }
+        func settingsDidDisappear() { sessionController.settingsDidDisappear() }
 
-        func refreshRuntimeFromSettings() {
-            sessionController.refreshRuntimeFromSettings()
-        }
+        func refreshRuntimeFromSettings() { sessionController.refreshRuntimeFromSettings() }
 
-        func handleDeepLink(_ url: URL) {
-            Self.logger.info("Received deep link: \(url.absoluteString)")
-        }
+        func handleDeepLink(_ url: URL) { Self.logger.info("Received deep link: \(url.absoluteString)") }
 
-        private var settingsSnapshot: DictationSettingsSnapshot {
-            settingsStore.loadSnapshot()
-        }
     }
 
 #endif

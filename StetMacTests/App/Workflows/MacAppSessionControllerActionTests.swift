@@ -8,102 +8,6 @@
     @testable import Stet
 
     @MainActor
-    private final class FakeShellPresenter: MacShellPresenting {
-        var onVisibilityChange: (() -> Void)?
-
-        private(set) var isPanelVisible = false
-
-        private(set) var showPanelCallCount = 0
-        private(set) var showTransientPanelCallCount = 0
-        private(set) var hidePanelCallCount = 0
-        private(set) var togglePanelCallCount = 0
-        private(set) var panelDidHideCallCount = 0
-        private(set) var cancelScheduledPanelHideCallCount = 0
-        private(set) var scheduleTransientPanelHideCallCount = 0
-        private(set) var applyDockVisibilityCallCount = 0
-        private(set) var lastShowInDockValue: Bool?
-
-        func showPanel(appModel: any MacDictationPanelCoordinating) {
-            showPanelCallCount += 1
-            isPanelVisible = true
-            onVisibilityChange?()
-        }
-
-        func showTransientPanel(appModel: any MacDictationPanelCoordinating) {
-            showTransientPanelCallCount += 1
-            isPanelVisible = true
-            onVisibilityChange?()
-        }
-
-        func hidePanel() {
-            hidePanelCallCount += 1
-            isPanelVisible = false
-            onVisibilityChange?()
-        }
-
-        func togglePanel(appModel: any MacDictationPanelCoordinating) {
-            togglePanelCallCount += 1
-            isPanelVisible.toggle()
-            onVisibilityChange?()
-        }
-
-        func panelDidHide() {
-            panelDidHideCallCount += 1
-            isPanelVisible = false
-        }
-
-        func cancelScheduledPanelHide() {
-            cancelScheduledPanelHideCallCount += 1
-        }
-
-        func scheduleTransientPanelHideIfNeeded(currentState: @escaping @MainActor () -> DictationState) {
-            scheduleTransientPanelHideCallCount += 1
-            _ = currentState()
-        }
-
-        func applyDockVisibility(showInDock: Bool) {
-            applyDockVisibilityCallCount += 1
-            lastShowInDockValue = showInDock
-        }
-
-        func openSettings(currentShowInDockPreference: Bool, using action: () -> Void) {
-            action()
-        }
-
-        func settingsDidAppear(currentShowInDockPreference: Bool) {}
-
-        func settingsDidDisappear(currentShowInDockPreference: Bool) {}
-    }
-
-    @MainActor
-    private final class FakePermissionGatePresenter: MacPermissionGatePresenting {
-        private(set) var showCallCount = 0
-        private(set) var hideCallCount = 0
-
-        func show(appModel: any MacPermissionsCoordinating) {
-            showCallCount += 1
-        }
-
-        func hide() {
-            hideCallCount += 1
-        }
-    }
-
-    @MainActor
-    private final class FakeHotkeyRegistrar: MacDictationHotkeyRegistering {
-        private(set) var clearDictationHandlersCallCount = 0
-        private(set) var registerKeyDownCallCount = 0
-
-        func clearDictationHandlers() {
-            clearDictationHandlersCallCount += 1
-        }
-
-        func registerDictationKeyDown(_ handler: @escaping () -> Void) {
-            registerKeyDownCallCount += 1
-        }
-    }
-
-    @MainActor
     private final class FakePresentationModel: MacAppPresentationModeling {
         private let updatesSubject = PassthroughSubject<Void, Never>()
 
@@ -116,8 +20,6 @@
         var recordingLevel: Double = 0
         var audioFeatures: MacDictationCapsuleVisualSignals = .zero
         var detectedTargetApplication: AppInfo?
-        var autoPasteStatusText: String = "Enabled"
-        var microphoneAccessStatusText: String = "Allowed"
         var microphoneAccessNeedsAttention = false
         var microphonePermissionActionTitle: String = "Request Access"
         var autoPasteAccessNeedsAttention = false
@@ -131,108 +33,11 @@
         func openAccessibilitySettings() {}
     }
 
-    private final class TestAppBranchWorkspace: AppBranchWorkspaceObserving {
-        var frontmostApplication: AppBranchWorkspaceApplicationSnapshot?
-
-        func observeFrontmostApplicationChanges(_ handler: @escaping () -> Void) -> AppBranchWorkspaceObservationToken {
-            AppBranchWorkspaceObservationToken(observer: NSObject())
-        }
-
-        func removeObservation(_ token: AppBranchWorkspaceObservationToken) {}
-    }
-
-    @MainActor
-    private final class FakeMediaPlaybackController: MediaPlaybackControlling {
-        private(set) var pausePlaybackIfNeededCallCount = 0
-        private(set) var resumePlaybackIfNeededCallCount = 0
-
-        func pausePlaybackIfNeeded() {
-            pausePlaybackIfNeededCallCount += 1
-        }
-
-        func resumePlaybackIfNeeded() {
-            resumePlaybackIfNeededCallCount += 1
-        }
-    }
-
     @MainActor
     @Suite("Mac App Session Controller Action Behavior", .serialized)
     struct MacAppSessionControllerActionTests {
-        private func makeSubject(clock: TestClock? = nil) -> (
-            session: MacAppSessionController,
-            workflow: MacDictationWorkflowController,
-            shell: FakeShellPresenter,
-            permissionGate: FakePermissionGatePresenter,
-            speechService: ControllableSpeechService,
-            clipboardService: TestClipboardService,
-            textInjectionService: TestTextInjectionService
-        ) {
-            let defaults = TestSupport.makeUserDefaults()
-            defaults.set(true, forKey: MacPreferences.onboardingCompleted)
-            defaults.set(false, forKey: MacPreferences.interactionSoundsEnabled)
-            let speechService = ControllableSpeechService()
-            let textInjectionService = TestTextInjectionService()
-            let clipboardService = TestClipboardService()
-            let mediaPlaybackController = FakeMediaPlaybackController()
-            let settingsStore = DictationSettingsStore(
-                defaults: defaults,
-                secretStore: TestSecretStore()
-            )
-            let dictationViewModel = DictationViewModel(session: DictationSession(speechService: speechService))
-            let captureCoordinator = MacDictationCaptureCoordinator(
-                clipboardService: clipboardService,
-                textInjectionService: textInjectionService,
-                pasteboard: NSPasteboard(name: NSPasteboard.Name("StetTests.\(UUID().uuidString)")),
-                frontmostBundleIdentifierProvider: { nil }
-            )
-            let workflow = MacDictationWorkflowController(
-                dictationViewModel: dictationViewModel,
-                captureCoordinator: captureCoordinator,
-                mediaPlaybackController: mediaPlaybackController,
-                settingsStore: settingsStore,
-                interactionSoundPlayer: InteractionSoundPlayer(),
-                mediaResumeDelay: .zero
-            )
-            let permissionManager = MacPermissionManager(
-                textInjectionService: textInjectionService,
-                microphoneAccessStatusProvider: { .allowed }
-            )
-            let shell = FakeShellPresenter()
-            let permissionGate = FakePermissionGatePresenter()
-            let hotkeyRegistrar = FakeHotkeyRegistrar()
-            let appBranchMonitor = AppBranchMonitor(
-                workspace: TestAppBranchWorkspace()
-            )
-
-            let session = MacAppSessionController(
-                workflowController: workflow,
-                shellPresentationController: shell,
-                permissionGateController: permissionGate,
-                onboardingWindowController: MacOnboardingWindowController(),
-                permissionManager: permissionManager,
-                pipelineFactory: .live(),
-                appBranchMonitor: appBranchMonitor,
-                defaults: defaults,
-                hotkeyRegistrar: hotkeyRegistrar
-            )
-
-            if let clock {
-                session.clipboardPendingAutoDismissSleep = { try await clock.sleep(for: $0) }
-            }
-
-            return (
-                session: session,
-                workflow: workflow,
-                shell: shell,
-                permissionGate: permissionGate,
-                speechService: speechService,
-                clipboardService: clipboardService,
-                textInjectionService: textInjectionService
-            )
-        }
-
         @Test func microphoneLevelsDoNotPublishAppWideChanges() async throws {
-            let subject = makeSubject()
+            let subject = SessionFixture()
             subject.workflow.dictationViewModel.startCapture()
             try #require(await TestSupport.eventually { subject.workflow.dictationViewModel.state == .listening })
             try await Task.sleep(for: .milliseconds(30))
@@ -250,7 +55,7 @@
         }
 
         @Test func hotkeyActionsStartAndStopExactlyOneActiveCapture() async {
-            let subject = makeSubject()
+            let subject = SessionFixture()
 
             subject.session.startDictationCapture(from: .hotkey)
             #expect(
@@ -269,7 +74,7 @@
         }
 
         @Test func cancelActiveCaptureHidesPanelAndResetsWorkflowState() {
-            let subject = makeSubject()
+            let subject = SessionFixture()
 
             subject.workflow.startDictationCapture(source: .interface) {}
 
@@ -286,7 +91,7 @@
         }
 
         @Test func cancelDuringProcessingDoesNotPasteLateTranscript() async {
-            let subject = makeSubject()
+            let subject = SessionFixture()
             let presentationModel = FakePresentationModel()
             subject.session.activate(presentationModel: presentationModel, showInDock: false)
             await subject.speechService.setStopBehavior(.suspended)
@@ -333,7 +138,7 @@
         }
 
         @Test func dismissPendingCopyHidesPanelAndResetsClipboardPendingState() async {
-            let subject = makeSubject()
+            let subject = SessionFixture()
 
             subject.workflow.dictationViewModel.send(.clipboardPending("needs copy"))
 
@@ -352,7 +157,7 @@
 
         @Test func autoDismissPreservesNewerClipboardContents() async throws {
             let clock = TestClock()
-            let subject = makeSubject(clock: clock)
+            let subject = SessionFixture(clock: clock)
             let presentationModel = FakePresentationModel()
             subject.session.activate(presentationModel: presentationModel, showInDock: false)
             subject.session.clipboardPendingAutoDismissDelay = .milliseconds(100)
@@ -373,7 +178,7 @@
         }
 
         @Test func hotkeyCopyFailureKeepsPendingTranscriptAndDoesNotStartCapture() async {
-            let subject = makeSubject()
+            let subject = SessionFixture()
             subject.workflow.dictationViewModel.send(.clipboardPending("needs copy"))
             subject.clipboardService.shouldFailCopy = true
 
@@ -386,7 +191,7 @@
 
         @Test func hotkeyPreservesNewerClipboardAndCancelsOldTimeout() async throws {
             let clock = TestClock()
-            let subject = makeSubject(clock: clock)
+            let subject = SessionFixture(clock: clock)
             let presentationModel = FakePresentationModel()
             subject.session.activate(presentationModel: presentationModel, showInDock: false)
             subject.session.clipboardPendingAutoDismissDelay = .milliseconds(100)
@@ -416,7 +221,7 @@
         }
 
         @Test func hotkeyCopiesUndeliveredTextBeforeStartingCapture() async {
-            let subject = makeSubject()
+            let subject = SessionFixture()
             subject.workflow.dictationViewModel.send(.clipboardPending("needs copy"))
 
             subject.session.handleHotkeyPressed()
@@ -429,7 +234,7 @@
 
         @Test func explicitCopyFailureAfterFallbackPreventsAutoDismiss() async throws {
             let clock = TestClock()
-            let subject = makeSubject(clock: clock)
+            let subject = SessionFixture(clock: clock)
             let presentationModel = FakePresentationModel()
             subject.session.activate(presentationModel: presentationModel, showInDock: false)
             subject.session.clipboardPendingAutoDismissDelay = .milliseconds(100)
@@ -452,7 +257,7 @@
 
         @Test func clipboardPendingPanelAutoDismissesAfterDelay() async throws {
             let clock = TestClock()
-            let subject = makeSubject(clock: clock)
+            let subject = SessionFixture(clock: clock)
             let presentationModel = FakePresentationModel()
             subject.session.activate(presentationModel: presentationModel, showInDock: false)
             subject.session.clipboardPendingAutoDismissDelay = .milliseconds(300)
@@ -478,7 +283,7 @@
 
         @Test func confirmingPendingCopyCancelsAutoDismiss() async throws {
             let clock = TestClock()
-            let subject = makeSubject(clock: clock)
+            let subject = SessionFixture(clock: clock)
             let presentationModel = FakePresentationModel()
             subject.session.activate(presentationModel: presentationModel, showInDock: false)
             subject.session.clipboardPendingAutoDismissDelay = .milliseconds(100)
@@ -500,7 +305,7 @@
 
         @Test func startingCaptureCancelsPendingAutoDismiss() async throws {
             let clock = TestClock()
-            let subject = makeSubject(clock: clock)
+            let subject = SessionFixture(clock: clock)
             let presentationModel = FakePresentationModel()
             subject.session.activate(presentationModel: presentationModel, showInDock: false)
             subject.session.clipboardPendingAutoDismissDelay = .milliseconds(100)
@@ -524,7 +329,7 @@
 
         @Test func uncopiedPendingResultDoesNotAutoDismissOrCopy() async throws {
             let clock = TestClock()
-            let subject = makeSubject(clock: clock)
+            let subject = SessionFixture(clock: clock)
             let presentationModel = FakePresentationModel()
             subject.session.activate(presentationModel: presentationModel, showInDock: false)
             subject.session.clipboardPendingAutoDismissDelay = .milliseconds(50)
@@ -544,7 +349,7 @@
         }
 
         @Test func startCaptureShowsTransientPanelOnlyOnceAcrossStartingAndListening() async {
-            let subject = makeSubject()
+            let subject = SessionFixture()
             let presentationModel = FakePresentationModel()
             subject.session.activate(presentationModel: presentationModel, showInDock: false)
 
@@ -564,7 +369,7 @@
         }
 
         @Test func pendingCopyFailureKeepsPanelVisibleAndPreservesTranscript() async {
-            let subject = makeSubject()
+            let subject = SessionFixture()
             let presentationModel = FakePresentationModel()
             subject.session.activate(presentationModel: presentationModel, showInDock: false)
             subject.workflow.dictationViewModel.send(.clipboardPending("needs copy"))
@@ -588,7 +393,7 @@
         }
 
         @Test func verificationFailureFallsBackToClipboardPendingSurface() async {
-            let subject = makeSubject()
+            let subject = SessionFixture()
             let presentationModel = FakePresentationModel()
             subject.session.activate(presentationModel: presentationModel, showInDock: false)
             subject.textInjectionService.pasteOutcome = .verificationFailed
@@ -603,263 +408,42 @@
             #expect(subject.shell.isPanelVisible)
         }
 
-        @Test func vsCodeVerificationUnavailableCompletesWithoutClipboardPendingSurface() async {
-            let defaults = TestSupport.makeUserDefaults()
-            defaults.set(true, forKey: MacPreferences.onboardingCompleted)
-            defaults.set(false, forKey: MacPreferences.interactionSoundsEnabled)
-            let speechService = ControllableSpeechService()
-            let textInjectionService = TestTextInjectionService()
-            textInjectionService.pasteOutcome = .eventPostedVerificationUnavailableInTextInput
-            let clipboardService = TestClipboardService()
-            let mediaPlaybackController = FakeMediaPlaybackController()
-            let settingsStore = DictationSettingsStore(
-                defaults: defaults,
-                secretStore: TestSecretStore()
-            )
-            let dictationViewModel = DictationViewModel(session: DictationSession(speechService: speechService))
-            let captureCoordinator = MacDictationCaptureCoordinator(
-                clipboardService: clipboardService,
-                textInjectionService: textInjectionService,
-                frontmostBundleIdentifierProvider: { "com.microsoft.VSCode" }
-            )
-            let workflow = MacDictationWorkflowController(
-                dictationViewModel: dictationViewModel,
-                captureCoordinator: captureCoordinator,
-                mediaPlaybackController: mediaPlaybackController,
-                settingsStore: settingsStore,
-                interactionSoundPlayer: InteractionSoundPlayer(),
-                mediaResumeDelay: .zero
-            )
-            let permissionManager = MacPermissionManager(
-                textInjectionService: textInjectionService,
-                microphoneAccessStatusProvider: { .allowed }
-            )
-            let shell = FakeShellPresenter()
-            let permissionGate = FakePermissionGatePresenter()
-            let hotkeyRegistrar = FakeHotkeyRegistrar()
-            let appBranchMonitor = AppBranchMonitor(
-                workspace: TestAppBranchWorkspace()
-            )
-
-            let session = MacAppSessionController(
-                workflowController: workflow,
-                shellPresentationController: shell,
-                permissionGateController: permissionGate,
-                onboardingWindowController: MacOnboardingWindowController(),
-                permissionManager: permissionManager,
-                pipelineFactory: .live(),
-                appBranchMonitor: appBranchMonitor,
-                defaults: defaults,
-                hotkeyRegistrar: hotkeyRegistrar
-            )
+        @Test(arguments: [
+            TextInjectionOutcome.eventPostedVerificationUnavailableInTextInput,
+            .verificationFailed, .eventPostedVerificationUnavailable,
+        ])
+        func vsCodeCompletesWithoutClipboardPendingSurface(outcome: TextInjectionOutcome) async {
+            let subject = SessionFixture(bundleID: "com.microsoft.VSCode")
+            subject.textInjectionService.pasteOutcome = outcome
             let presentationModel = FakePresentationModel()
-            session.activate(presentationModel: presentationModel, showInDock: false)
+            subject.session.activate(presentationModel: presentationModel, showInDock: false)
+            subject.workflow.dictationViewModel.send(.transcriptionSucceeded("transcript"))
 
-            workflow.dictationViewModel.send(.transcriptionSucceeded("transcript"))
-
-            #expect(
-                await TestSupport.eventually {
-                    workflow.dictationViewModel.state == .idle
-                })
-            #expect(clipboardService.copiedTexts == ["transcript"])
-            #expect(textInjectionService.didRequestAccessIfNeeded == false)
-            #expect(shell.isPanelVisible == false)
-            #expect(shell.showTransientPanelCallCount == 0)
-        }
-
-        @Test func vsCodeVerificationFailureCompletesWithoutClipboardPendingSurface() async {
-            let defaults = TestSupport.makeUserDefaults()
-            defaults.set(true, forKey: MacPreferences.onboardingCompleted)
-            defaults.set(false, forKey: MacPreferences.interactionSoundsEnabled)
-            let speechService = ControllableSpeechService()
-            let textInjectionService = TestTextInjectionService()
-            textInjectionService.pasteOutcome = .verificationFailed
-            let clipboardService = TestClipboardService()
-            let mediaPlaybackController = FakeMediaPlaybackController()
-            let settingsStore = DictationSettingsStore(
-                defaults: defaults,
-                secretStore: TestSecretStore()
-            )
-            let dictationViewModel = DictationViewModel(session: DictationSession(speechService: speechService))
-            let captureCoordinator = MacDictationCaptureCoordinator(
-                clipboardService: clipboardService,
-                textInjectionService: textInjectionService,
-                frontmostBundleIdentifierProvider: { "com.microsoft.VSCode" }
-            )
-            let workflow = MacDictationWorkflowController(
-                dictationViewModel: dictationViewModel,
-                captureCoordinator: captureCoordinator,
-                mediaPlaybackController: mediaPlaybackController,
-                settingsStore: settingsStore,
-                interactionSoundPlayer: InteractionSoundPlayer(),
-                mediaResumeDelay: .zero
-            )
-            let permissionManager = MacPermissionManager(
-                textInjectionService: textInjectionService,
-                microphoneAccessStatusProvider: { .allowed }
-            )
-            let shell = FakeShellPresenter()
-            let permissionGate = FakePermissionGatePresenter()
-            let hotkeyRegistrar = FakeHotkeyRegistrar()
-            let appBranchMonitor = AppBranchMonitor(
-                workspace: TestAppBranchWorkspace()
-            )
-
-            let session = MacAppSessionController(
-                workflowController: workflow,
-                shellPresentationController: shell,
-                permissionGateController: permissionGate,
-                onboardingWindowController: MacOnboardingWindowController(),
-                permissionManager: permissionManager,
-                pipelineFactory: .live(),
-                appBranchMonitor: appBranchMonitor,
-                defaults: defaults,
-                hotkeyRegistrar: hotkeyRegistrar
-            )
-            let presentationModel = FakePresentationModel()
-            session.activate(presentationModel: presentationModel, showInDock: false)
-
-            workflow.dictationViewModel.send(.transcriptionSucceeded("transcript"))
-
-            #expect(
-                await TestSupport.eventually {
-                    workflow.dictationViewModel.state == .idle
-                })
-            #expect(clipboardService.copiedTexts == ["transcript"])
-            #expect(textInjectionService.didRequestAccessIfNeeded == false)
-            #expect(shell.isPanelVisible == false)
-            #expect(shell.showTransientPanelCallCount == 0)
-        }
-
-        @Test func vsCodeGenericVerificationUnavailableCompletesWithoutClipboardPendingSurface() async {
-            let defaults = TestSupport.makeUserDefaults()
-            defaults.set(true, forKey: MacPreferences.onboardingCompleted)
-            defaults.set(false, forKey: MacPreferences.interactionSoundsEnabled)
-            let speechService = ControllableSpeechService()
-            let textInjectionService = TestTextInjectionService()
-            textInjectionService.pasteOutcome = .eventPostedVerificationUnavailable
-            let clipboardService = TestClipboardService()
-            let mediaPlaybackController = FakeMediaPlaybackController()
-            let settingsStore = DictationSettingsStore(
-                defaults: defaults,
-                secretStore: TestSecretStore()
-            )
-            let dictationViewModel = DictationViewModel(session: DictationSession(speechService: speechService))
-            let captureCoordinator = MacDictationCaptureCoordinator(
-                clipboardService: clipboardService,
-                textInjectionService: textInjectionService,
-                frontmostBundleIdentifierProvider: { "com.microsoft.VSCode" }
-            )
-            let workflow = MacDictationWorkflowController(
-                dictationViewModel: dictationViewModel,
-                captureCoordinator: captureCoordinator,
-                mediaPlaybackController: mediaPlaybackController,
-                settingsStore: settingsStore,
-                interactionSoundPlayer: InteractionSoundPlayer(),
-                mediaResumeDelay: .zero
-            )
-            let permissionManager = MacPermissionManager(
-                textInjectionService: textInjectionService,
-                microphoneAccessStatusProvider: { .allowed }
-            )
-            let shell = FakeShellPresenter()
-            let permissionGate = FakePermissionGatePresenter()
-            let hotkeyRegistrar = FakeHotkeyRegistrar()
-            let appBranchMonitor = AppBranchMonitor(
-                workspace: TestAppBranchWorkspace()
-            )
-
-            let session = MacAppSessionController(
-                workflowController: workflow,
-                shellPresentationController: shell,
-                permissionGateController: permissionGate,
-                onboardingWindowController: MacOnboardingWindowController(),
-                permissionManager: permissionManager,
-                pipelineFactory: .live(),
-                appBranchMonitor: appBranchMonitor,
-                defaults: defaults,
-                hotkeyRegistrar: hotkeyRegistrar
-            )
-            let presentationModel = FakePresentationModel()
-            session.activate(presentationModel: presentationModel, showInDock: false)
-
-            workflow.dictationViewModel.send(.transcriptionSucceeded("transcript"))
-
-            #expect(
-                await TestSupport.eventually {
-                    workflow.dictationViewModel.state == .idle
-                })
-            #expect(clipboardService.copiedTexts == ["transcript"])
-            #expect(textInjectionService.didRequestAccessIfNeeded == false)
-            #expect(shell.isPanelVisible == false)
-            #expect(shell.showTransientPanelCallCount == 0)
+            #expect(await TestSupport.eventually { subject.workflow.dictationViewModel.state == .idle })
+            #expect(subject.clipboardService.copiedTexts == ["transcript"])
+            #expect(!subject.textInjectionService.didRequestAccessIfNeeded)
+            #expect(!subject.shell.isPanelVisible)
+            #expect(subject.shell.showTransientPanelCallCount == 0)
         }
 
         @Test func nonProfiledGenericVerificationUnavailableStillShowsClipboardPendingSurface() async {
-            let defaults = TestSupport.makeUserDefaults()
-            defaults.set(true, forKey: MacPreferences.onboardingCompleted)
-            defaults.set(false, forKey: MacPreferences.interactionSoundsEnabled)
-            let speechService = ControllableSpeechService()
-            let textInjectionService = TestTextInjectionService()
-            textInjectionService.pasteOutcome = .eventPostedVerificationUnavailable
-            let clipboardService = TestClipboardService()
-            let mediaPlaybackController = FakeMediaPlaybackController()
-            let settingsStore = DictationSettingsStore(
-                defaults: defaults,
-                secretStore: TestSecretStore()
-            )
-            let dictationViewModel = DictationViewModel(session: DictationSession(speechService: speechService))
-            let captureCoordinator = MacDictationCaptureCoordinator(
-                clipboardService: clipboardService,
-                textInjectionService: textInjectionService,
-                frontmostBundleIdentifierProvider: { "com.apple.TextEdit" }
-            )
-            let workflow = MacDictationWorkflowController(
-                dictationViewModel: dictationViewModel,
-                captureCoordinator: captureCoordinator,
-                mediaPlaybackController: mediaPlaybackController,
-                settingsStore: settingsStore,
-                interactionSoundPlayer: InteractionSoundPlayer(),
-                mediaResumeDelay: .zero
-            )
-            let permissionManager = MacPermissionManager(
-                textInjectionService: textInjectionService,
-                microphoneAccessStatusProvider: { .allowed }
-            )
-            let shell = FakeShellPresenter()
-            let permissionGate = FakePermissionGatePresenter()
-            let hotkeyRegistrar = FakeHotkeyRegistrar()
-            let appBranchMonitor = AppBranchMonitor(
-                workspace: TestAppBranchWorkspace()
-            )
-
-            let session = MacAppSessionController(
-                workflowController: workflow,
-                shellPresentationController: shell,
-                permissionGateController: permissionGate,
-                onboardingWindowController: MacOnboardingWindowController(),
-                permissionManager: permissionManager,
-                pipelineFactory: .live(),
-                appBranchMonitor: appBranchMonitor,
-                defaults: defaults,
-                hotkeyRegistrar: hotkeyRegistrar
-            )
+            let subject = SessionFixture(bundleID: "com.apple.TextEdit")
+            subject.textInjectionService.pasteOutcome = .eventPostedVerificationUnavailable
             let presentationModel = FakePresentationModel()
-            session.activate(presentationModel: presentationModel, showInDock: false)
-
-            workflow.dictationViewModel.send(.transcriptionSucceeded("transcript"))
+            subject.session.activate(presentationModel: presentationModel, showInDock: false)
+            subject.workflow.dictationViewModel.send(.transcriptionSucceeded("transcript"))
 
             #expect(
                 await TestSupport.eventually {
-                    workflow.dictationViewModel.state == .clipboardPending("transcript")
+                    subject.workflow.dictationViewModel.state == .clipboardPending("transcript")
                 })
-            #expect(clipboardService.copiedTexts == ["transcript", "transcript"])
-            #expect(textInjectionService.didRequestAccessIfNeeded == false)
-            #expect(shell.isPanelVisible)
+            #expect(subject.clipboardService.copiedTexts == ["transcript", "transcript"])
+            #expect(!subject.textInjectionService.didRequestAccessIfNeeded)
+            #expect(subject.shell.isPanelVisible)
         }
 
         @Test func meetingSessionBlocksDictationCaptureStart() async {
-            let subject = makeSubject()
+            let subject = SessionFixture()
             var meetingToggleCount = 0
             subject.session.isMeetingSessionBusy = { true }
             subject.session.onMeetingHotkey = { meetingToggleCount += 1 }
@@ -872,7 +456,7 @@
         }
 
         @Test func dictationCaptureBlocksMeetingHotkey() async {
-            let subject = makeSubject()
+            let subject = SessionFixture()
             var meetingToggleCount = 0
             subject.session.onMeetingHotkey = { meetingToggleCount += 1 }
 

@@ -177,9 +177,9 @@
 - 统计会话的开始时间是在处理完成时用“当前时间 − 时长”倒推的，不是真实开始时间；处理耗时越长偏差越大，跨午夜时可能归到错误的一天（`handleCompletedResult` 中的 `record(startedAt:)`）。
 - 搜索字段不含 `finalText`，导出使用已加载的 `entries` 而非搜索结果，加载上限 300（[MacHistorySettingsView](../../StetMac/Features/MacShell/Setting/MacHistorySettingsView.swift) 的 `filtered`、`exportJSON`；[DictationHistoryService](../../Packages/StetEngine/Sources/StetCore/DictationHistoryService.swift) 的 `fetchRecent`）。
 - 历史页日期只显示月 / 日，不显示年份和时间（`HistoryEntryRow`）。
-- 清空历史只删除历史存储（`deleteAll`），统计存储在 [DictationStatsModel](../../StetMac/Shared/Models/DictationStatsModel.swift) 中独立保存，没有删除接口。
+- 清空历史只删除历史存储（`deleteAll`），统计存储在 [DictationStatsModel](../../Packages/StetEngine/Sources/StetCore/DictationStatsModel.swift) 中独立保存，没有删除接口。
 - 无热词对照转写在引擎为 Nano 时默认开启（[DictationPipelineFactory](../../StetMac/Core/DictationPipeline/DictationPipelineFactory.swift) 的 `recordsNoHotwordTranscript`），由 [ConfigurableSpeechService](../../StetMac/Core/Speech/ConfigurableSpeechService.swift) 后台执行。
-- 字数口径与一次性重算见 [DictationWordCounter](../../StetMac/Shared/Utilities/DictationWordCounter.swift) 与 [DictationWordCountMigration](../../StetMac/Shared/Models/DictationWordCountMigration.swift)；重算只能匹配最近 10,000 条历史。
+- 字数口径与一次性重算见 [DictationWordCounter](../../Packages/StetEngine/Sources/StetCore/DictationWordCounter.swift) 与 [DictationWordCountMigration](../../StetMac/Shared/Models/DictationWordCountMigration.swift)；重算只能匹配最近 10,000 条历史。
 - iOS 代码中没有任何历史或统计的存储与界面（StetMobile 目录下无 `HistoryEntry` 引用）。
 - 目标应用的 Bundle ID 与名称不在 `commitPending` 时写入，而是和 `finalText` 一起在交付确认时写入（`DictationHistoryService.updateFinal`）；因此交付未确认的记录没有目标应用，历史页不显示应用名，按应用名搜索也匹配不到。
 - 当前 macOS 听写的 `CaptureSettings` 固定为 `shouldCopyToClipboard: false`、`shouldAutoPaste: true`（[MacDictationWorkflowController](../../StetMac/App/Workflows/MacDictationWorkflowController.swift) 的 `captureSettings`），“只复制到剪贴板”的直接完成分支在实际流程中不会触发。

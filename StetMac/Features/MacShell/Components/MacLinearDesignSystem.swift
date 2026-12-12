@@ -2,8 +2,87 @@
     import AppKit
     import SwiftUI
 
-    extension MacUI {
+    enum MacUI {
+        enum Palette {
+            static let inkLight = NSColor(srgbRed: 22 / 255, green: 24 / 255, blue: 29 / 255, alpha: 1)
+            static let selectionLight = NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.05)
+
+            static let inkDark = NSColor(srgbRed: 236 / 255, green: 238 / 255, blue: 242 / 255, alpha: 1)
+            static let selectionDark = NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.08)
+
+            static func adaptive(light: NSColor, dark: NSColor) -> NSColor {
+                NSColor(name: nil) { appearance in
+                    appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+                }
+            }
+        }
+
+        enum Foreground {
+            static let primary = Color.primary
+            // Hierarchical secondary follows the enclosing foreground style; Color.secondary is an explicit color.
+            static let secondary = HierarchicalShapeStyle.secondary
+            static let secondaryColor = Color.secondary
+            static let success = Color.green
+            static let warning = Color.orange
+            static let error = Color.red
+        }
+
+        enum Motion {
+            static let audioMeter = Animation.easeOut(duration: 0.1)
+            static let scrollIndicatorFade = Animation.easeOut(duration: 0.2)
+            static let scrollIndicatorHideDelay: Duration = .milliseconds(650)
+        }
+
+        enum EditorMetrics {
+            static let width: CGFloat = 440
+            static let padding: CGFloat = 24
+            static let spacing: CGFloat = 16
+        }
+
+        enum DictionaryViewMetrics {
+            static let gridMinColumnWidth: CGFloat = 160
+            static let gridSpacing: CGFloat = 6
+            static let chipSpacing: CGFloat = 6
+            static let chipTextFont: Font = .system(size: 12, weight: .medium)
+            static let chipButtonIconFont: Font = .system(size: 9.5, weight: .semibold)
+            static let chipHorizontalPadding: CGFloat = 9
+            static let chipVerticalPadding: CGFloat = 6
+            static let chipCornerRadius: CGFloat = 6
+            static let entryLineLimit: Int = 2
+        }
+
+        enum WindowMetrics {
+            static let preferencesWidthFactor: CGFloat = 0.56
+            static let preferencesHeightFactor: CGFloat = 0.64
+            static let preferencesMinimumWidth: CGFloat = 880
+            static let preferencesMaximumWidth: CGFloat = 1040
+            static let preferencesMinimumHeight: CGFloat = 600
+            static let preferencesMaximumHeight: CGFloat = 740
+
+            // Fallback size when screen info isn't available
+            static let preferencesFallbackSize = CGSize(width: 940, height: 620)
+
+            /// Compute an adaptive default size for the Preferences window based on the given screen.
+            static func preferencesDefaultSize(for screen: NSScreen?) -> CGSize {
+                guard let visibleSize = screen?.visibleFrame.size else {
+                    return preferencesFallbackSize
+                }
+                let rawWidth = visibleSize.width * preferencesWidthFactor
+                let rawHeight = visibleSize.height * preferencesHeightFactor
+                let width = min(
+                    visibleSize.width * 0.9,
+                    min(preferencesMaximumWidth, max(preferencesMinimumWidth, rawWidth))
+                )
+                let height = min(
+                    visibleSize.height * 0.9,
+                    min(preferencesMaximumHeight, max(preferencesMinimumHeight, rawHeight))
+                )
+                return CGSize(width: width, height: height)
+            }
+        }
+
         enum LinearBrand {
+            static let orange = Color(red: 252.0 / 255.0, green: 174.0 / 255.0, blue: 62.0 / 255.0)
             /// Restrained Stet warm amber accent for active toggles and subtle data accents.
             static let accentFill = Palette.adaptive(
                 light: NSColor(srgbRed: 214 / 255, green: 118 / 255, blue: 10 / 255, alpha: 1),
@@ -13,6 +92,13 @@
         }
 
         enum LinearSurfaces {
+            static var ink: Color {
+                Color(nsColor: Palette.adaptive(light: Palette.inkLight, dark: Palette.inkDark))
+            }
+            static var selection: Color {
+                Color(nsColor: Palette.adaptive(light: Palette.selectionLight, dark: Palette.selectionDark))
+            }
+
             static let detailCanvas = Color(nsColor: .windowBackgroundColor)
 
             static let cardFill = Palette.adaptive(
@@ -74,6 +160,10 @@
         }
 
         enum LinearTypography {
+            static let fieldLabel: Font = .subheadline
+            static let emphasizedFieldLabel: Font = .subheadline.weight(.medium)
+            static let status: Font = .callout
+            static let caption: Font = .caption
             static let pageTitle = Font.system(size: 16, weight: .semibold)
             static let sectionLabel = Font.system(size: 12, weight: .semibold)
             static let rowTitle = Font.system(size: 13, weight: .regular)
@@ -90,6 +180,21 @@
         }
 
         enum LinearMetrics {
+            static let trafficLightLeading: CGFloat = 14
+            static let trafficLightTop: CGFloat = 14
+            static let cardContentSpacing: CGFloat = 12
+            static let rowContentSpacing: CGFloat = 10
+            static let labelSpacing: CGFloat = 6
+            static let microphoneTestVerticalPadding: CGFloat = 4
+            static let compactProgressScale: CGFloat = 0.68
+            static let audioMeterHeight: CGFloat = 5
+            static let audioMeterFillOpacity: Double = 0.78
+            static let overlayScrollerWidth: CGFloat = 12
+            static let overlayScrollerKnobWidth: CGFloat = 7
+            static let overlayScrollerMinimumKnobHeight: CGFloat = 24
+            static let overlayScrollerLightOpacity: Double = 0.20
+            static let overlayScrollerDarkOpacity: Double = 0.28
+            static let scrollOverflowTolerance: CGFloat = 1
             static let windowMinWidth: CGFloat = 780
             static let windowMinHeight: CGFloat = 540
             static let sidebarWidth: CGFloat = 204
@@ -216,14 +321,7 @@
                 .foregroundStyle(MacUI.LinearSurfaces.mutedInk)
                 .padding(.horizontal, 5)
                 .padding(.vertical, 2)
-                .background(
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(fillColor)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .strokeBorder(MacUI.LinearSurfaces.hairline, lineWidth: 1)
-                )
+                .linearCard(radius: 4, fill: fillColor)
         }
     }
 
@@ -459,14 +557,7 @@
                 }
                 .padding(.vertical, 3)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: MacUI.LinearMetrics.cardCornerRadius, style: .continuous)
-                        .fill(MacUI.LinearSurfaces.card)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: MacUI.LinearMetrics.cardCornerRadius, style: .continuous)
-                        .strokeBorder(MacUI.LinearSurfaces.hairline, lineWidth: 1)
-                )
+                .linearCard()
 
                 if let footer {
                     Text(footer)
@@ -661,6 +752,69 @@
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
                     .strokeBorder(tint.opacity(0.22), lineWidth: 1)
             )
+        }
+    }
+    struct LinearKPICell<Content: View>: View {
+        let label: Text
+        @ViewBuilder let content: () -> Content
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: 4) {
+                label
+                    .font(MacUI.LinearTypography.statLabel)
+                    .foregroundStyle(MacUI.Foreground.secondary)
+                    .lineLimit(1)
+
+                content()
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+
+    }
+
+    struct LinearSegmentedControl<Option: Identifiable & Equatable, Label: View>: View {
+        let options: [Option]
+        @Binding var selection: Option
+        @ViewBuilder let label: (Option) -> Label
+
+        var body: some View {
+            HStack(spacing: 2) {
+                ForEach(options) { option in
+                    let isSelected = selection == option
+                    Button {
+                        selection = option
+                    } label: {
+                        label(option)
+                            .foregroundStyle(isSelected ? MacUI.Foreground.primary : MacUI.Foreground.secondaryColor)
+                            .background {
+                                if isSelected {
+                                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                                        .fill(MacUI.LinearSurfaces.card)
+                                        .shadow(color: .black.opacity(0.06), radius: 1, y: 0.5)
+                                }
+                            }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(2)
+            .linearCard(radius: 6.5, fill: MacUI.LinearSurfaces.elevated)
+        }
+
+    }
+
+    extension View {
+        func linearCard(radius: CGFloat = MacUI.LinearMetrics.cardCornerRadius, fill: Color = MacUI.LinearSurfaces.card)
+            -> some View
+        {
+            let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+            return background(shape.fill(fill)).overlay(shape.strokeBorder(MacUI.LinearSurfaces.hairline, lineWidth: 1))
+        }
+
+        func linearToggle() -> some View {
+            labelsHidden().toggleStyle(.switch).tint(MacUI.LinearBrand.accent)
         }
     }
 #endif

@@ -42,7 +42,7 @@
         var contentHeight: CGFloat = 0
 
         var overflows: Bool {
-            contentHeight > viewportHeight + MacUI.SettingsViewMetrics.scrollOverflowTolerance && viewportHeight > 0
+            contentHeight > viewportHeight + MacUI.LinearMetrics.scrollOverflowTolerance && viewportHeight > 0
         }
     }
 
@@ -85,24 +85,24 @@
                         let thumbHeight = min(
                             height,
                             max(
-                                MacUI.SettingsViewMetrics.overlayScrollerMinimumKnobHeight,
+                                MacUI.LinearMetrics.overlayScrollerMinimumKnobHeight,
                                 height * metrics.viewportHeight / max(1, metrics.contentHeight)))
                         let progress = min(
                             1, max(0, metrics.offset / max(1, metrics.contentHeight - metrics.viewportHeight)))
-                        let width = MacUI.SettingsViewMetrics.overlayScrollerKnobWidth
+                        let width = MacUI.LinearMetrics.overlayScrollerKnobWidth
 
                         Capsule()
                             .fill(
                                 MacUI.Foreground.primary.opacity(
                                     colorScheme == .dark
-                                        ? MacUI.SettingsViewMetrics.overlayScrollerDarkOpacity
-                                        : MacUI.SettingsViewMetrics.overlayScrollerLightOpacity
+                                        ? MacUI.LinearMetrics.overlayScrollerDarkOpacity
+                                        : MacUI.LinearMetrics.overlayScrollerLightOpacity
                                 )
                             )
                             .frame(width: width, height: thumbHeight)
                             .offset(y: progress * (height - thumbHeight))
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                            .padding(.trailing, (MacUI.SettingsViewMetrics.overlayScrollerWidth - width) / 2)
+                            .padding(.trailing, (MacUI.LinearMetrics.overlayScrollerWidth - width) / 2)
                             .opacity(isVisible && metrics.overflows ? 1 : 0)
                     }
                     .allowsHitTesting(false)

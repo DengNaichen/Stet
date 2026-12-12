@@ -190,10 +190,6 @@
             activeRecordingSource = nil
         }
 
-        func resetWorkflowIfNeeded() {
-            guard activeRecordingSource == nil else { return }
-        }
-
         func prewarm() async {
             await dictationViewModel.prewarm()
         }

@@ -5,35 +5,20 @@
     @MainActor
     final class MacDictationCommandsViewModel: ObservableObject {
         private let coordinator: any MacDictationCommandsCoordinating
-        private var cancellables = Set<AnyCancellable>()
+        var objectWillChange: AnyPublisher<Void, Never> { coordinator.updates }
 
         init(coordinator: any MacDictationCommandsCoordinating) {
             self.coordinator = coordinator
-            coordinator.updates
-                .sink { [weak self] _ in
-                    self?.objectWillChange.send()
-                }
-                .store(in: &cancellables)
         }
 
-        var menuBarSymbolName: String {
-            coordinator.menuBarSymbolName
-        }
+        var menuBarSymbolName: String { coordinator.menuBarSymbolName }
 
-        var primaryButtonTitle: String {
-            coordinator.primaryButtonTitle
-        }
+        var primaryButtonTitle: String { coordinator.primaryButtonTitle }
 
-        var panelButtonTitle: String {
-            coordinator.panelButtonTitle
-        }
+        var panelButtonTitle: String { coordinator.panelButtonTitle }
 
-        func performPrimaryAction() {
-            coordinator.performPrimaryAction()
-        }
+        func performPrimaryAction() { coordinator.performPrimaryAction() }
 
-        func togglePanel() {
-            coordinator.togglePanel()
-        }
+        func togglePanel() { coordinator.togglePanel() }
     }
 #endif

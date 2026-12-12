@@ -65,11 +65,7 @@ final class DictationViewModel: ObservableObject {
         await session.prewarm()
     }
 
-    func startCapture(transform: ResultTransformer? = nil) {
-        session.startCapture(transform: transform)
-    }
-
-    func startCapture(activateWhenReady: Bool, transform: ResultTransformer? = nil) {
+    func startCapture(activateWhenReady: Bool = true, transform: ResultTransformer? = nil) {
         session.startCapture(activateWhenReady: activateWhenReady, transform: transform)
     }
 
@@ -83,18 +79,21 @@ final class DictationViewModel: ObservableObject {
 
     private func actionName(for action: DictationAction) -> String {
         switch action {
-        case .startTapped:
-            return "startTapped"
-        case .stopTapped:
-            return "stopTapped"
-        case .resetTapped:
-            return "resetTapped"
-        case .transcriptionSucceeded:
-            return "transcriptionSucceeded"
-        case .clipboardPending:
-            return "clipboardPending"
-        case .transcriptionFailed:
-            return "transcriptionFailed"
+        case .startTapped: "startTapped"
+        case .stopTapped: "stopTapped"
+        case .resetTapped: "resetTapped"
+        case .transcriptionSucceeded: "transcriptionSucceeded"
+        case .clipboardPending: "clipboardPending"
+        case .transcriptionFailed: "transcriptionFailed"
         }
     }
+}
+
+/// High-frequency visualization changes are observed only by the capsule.
+@MainActor
+final class DictationMeteringState: ObservableObject {
+    @Published var recordingLevel = 0.0
+    #if os(macOS)
+        @Published var audioFeatures = MacDictationCapsuleVisualSignals.zero
+    #endif
 }

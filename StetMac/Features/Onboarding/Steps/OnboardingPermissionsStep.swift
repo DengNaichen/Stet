@@ -18,13 +18,13 @@
                             systemImage: "mic",
                             title: "Microphone",
                             subtitle: "Listen while your dictation shortcut is active.",
-                            isGranted: !viewModel.microphoneAccessNeedsAttention
+                            isGranted: !viewModel.coordinator.microphoneAccessNeedsAttention
                         ) {
                             OnboardingSecondaryButton(
-                                verbatim: viewModel.microphonePermissionActionTitle,
+                                verbatim: viewModel.coordinator.microphonePermissionActionTitle,
                                 isCompact: true
                             ) {
-                                viewModel.resolveMicrophoneAccess()
+                                viewModel.coordinator.resolveMicrophoneAccess()
                             }
                         }
 
@@ -34,15 +34,15 @@
                             systemImage: "keyboard",
                             title: "Input Control",
                             subtitle: "Insert transcribed text directly into the app you're using.",
-                            isGranted: !viewModel.autoPasteAccessNeedsAttention
+                            isGranted: !viewModel.coordinator.autoPasteAccessNeedsAttention
                         ) {
                             HStack(spacing: 6) {
                                 OnboardingSecondaryButton("Allow", isCompact: true) {
-                                    viewModel.requestAutoPasteAccess()
+                                    viewModel.coordinator.requestAutoPasteAccess()
                                 }
 
                                 OnboardingSecondaryButton("Open Settings", isCompact: true) {
-                                    viewModel.openAccessibilitySettings()
+                                    viewModel.coordinator.openAccessibilitySettings()
                                 }
                             }
                         }
@@ -64,7 +64,7 @@
 
                 OnboardingFooterBar {
                     OnboardingBackButton {
-                        viewModel.retreatOnboarding()
+                        viewModel.coordinator.retreatOnboarding()
                     }
                 } trailing: {
                     OnboardingPrimaryButton(

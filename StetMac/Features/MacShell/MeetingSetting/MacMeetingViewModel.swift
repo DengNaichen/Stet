@@ -8,15 +8,12 @@
     @Observable
     final class MacMeetingViewModel: MacCalendarSettingsAppModeling {
         private let coordinator: any MacMeetingCoordinating
-        private var snapshot: MacMeetingSnapshot
-        @ObservationIgnored private var cancellable: AnyCancellable?
+        private let observed: PresentationValue<MacMeetingSnapshot>
+        private var snapshot: MacMeetingSnapshot { observed.value }
 
         init(coordinator: any MacMeetingCoordinating) {
             self.coordinator = coordinator
-            snapshot = coordinator.meetingSnapshot
-            cancellable = coordinator.meetingSnapshots.sink { [weak self] in
-                self?.snapshot = $0
-            }
+            observed = PresentationValue(coordinator.meetingSnapshot, updates: coordinator.meetingSnapshots)
         }
 
         var meetingSpeakerSettings: MeetingSpeakerSettings { coordinator.meetingSpeakerSettings }
@@ -28,27 +25,23 @@
         var meetingToggleTitle: String { snapshot.meetingToggleTitle }
         var canToggleMeetingRecording: Bool { snapshot.canToggleMeetingRecording }
 
-        func toggleMeetingRecording() {
-            coordinator.toggleMeetingRecording()
-        }
+        func toggleMeetingRecording() { coordinator.toggleMeetingRecording() }
 
         var isCalendarMeetingsEnabled: Bool { snapshot.isCalendarMeetingsEnabled }
         var calendarAuthorizationStatus: CalendarAuthorizationStatus { snapshot.calendarAuthorizationStatus }
         var calendarSyncState: CalendarSyncState { snapshot.calendarSyncState }
         var selectedCalendarIDs: Set<String> { snapshot.selectedCalendarIDs }
 
-        func availableCalendars() throws -> [CalendarRecord] {
-            try coordinator.availableCalendars()
-        }
+        func availableCalendars() throws -> [CalendarRecord] { try coordinator.availableCalendars() }
 
         func setCalendarMeetingsEnabled(_ enabled: Bool) async {
             await coordinator.setCalendarMeetingsEnabled(enabled)
-            snapshot = coordinator.meetingSnapshot
+            observed.value = coordinator.meetingSnapshot
         }
 
         func setSelectedCalendarIDs(_ ids: Set<String>) async {
             await coordinator.setSelectedCalendarIDs(ids)
-            snapshot = coordinator.meetingSnapshot
+            observed.value = coordinator.meetingSnapshot
         }
     }
 #endif

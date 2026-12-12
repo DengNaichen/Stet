@@ -10,16 +10,9 @@ nonisolated struct DictationTranscriptComparison: Codable, Sendable {
         case fallbackAfterRewriteFailure = "fallback_after_rewrite_failure"
     }
 
-    let timestamp: Date
     let provider: String
     let outcome: Outcome
     let changed: Bool
-    let inputCharacterCount: Int
-    let outputCharacterCount: Int
-    let commonPrefixCharacterCount: Int
-    let commonSuffixCharacterCount: Int
-    let removedSegment: String
-    let addedSegment: String
     let rawTranscript: String
     let finalTranscript: String
     let languageCode: String?
@@ -31,78 +24,17 @@ nonisolated struct DictationTranscriptComparison: Codable, Sendable {
         rawTranscript: String,
         finalTranscript: String,
         languageCode: String? = nil,
-        errorDescription: String? = nil,
-        timestamp: Date = Date()
+        errorDescription: String? = nil
     ) {
-        let inputCharacters = Array(rawTranscript)
-        let outputCharacters = Array(finalTranscript)
-        let sharedPrefix = Self.sharedPrefixLength(lhs: inputCharacters, rhs: outputCharacters)
-        let sharedSuffix = Self.sharedSuffixLength(
-            lhs: inputCharacters,
-            rhs: outputCharacters,
-            excludingSharedPrefix: sharedPrefix
-        )
-
-        self.timestamp = timestamp
         self.provider = provider.rawValue
         self.outcome = outcome
         self.changed = rawTranscript != finalTranscript
-        self.inputCharacterCount = inputCharacters.count
-        self.outputCharacterCount = outputCharacters.count
-        self.commonPrefixCharacterCount = sharedPrefix
-        self.commonSuffixCharacterCount = sharedSuffix
-        self.removedSegment = Self.middleSegment(
-            in: inputCharacters,
-            sharedPrefix: sharedPrefix,
-            sharedSuffix: sharedSuffix
-        )
-        self.addedSegment = Self.middleSegment(
-            in: outputCharacters,
-            sharedPrefix: sharedPrefix,
-            sharedSuffix: sharedSuffix
-        )
         self.rawTranscript = rawTranscript
         self.finalTranscript = finalTranscript
         self.languageCode = languageCode
         self.errorDescription = errorDescription
     }
 
-    private static func sharedPrefixLength(lhs: [Character], rhs: [Character]) -> Int {
-        let sharedLength = min(lhs.count, rhs.count)
-        var index = 0
-        while index < sharedLength, lhs[index] == rhs[index] {
-            index += 1
-        }
-        return index
-    }
-
-    private static func sharedSuffixLength(
-        lhs: [Character],
-        rhs: [Character],
-        excludingSharedPrefix sharedPrefix: Int
-    ) -> Int {
-        let remainingSharedLength = min(lhs.count, rhs.count) - sharedPrefix
-        guard remainingSharedLength > 0 else { return 0 }
-
-        var index = 0
-        while index < remainingSharedLength,
-            lhs[lhs.count - 1 - index] == rhs[rhs.count - 1 - index]
-        {
-            index += 1
-        }
-        return index
-    }
-
-    private static func middleSegment(
-        in characters: [Character],
-        sharedPrefix: Int,
-        sharedSuffix: Int
-    ) -> String {
-        let startIndex = sharedPrefix
-        let endIndex = characters.count - sharedSuffix
-        guard startIndex < endIndex else { return "" }
-        return String(characters[startIndex..<endIndex])
-    }
 }
 
 actor DictationTranscriptTrace {
@@ -126,12 +58,6 @@ actor DictationTranscriptTrace {
             errorDescription: errorDescription
         )
         logger.info("\(self.formattedLine(for: comparison), privacy: .public)")
-    }
-
-    func resetTraceFile() {}
-
-    func traceFilePath() -> String {
-        "stdout"
     }
 
     private func formattedLine(for comparison: DictationTranscriptComparison) -> String {
@@ -240,16 +166,43 @@ actor DictationLatencyProbe {
     ]
 }
 
-nonisolated final class DictationStartupProbe: @unchecked Sendable {
+/// Keep each probe's state, timestamps and trace emission in the same critical section.
+nonisolated private final class ProbeTimer: @unchecked Sendable {
     private let lock = NSLock()
     private let now: @Sendable () -> TimeInterval
+    private var start: TimeInterval = 0
+    private var previous: TimeInterval = 0
+
+    init(now: @escaping @Sendable () -> TimeInterval) { self.now = now }
+
+    func begin(if ready: @autoclosure () -> Bool = true, _ emit: (TimeInterval) -> Void) {
+        lock.withLock {
+            guard ready() else { return }
+            start = now()
+            previous = start
+            emit(start)
+        }
+    }
+
+    func record(if ready: @autoclosure () -> Bool, _ emit: (String, String) -> Void) {
+        lock.withLock {
+            guard ready() else { return }
+            let time = now()
+            emit(String(format: "%.1f", (time - start) * 1_000), String(format: "%.1f", (time - previous) * 1_000))
+            previous = time
+        }
+    }
+}
+
+nonisolated final class DictationStartupProbe: @unchecked Sendable {
+    private let timer: ProbeTimer
     private let onTrace: (@Sendable (String) -> Void)?
 
     init(
         now: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         onTrace: (@Sendable (String) -> Void)? = nil
     ) {
-        self.now = now
+        self.timer = ProbeTimer(now: now)
         self.onTrace = onTrace
     }
 
@@ -274,8 +227,6 @@ nonisolated final class DictationStartupProbe: @unchecked Sendable {
     private struct Session {
         let id: String
         let trigger: Trigger
-        let startedAt: TimeInterval
-        var lastStageAt: TimeInterval
         var reachedStages: Set<Stage> = []
     }
 
@@ -289,56 +240,36 @@ nonisolated final class DictationStartupProbe: @unchecked Sendable {
         .appendingPathExtension("log")
 
     func begin(trigger: Trigger) {
-        lock.lock()
-        defer { lock.unlock() }
-        let now = now()
-        let id = String(UUID().uuidString.prefix(8))
-        activeSession = Session(
-            id: id,
-            trigger: trigger,
-            startedAt: now,
-            lastStageAt: now,
-            reachedStages: [.triggerReceived]
-        )
+        timer.begin { _ in
+            let id = String(UUID().uuidString.prefix(8))
+            activeSession = Session(
+                id: id,
+                trigger: trigger,
+                reachedStages: [.triggerReceived]
+            )
 
-        emitTraceLine(
-            "StartupTrace id=\(id) trigger=\(trigger.rawValue) stage=\(Stage.triggerReceived.rawValue) sinceStartMs=0 sincePreviousStageMs=0"
-        )
-    }
-
-    func record(_ stage: Stage, note: String? = nil) {
-        lock.lock()
-        defer { lock.unlock() }
-        guard var session = activeSession else { return }
-        guard !session.reachedStages.contains(stage) else { return }
-
-        let now = now()
-        let sinceStartMs = (now - session.startedAt) * 1_000
-        let sincePreviousStageMs = (now - session.lastStageAt) * 1_000
-
-        session.lastStageAt = now
-        session.reachedStages.insert(stage)
-        activeSession = session
-
-        let roundedSinceStart = String(format: "%.1f", sinceStartMs)
-        let roundedSincePreviousStage = String(format: "%.1f", sincePreviousStageMs)
-        let noteSuffix = note.map { " note=\($0)" } ?? ""
-
-        emitTraceLine(
-            "StartupTrace id=\(session.id) trigger=\(session.trigger.rawValue) stage=\(stage.rawValue) sinceStartMs=\(roundedSinceStart) sincePreviousStageMs=\(roundedSincePreviousStage)\(noteSuffix)"
-        )
-
-        if Self.shouldEndSession(afterRecording: stage, reachedStages: session.reachedStages) {
-            activeSession = nil
+            emitTraceLine(
+                "StartupTrace id=\(id) trigger=\(trigger.rawValue) stage=\(Stage.triggerReceived.rawValue) sinceStartMs=0 sincePreviousStageMs=0"
+            )
         }
     }
 
-    func resetTraceFile() {
-        fileQueue.sync { try? FileManager.default.removeItem(at: traceFileURL) }
-    }
+    func record(_ stage: Stage, note: String? = nil) {
+        timer.record(if: activeSession?.reachedStages.contains(stage) == false) {
+            roundedSinceStart, roundedSincePreviousStage in
+            guard var session = activeSession else { return }
+            session.reachedStages.insert(stage)
+            activeSession = session
+            let noteSuffix = note.map { " note=\($0)" } ?? ""
 
-    func traceFilePath() -> String {
-        traceFileURL.path
+            emitTraceLine(
+                "StartupTrace id=\(session.id) trigger=\(session.trigger.rawValue) stage=\(stage.rawValue) sinceStartMs=\(roundedSinceStart) sincePreviousStageMs=\(roundedSincePreviousStage)\(noteSuffix)"
+            )
+
+            if Self.shouldEndSession(afterRecording: stage, reachedStages: session.reachedStages) {
+                activeSession = nil
+            }
+        }
     }
 
     private func emitTraceLine(_ line: String) {
@@ -383,15 +314,14 @@ nonisolated final class DictationStartupProbe: @unchecked Sendable {
 }
 
 nonisolated final class DictationRuntimeProbe: @unchecked Sendable {
-    private let lock = NSLock()
-    private let now: @Sendable () -> TimeInterval
+    private let timer: ProbeTimer
     private let onTrace: (@Sendable (String) -> Void)?
 
     init(
         now: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         onTrace: (@Sendable (String) -> Void)? = nil
     ) {
-        self.now = now
+        self.timer = ProbeTimer(now: now)
         self.onTrace = onTrace
     }
 
@@ -419,11 +349,8 @@ nonisolated final class DictationRuntimeProbe: @unchecked Sendable {
 
     private struct Run {
         let id: String
-        let trigger: String
         let source: String
         let panelWasVisibleAtStart: Bool
-        var startedAt: TimeInterval
-        var lastEventAt: TimeInterval
     }
 
     private static let maxAdditionalLength = 180
@@ -434,42 +361,18 @@ nonisolated final class DictationRuntimeProbe: @unchecked Sendable {
     private let logger = Logger(subsystem: subsystem, category: "perftrace")
 
     func beginRun(trigger: String, source: String, panelVisible: Bool) {
-        lock.lock()
-        defer { lock.unlock() }
-        guard activeRun == nil else { return }
-
-        let now = now()
-        runCounter += 1
-        let id = String(format: "run_%04d_%d", runCounter, Int(now))
-        activeRun = Run(
-            id: id,
-            trigger: trigger,
-            source: source,
-            panelWasVisibleAtStart: panelVisible,
-            startedAt: now,
-            lastEventAt: now
-        )
-
-        emit(
-            runId: id,
-            stage: .runBegan,
-            at: now,
-            details: "trigger=\(trigger) source=\(source) panelVisible=\(panelVisible)"
-        )
+        timer.begin(if: activeRun == nil) { now in
+            runCounter += 1
+            let id = String(format: "run_%04d_%d", runCounter, Int(now))
+            activeRun = Run(id: id, source: source, panelWasVisibleAtStart: panelVisible)
+            emit(
+                .runBegan, elapsed: "0.0", previous: "0.0",
+                details: "trigger=\(trigger) source=\(source) panelVisible=\(panelVisible)")
+        }
     }
 
     func endRun(reason: String, details: String? = nil) {
-        lock.lock()
-        defer { lock.unlock() }
-        guard let run = activeRun else { return }
-        let now = now()
-        emit(
-            runId: run.id,
-            stage: .runEnded,
-            at: now,
-            details: self.joinDetails(["reason=\(reason)", details])
-        )
-        activeRun = nil
+        log(.runEnded, details: joinDetails(["reason=\(reason)", details]))
     }
 
     func markAppStateChange(from: String, to: String) {
@@ -546,39 +449,20 @@ nonisolated final class DictationRuntimeProbe: @unchecked Sendable {
     }
 
     private func log(_ stage: Stage, details: String? = nil) {
-        lock.lock()
-        defer { lock.unlock() }
-        guard var run = activeRun else { return }
-
-        let now = now()
-        emit(
-            runId: run.id,
-            stage: stage,
-            at: now,
-            details: details.map { self.clamp($0) }
-        )
-        run.lastEventAt = now
-        activeRun = run
+        timer.record(if: activeRun != nil) { elapsed, previous in
+            emit(stage, elapsed: elapsed, previous: previous, details: details)
+            if stage == .runEnded { activeRun = nil }
+        }
     }
 
-    private func emit(
-        runId: String,
-        stage: Stage,
-        at now: TimeInterval,
-        details: String? = nil
-    ) {
-        guard let run = activeRun else {
-            return
-        }
-
-        let sinceRunMs = (now - run.startedAt) * 1_000
-        let sinceLastMs = (now - run.lastEventAt) * 1_000
+    private func emit(_ stage: Stage, elapsed: String, previous: String, details: String?) {
+        guard let run = activeRun else { return }
         let detailsSuffix = details.map { " \(self.clamp($0))" } ?? ""
 
         let line = """
-            RuntimeTrace id=\(runId) stage=\(stage.rawValue) \
-            sinceRunMs=\(String(format: "%.1f", sinceRunMs)) \
-            sincePrevMs=\(String(format: "%.1f", sinceLastMs)) \
+            RuntimeTrace id=\(run.id) stage=\(stage.rawValue) \
+            sinceRunMs=\(elapsed) \
+            sincePrevMs=\(previous) \
             source=\(run.source) panelAtStart=\(run.panelWasVisibleAtStart)\(detailsSuffix)
             """
         onTrace?(line)
@@ -586,13 +470,7 @@ nonisolated final class DictationRuntimeProbe: @unchecked Sendable {
     }
 
     private func clamp(_ value: String) -> String {
-        if value.count <= Self.maxAdditionalLength {
-            return value
-        }
-
-        let prefix = value.startIndex
-        let suffix = value.index(prefix, offsetBy: Self.maxAdditionalLength)
-        return String(value[prefix..<suffix]) + "…"
+        value.count <= Self.maxAdditionalLength ? value : String(value.prefix(Self.maxAdditionalLength)) + "…"
     }
 
     private func joinDetails(_ values: [String?]) -> String {

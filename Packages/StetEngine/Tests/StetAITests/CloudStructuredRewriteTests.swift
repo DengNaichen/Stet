@@ -1,4 +1,5 @@
 import Foundation
+import os
 @testable import StetAI
 import StetCore
 import Testing
@@ -6,7 +7,7 @@ import Testing
 @Suite("Cloud Structured Rewrite", .serialized)
 struct CloudStructuredRewriteTests {
     @Test func openAIRequestsStrictSchemaAndExtractsText() async throws {
-        let session = TestHTTP.makeSession { request in
+        let session = URLProtocolStub.makeSession { request in
             let body = try TestHTTP.jsonBody(from: request)
             #expect(request.url?.absoluteString == "https://api.example.com:443/v1/responses")
             #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer sk-test")
@@ -20,8 +21,7 @@ struct CloudStructuredRewriteTests {
             #expect(format["name"] as? String == "rewrite_output")
             #expect(format["strict"] as? Bool == true)
             let schema = try #require(format["schema"] as? [String: Any])
-            #expect(schema["required"] as? [String] == ["text"])
-            #expect(schema["additionalProperties"] as? Bool == false)
+            TestHTTP.expectTextSchema(schema)
             let reasoning = try #require(body["reasoning"] as? [String: Any])
             #expect(reasoning["effort"] as? String == "minimal")
 
@@ -30,10 +30,7 @@ struct CloudStructuredRewriteTests {
                 body: #"{"output":[{"content":[{"type":"output_text","text":"{\"text\":\"OpenAI rewrite\"}"}]}]}"#
             )
         }
-        let service = OpenAIRewriteService(
-            configuration: makeConfiguration(provider: .openAI),
-            session: session
-        )
+        let service = OpenAIRewriteService(configuration: makeConfiguration(provider: .openAI), session: session)
 
         let text = try await service.rewrite(.cleanup("hello"))
 
@@ -42,63 +39,30 @@ struct CloudStructuredRewriteTests {
 
     @Test(arguments: [401, 429, 500, 503])
     func openAIPreservesHTTPError(statusCode: Int) async {
-        let session = TestHTTP.makeSession { request in
-            try TestHTTP.response(
-                for: request,
-                body: #"{"error":{"message":"provider failure","type":"server_error","param":null,"code":null}}"#,
-                statusCode: statusCode
-            )
-        }
-        defer { session.invalidateAndCancel() }
-        let service = OpenAIRewriteService(configuration: makeConfiguration(provider: .openAI), session: session)
-
-        await #expect(throws: OpenAIError.api(provider: .openAI, statusCode: statusCode, message: "provider failure")) {
-            try await service.rewrite(.cleanup("hello"))
-        }
+        await expectFailure(
+            .openAI, body: #"{"error":{"message":"provider failure","type":"server_error","param":null,"code":null}}"#,
+            status: statusCode, error: .api(provider: .openAI, statusCode: statusCode, message: "provider failure")
+        )
     }
 
-    @Test func openAIRejectsInvalidJSON() async {
-        let session = TestHTTP.makeSession { request in
-            try TestHTTP.response(for: request, body: "not JSON")
-        }
+    private func expectFailure(_ provider: DictationProvider, body: String, status: Int = 200, error: OpenAIError) async {
+        let session = URLProtocolStub.makeSession { try TestHTTP.response(for: $0, body: body, statusCode: status) }
         defer { session.invalidateAndCancel() }
-        let service = OpenAIRewriteService(configuration: makeConfiguration(provider: .openAI), session: session)
-
-        await #expect(throws: OpenAIError.invalidResponse(provider: .openAI)) {
-            try await service.rewrite(.cleanup("hello"))
-        }
+        let service = OpenAIRewriteService(configuration: makeConfiguration(provider: provider), session: session)
+        await #expect(throws: error) { try await service.rewrite(.cleanup("hello")) }
     }
 
-    @Test func openAIRejectsEmptyRewriteText() async {
-        let session = TestHTTP.makeSession { request in
-            try TestHTTP.response(
-                for: request,
-                body: #"{"output":[{"content":[{"type":"output_text","text":"{\"text\":\"\"}"}]}]}"#
-            )
-        }
-        defer { session.invalidateAndCancel() }
-        let service = OpenAIRewriteService(configuration: makeConfiguration(provider: .openAI), session: session)
-
-        await #expect(throws: OpenAIError.missingRewriteText) {
-            try await service.rewrite(.cleanup("hello"))
-        }
-    }
-
-    @Test(arguments: [URLError.timedOut, URLError.cancelled])
-    func openAIPreservesTransportError(code: URLError.Code) async {
-        let session = TestHTTP.makeSession { _ in throw URLError(code) }
-        defer { session.invalidateAndCancel() }
-        let service = OpenAIRewriteService(configuration: makeConfiguration(provider: .openAI), session: session)
-
-        await #expect {
-            try await service.rewrite(.cleanup("hello"))
-        } throws: { error in
-            (error as? URLError)?.code == code
-        }
+    @Test(arguments: [
+        (DictationProvider.openAI, "not JSON", OpenAIError.invalidResponse(provider: .openAI)),
+        (.openAI, #"{"output":[{"content":[{"type":"output_text","text":"{\"text\":\"\"}"}]}]}"#, .missingRewriteText),
+        (.deepSeek, #"{"choices":[{"message":{"content":"plain text"}}]}"#, .invalidResponse(provider: .deepSeek)),
+    ])
+    func rejectsMalformedOrEmptyOutput(provider: DictationProvider, body: String, error: OpenAIError) async {
+        await expectFailure(provider, body: body, error: error)
     }
 
     @Test func deepSeekRequestsJSONObjectAndExtractsText() async throws {
-        let session = TestHTTP.makeSession { request in
+        let session = URLProtocolStub.makeSession { request in
             let body = try TestHTTP.jsonBody(from: request)
             let responseFormat = try #require(body["response_format"] as? [String: Any])
             #expect(responseFormat["type"] as? String == "json_object")
@@ -115,10 +79,7 @@ struct CloudStructuredRewriteTests {
                 body: #"{"choices":[{"message":{"content":"{\"text\":\"DeepSeek rewrite\"}"}}]}"#
             )
         }
-        let service = OpenAIRewriteService(
-            configuration: makeConfiguration(provider: .deepSeek),
-            session: session
-        )
+        let service = OpenAIRewriteService(configuration: makeConfiguration(provider: .deepSeek), session: session)
 
         let text = try await service.rewrite(.cleanup("hello", audience: .ai))
 
@@ -126,7 +87,7 @@ struct CloudStructuredRewriteTests {
     }
 
     @Test func groqGPTOSSRequestsStrictSchema() async throws {
-        let session = TestHTTP.makeSession { request in
+        let session = URLProtocolStub.makeSession { request in
             let body = try TestHTTP.jsonBody(from: request)
             let responseFormat = try #require(body["response_format"] as? [String: Any])
             #expect(responseFormat["type"] as? String == "json_schema")
@@ -135,8 +96,7 @@ struct CloudStructuredRewriteTests {
             #expect(jsonSchema["name"] as? String == "rewrite_output")
             let schema = try #require(jsonSchema["schema"] as? [String: Any])
             #expect(schema["type"] as? String == "object")
-            #expect(schema["required"] as? [String] == ["text"])
-            #expect(schema["additionalProperties"] as? Bool == false)
+            TestHTTP.expectTextSchema(schema)
             let properties = try #require(schema["properties"] as? [String: [String: String]])
             #expect(properties["text"]?["type"] == "string")
 
@@ -145,10 +105,7 @@ struct CloudStructuredRewriteTests {
                 body: #"{"choices":[{"message":{"content":"{\"text\":\"Groq rewrite\"}"}}]}"#
             )
         }
-        let service = OpenAIRewriteService(
-            configuration: makeConfiguration(provider: .groq),
-            session: session
-        )
+        let service = OpenAIRewriteService(configuration: makeConfiguration(provider: .groq), session: session)
 
         let text = try await service.rewrite(.init(text: "hello", model: "openai/gpt-oss-20b"))
 
@@ -156,15 +113,14 @@ struct CloudStructuredRewriteTests {
     }
 
     @Test func googleRequestsSchemaAndExtractsText() async throws {
-        let session = TestHTTP.makeSession { request in
+        let session = URLProtocolStub.makeSession { request in
             let body = try TestHTTP.jsonBody(from: request)
             let generationConfig = try #require(body["generationConfig"] as? [String: Any])
             #expect(generationConfig["responseMimeType"] as? String == "application/json")
             let thinkingConfig = try #require(generationConfig["thinkingConfig"] as? [String: Any])
             #expect(thinkingConfig["thinkingLevel"] as? String == "low")
             let schema = try #require(generationConfig["responseJsonSchema"] as? [String: Any])
-            #expect(schema["required"] as? [String] == ["text"])
-            #expect(schema["additionalProperties"] as? Bool == false)
+            TestHTTP.expectTextSchema(schema)
 
             return try TestHTTP.response(
                 for: request,
@@ -184,14 +140,13 @@ struct CloudStructuredRewriteTests {
     }
 
     @Test func anthropicRequestsSchemaAndExtractsText() async throws {
-        let session = TestHTTP.makeSession { request in
+        let session = URLProtocolStub.makeSession { request in
             let body = try TestHTTP.jsonBody(from: request)
             let outputConfig = try #require(body["output_config"] as? [String: Any])
             let format = try #require(outputConfig["format"] as? [String: Any])
             #expect(format["type"] as? String == "json_schema")
             let schema = try #require(format["schema"] as? [String: Any])
-            #expect(schema["required"] as? [String] == ["text"])
-            #expect(schema["additionalProperties"] as? Bool == false)
+            TestHTTP.expectTextSchema(schema)
 
             return try TestHTTP.response(
                 for: request,
@@ -209,23 +164,6 @@ struct CloudStructuredRewriteTests {
         #expect(text == "Claude rewrite")
     }
 
-    @Test func malformedStructuredOutputIsRejected() async {
-        let session = TestHTTP.makeSession { request in
-            try TestHTTP.response(
-                for: request,
-                body: #"{"choices":[{"message":{"content":"plain text"}}]}"#
-            )
-        }
-        let service = OpenAIRewriteService(
-            configuration: makeConfiguration(provider: .deepSeek),
-            session: session
-        )
-
-        await #expect(throws: OpenAIError.invalidResponse(provider: .deepSeek)) {
-            try await service.rewrite(.cleanup("hello"))
-        }
-    }
-
     @Test func rewriteCatalogUsesCurrentFastTierModels() {
         let catalog = RewriteModelCatalog.bundled
         #expect(catalog.resolvedModelID(for: .google, preferredID: nil) == "gemini-3.8-flash")
@@ -235,7 +173,7 @@ struct CloudStructuredRewriteTests {
     }
 
     @Test func customEndpointRequestsJSONObjectWithoutThinking() async throws {
-        let session = TestHTTP.makeSession { request in
+        let session = URLProtocolStub.makeSession { request in
             #expect(request.url?.absoluteString == "http://127.0.0.1:11434/v1/chat/completions")
             #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
             let body = try TestHTTP.jsonBody(from: request)
@@ -268,7 +206,7 @@ struct CloudStructuredRewriteTests {
     }
 
     @Test func customModelProbeListsModelsWithoutRequiringAPIKey() async throws {
-        let session = TestHTTP.makeSession { request in
+        let session = URLProtocolStub.makeSession { request in
             #expect(request.httpMethod == "GET")
             #expect(request.url?.absoluteString == "https://openrouter.ai/api/v1/models")
             #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer sk-live")
@@ -296,7 +234,7 @@ struct CloudStructuredRewriteTests {
         (.doubao, "https://ark.cn-beijing.volces.com/api/v3/chat/completions"),
     ])
     func compatibleProviderRequests(provider: DictationProvider, url: String) async throws {
-        let session = TestHTTP.makeSession { request in
+        let session = URLProtocolStub.makeSession { request in
             #expect(request.url?.absoluteString == url)
             #expect(request.httpMethod == "POST")
             #expect(request.timeoutInterval == 60)
@@ -325,7 +263,7 @@ struct CloudStructuredRewriteTests {
 
     @Test(arguments: [nil, .off, .minimal, .low, .medium, .high, .max] as [RewriteThinkingLevel?])
     func deepSeekThinkingLevels(level: RewriteThinkingLevel?) async throws {
-        let session = TestHTTP.makeSession { request in
+        let session = URLProtocolStub.makeSession { request in
             let body = try TestHTTP.jsonBody(from: request)
             let thinking = try #require(body["thinking"] as? [String: Any])
             #expect(thinking["type"] as? String == (level == nil || level == .off ? "disabled" : "enabled"))
@@ -355,7 +293,7 @@ struct CloudStructuredRewriteTests {
         ["", "  ", " key "])
     func customURLAndAuthentication(baseURL: String, key: String) async throws {
         let expectedURL = baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/chat/completions"
-        let session = TestHTTP.makeSession { request in
+        let session = URLProtocolStub.makeSession { request in
             #expect(request.url?.absoluteString == expectedURL)
             #expect(request.value(forHTTPHeaderField: "Authorization") == (key == " key " ? "Bearer key" : nil))
             return try TestHTTP.response(for: request, body: Self.standardChatResponse)
@@ -369,7 +307,7 @@ struct CloudStructuredRewriteTests {
     }
 
     @Test func customEndpointPreservesEncodedPathAndQuery() async throws {
-        let session = TestHTTP.makeSession { request in
+        let session = URLProtocolStub.makeSession { request in
             #expect(request.url?.absoluteString == "https://example.com/proxy%20name/v1/chat/completions?tenant=one")
             #expect(request.value(forHTTPHeaderField: "OpenAI-Organization") == nil)
             #expect(request.value(forHTTPHeaderField: "OpenAI-Project") == nil)
@@ -388,7 +326,7 @@ struct CloudStructuredRewriteTests {
 
     @Test(arguments: [DictationProvider.groq, .deepSeek, .qwen, .glm, .doubao, .openAI])
     func missingKeyDoesNotSendRequest(provider: DictationProvider) async {
-        let session = TestHTTP.makeSession { request in
+        let session = URLProtocolStub.makeSession { request in
             Issue.record("Missing key must fail before transport")
             return try TestHTTP.response(for: request, body: Self.standardChatResponse)
         }
@@ -410,15 +348,9 @@ struct CloudStructuredRewriteTests {
             standardChatResponse,
         ])
     func chatErrorsPreserveStatusAndMessage(status: Int, body: String) async {
-        let session = TestHTTP.makeSession { request in
-            try TestHTTP.response(for: request, body: body, statusCode: status)
-        }
-        let expectedMessage =
-            body.contains("rejected") ? "rejected" : HTTPURLResponse.localizedString(forStatusCode: status)
-        await #expect(throws: OpenAIError.api(provider: .deepSeek, statusCode: status, message: expectedMessage)) {
-            try await OpenAIRewriteService(configuration: makeConfiguration(provider: .deepSeek), session: session)
-                .rewrite(.cleanup("hello"))
-        }
+        let message = body.contains("rejected") ? "rejected" : HTTPURLResponse.localizedString(forStatusCode: status)
+        await expectFailure(.deepSeek, body: body, status: status,
+            error: .api(provider: .deepSeek, statusCode: status, message: message))
     }
 
     @Test(arguments: [
@@ -429,11 +361,7 @@ struct CloudStructuredRewriteTests {
         #"{"error":{"message":"error in 200","type":"api_error"}}"#,
     ])
     func invalidChatResponse(body: String) async {
-        let session = TestHTTP.makeSession { request in try TestHTTP.response(for: request, body: body) }
-        await #expect(throws: OpenAIError.invalidResponse(provider: .deepSeek)) {
-            try await OpenAIRewriteService(configuration: makeConfiguration(provider: .deepSeek), session: session)
-                .rewrite(.cleanup("hello"))
-        }
+        await expectFailure(.deepSeek, body: body, error: .invalidResponse(provider: .deepSeek))
     }
 
     @Test(arguments: [
@@ -443,11 +371,7 @@ struct CloudStructuredRewriteTests {
         #"{"choices":[{"message":{"content":"{\"text\":\"  \"}"}}]}"#,
     ])
     func emptyChatResponse(body: String) async {
-        let session = TestHTTP.makeSession { request in try TestHTTP.response(for: request, body: body) }
-        await #expect(throws: OpenAIError.missingRewriteText) {
-            try await OpenAIRewriteService(configuration: makeConfiguration(provider: .deepSeek), session: session)
-                .rewrite(.cleanup("hello"))
-        }
+        await expectFailure(.deepSeek, body: body, error: .missingRewriteText)
     }
 
     @Test(arguments: [
@@ -456,31 +380,29 @@ struct CloudStructuredRewriteTests {
     ])
     func partialChatResponsesPreserveFirstNonemptyText(body: String) async throws {
         let calls = RequestCounter()
-        let session = TestHTTP.makeSession { request in
-            calls.increment()
+        let session = URLProtocolStub.makeSession { request in
+            calls.record()
             return try TestHTTP.response(for: request, body: body)
         }
         #expect(
             try await OpenAIRewriteService(configuration: makeConfiguration(provider: .deepSeek), session: session)
                 .rewrite(.cleanup("hello")) == "OK")
-        #expect(calls.value == 1)
+        #expect(calls.count == 1)
     }
 
-    @Test(arguments: [URLError.timedOut, URLError.cancelled])
-    func chatTransportErrorsAreNotRetried(code: URLError.Code) async {
+    @Test(arguments: [DictationProvider.openAI, .deepSeek], [URLError.timedOut, URLError.cancelled])
+    func transportErrorsArePreservedWithoutRetry(provider: DictationProvider, code: URLError.Code) async {
         let calls = RequestCounter()
-        let session = TestHTTP.makeSession { _ in
-            calls.increment()
+        let session = URLProtocolStub.makeSession { _ in
+            calls.record()
             throw URLError(code)
         }
-        do {
-            _ = try await OpenAIRewriteService(configuration: makeConfiguration(provider: .deepSeek), session: session)
-                .rewrite(.cleanup("hello"))
-            Issue.record("Expected transport failure")
-        } catch {
-            #expect((error as? URLError)?.code == code)
+        defer { session.invalidateAndCancel() }
+        let service = OpenAIRewriteService(configuration: makeConfiguration(provider: provider), session: session)
+        await #expect { try await service.rewrite(.cleanup("hello")) } throws: { error in
+            (error as? URLError)?.code == code
         }
-        #expect(calls.value == 1)
+        #expect(calls.count == 1)
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -501,13 +423,13 @@ struct CloudStructuredRewriteTests {
             #expect((error as? URLError)?.code == .cancelled || error is CancellationError)
         }
         #expect(await events.next() == "stopped")
-        #expect(PendingChatURLProtocol.requests.value == 1)
+        #expect(PendingChatURLProtocol.requests.count == 1)
     }
 
     @Test func cloudServicesPrewarmConnectionOnSharedSessionAndIgnoreFailures() async throws {
-        let seenPaths = RequestRecorder()
-        let session = TestHTTP.makeSession { request in
-            seenPaths.record("\(request.httpMethod ?? "") \(request.url?.absoluteString ?? "")")
+        let seenPaths = OSAllocatedUnfairLock(initialState: [String]())
+        let session = URLProtocolStub.makeSession { request in
+            seenPaths.withLock { $0.append("\(request.httpMethod ?? "") \(request.url?.absoluteString ?? "")") }
             if request.url?.path.hasSuffix("/models") == true {
                 #expect(request.httpMethod == "GET")
                 #expect(request.timeoutInterval == 10)
@@ -532,7 +454,7 @@ struct CloudStructuredRewriteTests {
         }
 
         #expect(
-            seenPaths.values == [
+            seenPaths.withLock { $0 } == [
                 "GET https://api.example.com/v1/models",
                 "POST https://api.example.com/v1/chat/completions",
                 "GET https://generativelanguage.googleapis.com/v1beta/models?key=g-key",
@@ -547,7 +469,7 @@ struct CloudStructuredRewriteTests {
     @Test(arguments: [DictationProvider.openAI, .deepSeek, .google, .anthropic])
     func hotwordJudgmentUsesProviderEnvelopeAndRecordsOnce(provider: DictationProvider) async throws {
         let usage = APIUsageStore(storageURL: nil)
-        let session = TestHTTP.makeSession { request in
+        let session = URLProtocolStub.makeSession { request in
             let body = try TestHTTP.jsonBody(from: request)
             #expect(request.timeoutInterval == 30)
             let text = #"{"version":1,"unnecessaryHotwords":["Stet"]}"#
@@ -592,14 +514,14 @@ struct CloudStructuredRewriteTests {
     @Test func anthropicNonRetryableFailureIsRecordedOnce() async throws {
         let attempts = RequestCounter()
         let usage = APIUsageStore(storageURL: nil)
-        let session = TestHTTP.makeSession { request in
-            attempts.increment()
+        let session = URLProtocolStub.makeSession { request in
+            attempts.record()
             return try TestHTTP.response(for: request, body: #"{"error":{"message":"out of credits"}}"#, statusCode: 402)
         }
         defer { session.invalidateAndCancel() }
         let service = AnthropicRewriteService(apiKey: "test", model: "test-model", session: session, usageRecorder: usage)
         await #expect(throws: AnthropicError.self) { try await service.rewrite(.cleanup("hello")) }
-        #expect(attempts.value == 1)
+        #expect(attempts.count == 1)
         #expect(usage.allBuckets().first?.failedCount == 1)
         #expect(usage.providerHealth(for: .anthropic)?.status == .quotaExhausted)
     }
@@ -627,18 +549,9 @@ struct CloudStructuredRewriteTests {
 }
 
 private enum TestHTTP {
-    static func makeSession(
-        handler: @escaping @Sendable (URLRequest) throws -> (HTTPURLResponse, Data)
-    ) -> URLSession {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.protocolClasses = [URLProtocolStub.self]
-
-        let sessionID = UUID().uuidString
-        var headers = configuration.httpAdditionalHeaders ?? [:]
-        headers[URLProtocolStub.sessionIdentifierHeader] = sessionID
-        configuration.httpAdditionalHeaders = headers
-        URLProtocolStub.configure(sessionID: sessionID, handler: handler)
-        return URLSession(configuration: configuration)
+    static func expectTextSchema(_ schema: [String: Any], sourceLocation: SourceLocation = #_sourceLocation) {
+        #expect(schema["required"] as? [String] == ["text"], sourceLocation: sourceLocation)
+        #expect(schema["additionalProperties"] as? Bool == false, sourceLocation: sourceLocation)
     }
 
     static func jsonBody(from request: URLRequest) throws -> [String: Any] {
@@ -650,15 +563,14 @@ private enum TestHTTP {
             defer { stream.close() }
 
             var streamedData = Data()
-            let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 4_096)
-            defer { buffer.deallocate() }
+            var buffer = [UInt8](repeating: 0, count: 4_096)
             while stream.hasBytesAvailable {
-                let count = stream.read(buffer, maxLength: 4_096)
+                let count = stream.read(&buffer, maxLength: 4_096)
                 guard count >= 0 else {
                     throw stream.streamError ?? TestHTTPError.missingRequestBody
                 }
                 guard count > 0 else { break }
-                streamedData.append(buffer, count: count)
+                streamedData.append(contentsOf: buffer.prefix(count))
             }
             data = streamedData
         } else {
@@ -698,29 +610,21 @@ private final class URLProtocolStub: URLProtocol, @unchecked Sendable {
     private static let lock = NSLock()
     private static var handlers: [String: @Sendable (URLRequest) throws -> (HTTPURLResponse, Data)] = [:]
 
-    static func configure(
-        sessionID: String,
-        handler: @escaping @Sendable (URLRequest) throws -> (HTTPURLResponse, Data)
-    ) {
-        lock.lock()
-        defer { lock.unlock() }
-        handlers[sessionID] = handler
+    static func makeSession(handler: @escaping @Sendable (URLRequest) throws -> (HTTPURLResponse, Data)) -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [URLProtocolStub.self]
+        let id = UUID().uuidString
+        configuration.httpAdditionalHeaders = [sessionIdentifierHeader: id]
+        lock.withLock { handlers[id] = handler }
+        return URLSession(configuration: configuration)
     }
 
-    override class func canInit(with request: URLRequest) -> Bool {
-        true
-    }
-
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest {
-        request
-    }
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
-        Self.lock.lock()
         let sessionID = request.value(forHTTPHeaderField: Self.sessionIdentifierHeader)
-        let handler = sessionID.flatMap { Self.handlers[$0] }
-        Self.lock.unlock()
-
+        let handler = Self.lock.withLock { sessionID.flatMap { Self.handlers[$0] } }
         guard let handler else {
             client?.urlProtocol(self, didFailWithError: TestHTTPError.missingHandler)
             return
@@ -739,34 +643,10 @@ private final class URLProtocolStub: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 }
 
-private final class RequestCounter: @unchecked Sendable {
-    private let lock = NSLock()
-    private var count = 0
-    var value: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return count
-    }
-    func increment() {
-        lock.lock()
-        defer { lock.unlock() }
-        count += 1
-    }
-}
-
-private final class RequestRecorder: @unchecked Sendable {
-    private let lock = NSLock()
-    private var entries: [String] = []
-    var values: [String] {
-        lock.lock()
-        defer { lock.unlock() }
-        return entries
-    }
-    func record(_ entry: String) {
-        lock.lock()
-        defer { lock.unlock() }
-        entries.append(entry)
-    }
+private final class RequestCounter: Sendable {
+    private let attempts = OSAllocatedUnfairLock(initialState: 0)
+    var count: Int { attempts.withLock { $0 } }
+    func record() { attempts.withLock { $0 += 1 } }
 }
 
 /// Deliberately leaves the URL load pending until the owning task cancels it.
@@ -777,7 +657,7 @@ private final class PendingChatURLProtocol: URLProtocol, @unchecked Sendable {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
-        Self.requests.increment()
+        Self.requests.record()
         Self.channel.continuation.yield("started")
     }
     override func stopLoading() {

@@ -80,9 +80,7 @@
                                 set: { viewModel.setEnabled($0) }
                             )
                         )
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .tint(MacUI.LinearBrand.accent)
+                        .linearToggle()
                         .disabled(viewModel.isTransitioning)
                     }
 
@@ -116,7 +114,7 @@
                 }
             }
             .task {
-                viewModel.configure(appModel: settingsShellViewModel)
+                viewModel.configure(appModel: settingsShellViewModel.coordinator)
             }
         }
 

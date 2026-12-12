@@ -52,9 +52,7 @@
                         subtitle: "Help Stet recognize names, brands, and phrases in your transcripts and rewrites."
                     ) {
                         Toggle("", isOn: isEnabledBinding)
-                            .labelsHidden()
-                            .toggleStyle(.switch)
-                            .tint(MacUI.LinearBrand.accent)
+                            .linearToggle()
                     }
                 }
 
@@ -344,14 +342,7 @@
             }
             .padding(.horizontal, MacUI.DictionaryViewMetrics.chipHorizontalPadding)
             .padding(.vertical, MacUI.DictionaryViewMetrics.chipVerticalPadding)
-            .background(
-                RoundedRectangle(cornerRadius: MacUI.DictionaryViewMetrics.chipCornerRadius, style: .continuous)
-                    .fill(MacUI.LinearSurfaces.elevated)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: MacUI.DictionaryViewMetrics.chipCornerRadius, style: .continuous)
-                    .strokeBorder(MacUI.LinearSurfaces.hairline, lineWidth: 1)
-            )
+            .linearCard(radius: MacUI.DictionaryViewMetrics.chipCornerRadius, fill: MacUI.LinearSurfaces.elevated)
         }
     }
 #endif

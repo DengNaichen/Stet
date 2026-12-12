@@ -177,6 +177,6 @@
 - 选中文本读取与替换（`selectedText`、`replaceSelectedText`）在应用中没有调用方；测试仅直接覆盖其内部的模拟复制读取辅助函数 `selectedTextBySimulatedCopy`，不经 `selectedText` 入口。
 - 交付设置固定为“自动粘贴、不保留剪贴板、不显示面板”（[MacDictationWorkflowController](../../StetMac/App/Workflows/MacDictationWorkflowController.swift) 的 `captureSettings`），协调器中“只复制”“显示面板”等分支不可达。
 - 交付途中失去输入控制时，Stet 会直接调用系统授权请求（`requestAccessIfNeeded`），不经过权限 spec 的恢复界面。
-- 待复制界面只显示文本和“OK”（[MacDictationClipboardSurface](../../StetMac/Features/MacShell/DictationPanel/MacDictationClipboardSurface.swift)），[DictationFailure](../../StetMac/Core/Dictation/DictationFailure.swift) 中按原因区分的 `message`（含“Input Monitoring or Accessibility”措辞）不在该界面显示。
+- 待复制界面只显示文本和“OK”（[MacDictationMessageSurface](../../StetMac/Features/MacShell/DictationPanel/MacDictationMessageSurface.swift)），[DictationFailure](../../StetMac/Core/Dictation/DictationFailure.swift) 中按原因区分的 `message`（含“Input Monitoring or Accessibility”措辞）不在该界面显示。
 - 交付协调器对空文本返回完成且无副作用；上层工作流在此之前已把空文本记为“无语音”失败（[MacDictationWorkflowController](../../StetMac/App/Workflows/MacDictationWorkflowController.swift) 的 `handleCompletedResult`）。用户可见结果归[听写结果与失败处理](dictation-outcomes.md) spec。
 - 剪贴板写入失败时进入错误面板，面板只显示错误说明、不显示文本（[MacAppSessionController+Dictation](../../StetMac/App/Workflows/MacAppSessionController+Dictation.swift) 的 `handleResultLifecycle`）。

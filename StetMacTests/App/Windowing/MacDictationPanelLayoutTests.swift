@@ -13,6 +13,8 @@
             #expect(layout.panelSize == CGSize(width: 370, height: 106))
             #expect(layout.bottomInset == 12)
             #expect(layout.scale == 0.66)
+            let secondaryScreen = CGRect(x: -1440, y: 40, width: 1440, height: 900)
+            #expect(layout.origin(in: secondaryScreen) == CGPoint(x: -905, y: 52))
         }
     }
 

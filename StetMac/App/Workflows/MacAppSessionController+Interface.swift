@@ -31,31 +31,12 @@
             if permissionManager.microphoneAccessStatus.canRequestInApp {
                 requestMicrophoneAccess()
             } else {
-                openMicrophoneSettings()
+                permissionManager.openMicrophoneSettings()
             }
         }
 
         func openAccessibilitySettings() {
             permissionManager.openAccessibilitySettings()
-        }
-
-        func openMicrophoneSettings() {
-            permissionManager.openMicrophoneSettings()
-        }
-
-        func showPanel() {
-            guard !requiresOnboarding || onboardingStepState.allowsAudioCapture else {
-                presentRequiredPermissionsGateIfNeeded()
-                return
-            }
-
-            guard hasRequiredPermissions else {
-                presentRequiredPermissionsGateIfNeeded()
-                return
-            }
-
-            guard let presentationModel else { return }
-            shellPresentationController.showPanel(appModel: presentationModel)
         }
 
         func hidePanel() {
@@ -77,22 +58,13 @@
         }
 
         func togglePanel() {
-            guard !requiresOnboarding || onboardingStepState.allowsAudioCapture || isPanelVisible else {
-                presentRequiredPermissionsGateIfNeeded()
-                return
-            }
-
-            guard hasRequiredPermissions || isPanelVisible else {
+            guard !shouldPresentPermissionGate || isPanelVisible else {
                 presentRequiredPermissionsGateIfNeeded()
                 return
             }
 
             guard let presentationModel else { return }
             shellPresentationController.togglePanel(appModel: presentationModel)
-        }
-
-        func previewPermissionIndicators() {
-            refreshPermissionIndicators()
         }
 
         func applyDockVisibility(showInDock: Bool) {
@@ -148,10 +120,10 @@
             guard appBranchObserverID == nil else { return }
 
             appBranchMonitor.setExcludedBundleID(Bundle.main.bundleIdentifier)
-            detectedTargetApplicationState = appBranchMonitor.currentApp
+            detectedTargetApplication = appBranchMonitor.currentApp
             appBranchObserverID = appBranchMonitor.addObserver { [weak self] appInfo in
                 guard let self else { return }
-                detectedTargetApplicationState = appInfo
+                detectedTargetApplication = appInfo
                 notifyChange()
             }
             appBranchMonitor.startMonitoring()

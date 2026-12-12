@@ -17,7 +17,7 @@
                 scrollTrigger: scrollTrigger
             ) {
                 LinearSectionGroup("Shortcuts") {
-                    MacHotKeySettingsSectionView(hotkey: .dictation, compactRow: true) { shortcut in
+                    MacHotKeySettingsSectionView(hotkey: .dictation) { shortcut in
                         message =
                             shortcut.map { "Start Dictation shortcut updated to \($0)." }
                             ?? "Start Dictation shortcut cleared."
@@ -25,7 +25,6 @@
 
                     MacHotKeySettingsSectionView(
                         hotkey: .meeting,
-                        compactRow: true,
                         subtitle: "Toggles meeting recording. It is not hold-to-talk."
                     ) { shortcut in
                         message =
@@ -49,23 +48,17 @@
                 ) {
                     LinearSettingRow("Interaction sounds") {
                         Toggle("", isOn: $viewModel.interactionSoundsEnabled)
-                            .labelsHidden()
-                            .toggleStyle(.switch)
-                            .tint(MacUI.LinearBrand.accent)
+                            .linearToggle()
                     }
 
                     LinearSettingRow("Notify when dictation completes") {
                         Toggle("", isOn: $viewModel.dictationCompletionNotificationsEnabled)
-                            .labelsHidden()
-                            .toggleStyle(.switch)
-                            .tint(MacUI.LinearBrand.accent)
+                            .linearToggle()
                     }
 
                     LinearSettingRow("Mute background audio") {
                         Toggle("", isOn: $viewModel.pauseMediaDuringDictation)
-                            .labelsHidden()
-                            .toggleStyle(.switch)
-                            .tint(MacUI.LinearBrand.accent)
+                            .linearToggle()
                     }
                 }
                 .id(MacSettingsTargetSection.feedback)

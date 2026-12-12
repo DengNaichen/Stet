@@ -21,6 +21,34 @@
             case clipboardPending
             case cancelled
             case failed(DictationFailure)
+
+            var traceLabel: String {
+                switch self {
+                case .completed:
+                    return "completed"
+                case .clipboardPending:
+                    return "clipboardPending"
+                case .cancelled:
+                    return "cancelled"
+                case .failed(let failure):
+                    return "failed:\(Self.failureLabel(failure))"
+                }
+            }
+
+            fileprivate static func failureLabel(_ failure: DictationFailure) -> String {
+                switch failure {
+                case .clipboardWriteFailed:
+                    return "clipboardWriteFailed"
+                case .autoPastePermissionMissing:
+                    return "autoPastePermissionMissing"
+                case .pasteVerificationUnavailable:
+                    return "pasteVerificationUnavailable"
+                case .pasteVerificationFailed:
+                    return "pasteVerificationFailed"
+                default:
+                    return "other"
+                }
+            }
         }
 
         struct CaptureSettings {
@@ -329,7 +357,7 @@
                     emitOutputTrace(
                         traceID,
                         stage: "completion",
-                        details: "outcome=failed failure=\(failureLabel(failure))"
+                        details: "outcome=failed failure=\(CompletionOutcome.failureLabel(failure))"
                     )
                     AnalyticsService.track("output_failed", parameters: ["failure": "\(failure.classification)"])
                     return .failed(failure)
@@ -347,7 +375,7 @@
             emitOutputTrace(
                 traceID,
                 stage: "completion",
-                details: "outcome=\(completionOutcomeLabel(outcome))"
+                details: "outcome=\(outcome.traceLabel)"
             )
             if outcome == .completed {
                 AnalyticsService.track("output_success", parameters: ["method": "clipboard"])
@@ -403,34 +431,6 @@
                 return "verificationFailed"
             case .eventPostFailed:
                 return "eventPostFailed"
-            }
-        }
-
-        private func completionOutcomeLabel(_ outcome: CompletionOutcome) -> String {
-            switch outcome {
-            case .completed:
-                return "completed"
-            case .clipboardPending:
-                return "clipboardPending"
-            case .cancelled:
-                return "cancelled"
-            case .failed(let failure):
-                return "failed:\(failureLabel(failure))"
-            }
-        }
-
-        private func failureLabel(_ failure: DictationFailure) -> String {
-            switch failure {
-            case .clipboardWriteFailed:
-                return "clipboardWriteFailed"
-            case .autoPastePermissionMissing:
-                return "autoPastePermissionMissing"
-            case .pasteVerificationUnavailable:
-                return "pasteVerificationUnavailable"
-            case .pasteVerificationFailed:
-                return "pasteVerificationFailed"
-            default:
-                return "other"
             }
         }
 

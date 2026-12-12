@@ -10,19 +10,6 @@
             case needsAccess
             case unavailable
 
-            var text: String {
-                switch self {
-                case .allowed:
-                    return String(localized: "Allowed")
-                case .notRequested:
-                    return String(localized: "Not Requested")
-                case .needsAccess:
-                    return String(localized: "Needs Access")
-                case .unavailable:
-                    return String(localized: "Unknown")
-                }
-            }
-
             var needsAttention: Bool {
                 switch self {
                 case .allowed:
@@ -82,10 +69,6 @@
             microphoneAccessStatus.needsAttention
         }
 
-        var microphoneAccessStatusText: String {
-            microphoneAccessStatus.text
-        }
-
         var microphonePermissionActionTitle: String {
             microphoneAccessStatus.canRequestInApp
                 ? String(localized: "Request Access")
@@ -94,25 +77,6 @@
 
         var autoPasteAccessNeedsAttention: Bool {
             !textInjectionService.accessState.canSimulateInput
-        }
-
-        var autoPasteStatusText: String {
-            let state = textInjectionService.accessState
-
-            switch (state.hasAccessibilityAccess, state.hasPostEventAccess) {
-            case (true, true):
-                return String(localized: "Enabled")
-            case (true, false):
-                return String(localized: "Accessibility Only")
-            case (false, true):
-                return String(localized: "Input Injection Only")
-            case (false, false):
-                return String(localized: "Needs Access")
-            }
-        }
-
-        var speechRecognitionStatusText: String {
-            String(localized: "Not Required")
         }
 
         func requestAutoPasteAccess() {

@@ -24,8 +24,8 @@
                 title: "\(provider.displayName) API Key",
                 subtitle: "Your key is stored securely in Keychain. Verify it to check whether the provider accepts it."
             ) {
-                VStack(alignment: .leading, spacing: MacUI.SettingsViewMetrics.labelSpacing) {
-                    Text("API key").font(MacUI.Typography.fieldLabel)
+                VStack(alignment: .leading, spacing: MacUI.LinearMetrics.labelSpacing) {
+                    Text("API key").font(MacUI.LinearTypography.fieldLabel)
                     SecureField("Paste your API key", text: $editor.apiKeyInput)
                         .textFieldStyle(.roundedBorder)
                         .labelsHidden()
@@ -33,16 +33,16 @@
                         .disabled(isVerifying)
                     if viewModel.hasAPIKey {
                         Text("Current key: \(viewModel.credentialPreview)")
-                            .font(MacUI.Typography.caption).foregroundStyle(MacUI.Foreground.secondary)
+                            .font(MacUI.LinearTypography.caption).foregroundStyle(MacUI.Foreground.secondary)
                     }
                 }
                 switch editor.validationState {
                 case .success:
                     Label("Key accepted. Model access may depend on your account.", systemImage: "checkmark.circle")
-                        .font(MacUI.Typography.status)
+                        .font(MacUI.LinearTypography.status)
                 case .failed(let message):
                     Label(message, systemImage: "info.circle")
-                        .font(MacUI.Typography.status).foregroundStyle(MacUI.Foreground.secondaryColor)
+                        .font(MacUI.LinearTypography.status).foregroundStyle(MacUI.Foreground.secondaryColor)
                         .fixedSize(horizontal: false, vertical: true)
                 case .idle, .validating:
                     EmptyView()

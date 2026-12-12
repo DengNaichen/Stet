@@ -6,12 +6,6 @@ import Testing
 
 @testable import Stet
 
-private func makeAudioFileURL() -> URL {
-    let fileURL = TestSupport.temporaryFileURL("speech", ext: "wav")
-    try? Data("audio-bytes".utf8).write(to: fileURL)
-    return fileURL
-}
-
 private func makeSettingsStore(
     provider: DictationProvider = .openAI,
     transcriptionProvider: DictationProvider? = nil,
@@ -23,7 +17,7 @@ private func makeSettingsStore(
     transcriptionPrimaryLanguage: String = "en",
     transcriptionSecondaryLanguage: String? = nil,
     preferredSpellings: [String] = []
-) throws -> (DictationSettingsStore, TestSecretStore, UserDefaults) {
+) throws -> DictationSettingsStore {
     let defaults = TestSupport.makeUserDefaults()
     let secretStore = TestSecretStore()
     let selectedTranscriptionProvider = transcriptionProvider ?? provider
@@ -57,29 +51,35 @@ private func makeSettingsStore(
         store.savePersonalDictionary(preferredSpellings)
     }
 
-    return (store, secretStore, defaults)
+    return store
 }
 
 private func makeDictationService(
-    settingsStore: DictationSettingsStore,
-    directTranscriptionService: TestTranscriptionService,
-    rewriteService: RecordingRewriteService,
-    audienceProvider: @escaping @Sendable () -> AppAudience = { .ai }
+    _ store: DictationSettingsStore,
+    _ direct: TestTranscriptionService,
+    _ rewrite: RecordingRewriteService = RecordingRewriteService(),
+    capture: any AudioCaptureService,
+    audience: (@Sendable () async -> AppAudience)? = nil,
+    processor: (any AudioPostProcessing)? = nil,
+    recorder: NoHotwordTranscriptRecorder? = nil
 ) -> ConfigurableSpeechService {
-    let factory = DictationPipelineFactory(
-        makeLocalTranscriptionService: {
-            directTranscriptionService
-        },
-        makeRewriteService: { _, _ in
-            rewriteService
-        }
-    )
-
+    let record: (@Sendable (String) async -> Void)?
+    if let recorder {
+        record = { await recorder.record($0) }
+    } else {
+        record = nil
+    }
     return ConfigurableSpeechService(
-        settingsStore: settingsStore,
-        pipelineFactory: factory,
-        audienceProvider: audienceProvider,
-        captureService: TestAudioCaptureService(audioFileURL: makeAudioFileURL())
+        settingsStore: store,
+        pipelineFactory: DictationPipelineFactory(
+            makeLocalTranscriptionService: { direct },
+            makeRewriteService: { _, _ in rewrite },
+            recordsNoHotwordTranscript: recorder != nil
+        ),
+        audienceProvider: audience,
+        audioPostProcessor: processor,
+        captureService: capture,
+        recordNoHotwordTranscript: record
     )
 }
 
@@ -101,7 +101,7 @@ private func makeProcessedAudioResult(
 struct ConfigurableSpeechServiceTests {
     @Test(.timeLimit(.minutes(1)))
     func cancellationDuringTargetLookupDoesNotStartRewrite() async throws {
-        let (store, _, _) = try makeSettingsStore(rewriteEnabled: true)
+        let store = try makeSettingsStore(rewriteEnabled: true)
         let (prewarmed, prewarmContinuation) = AsyncStream<Void>.makeStream()
         let (lookupStarted, lookupContinuation) = AsyncStream<Void>.makeStream()
         defer {
@@ -120,7 +120,7 @@ struct ConfigurableSpeechServiceTests {
                 if await direct.callCount() > 0 { await gate.wait() }
                 return .ai
             },
-            captureService: TestAudioCaptureService(audioFileURL: makeAudioFileURL())
+            captureService: TestAudioCaptureService(audioFileURL: try TestSupport.makeAudioFile())
         )
         try await service.startRecordingAndActivate()
         // Synchronize with the actual events; runner scheduling is not part of this contract.
@@ -137,22 +137,16 @@ struct ConfigurableSpeechServiceTests {
 
     @Test(.timeLimit(.minutes(1)), arguments: [false, true])
     func cancelledTranscriptionCannotClearRestartedCapture(fails: Bool) async throws {
-        let (store, _, _) = try makeSettingsStore()
+        let store = try makeSettingsStore()
         let (transcriptionStarted, startedContinuation) = AsyncStream<Void>.makeStream()
         let gate = TestSuspensionGate(onWait: { startedContinuation.yield() })
         let direct = TestTranscriptionService(result: "old")
         await direct.setGate(gate)
-        let source = makeAudioFileURL()
+        let source = try TestSupport.makeAudioFile()
         let capture = TestAudioCaptureService(audioFileURL: source)
-        let service = ConfigurableSpeechService(
-            settingsStore: store,
-            pipelineFactory: DictationPipelineFactory(
-                makeLocalTranscriptionService: { direct },
-                makeRewriteService: { _, _ in RecordingRewriteService() }
-            ),
-            audioPostProcessor: TestAudioPostProcessor(result: .passthrough(url: source, duration: nil)),
-            captureService: capture
-        )
+        let service = makeDictationService(
+            store, direct, capture: capture,
+            processor: TestAudioPostProcessor(result: .passthrough(url: source, duration: nil)))
         try await service.startRecordingAndActivate()
         let oldStop = Task {
             defer { startedContinuation.finish() }
@@ -176,21 +170,14 @@ struct ConfigurableSpeechServiceTests {
     }
 
     @Test func restartWaitsForCancelledMicrophoneStartupAndTeardown() async throws {
-        let (store, _, _) = try makeSettingsStore()
+        let store = try makeSettingsStore()
         let startGate = TestSuspensionGate()
         let cancelGate = TestSuspensionGate()
         let capture = TestAudioCaptureService(
-            audioFileURL: makeAudioFileURL(), startGate: startGate, cancelGate: cancelGate
+            audioFileURL: try TestSupport.makeAudioFile(), startGate: startGate, cancelGate: cancelGate
         )
         let direct = TestTranscriptionService(result: "new")
-        let service = ConfigurableSpeechService(
-            settingsStore: store,
-            pipelineFactory: DictationPipelineFactory(
-                makeLocalTranscriptionService: { direct },
-                makeRewriteService: { _, _ in RecordingRewriteService() }
-            ),
-            captureService: capture
-        )
+        let service = makeDictationService(store, direct, capture: capture)
         let first = Task { try await service.startRecordingAndActivate() }
         try #require(await TestSupport.eventuallyAsync { await startGate.hasWaiter })
         let cancel = Task { await service.cancelRecording() }
@@ -209,17 +196,12 @@ struct ConfigurableSpeechServiceTests {
     }
 
     @Test func cancellationDrainsDelayedStopBeforeRecorderReuseAndDeletesItsAudio() async throws {
-        let (store, _, _) = try makeSettingsStore()
+        let store = try makeSettingsStore()
         let stopGate = TestSuspensionGate()
-        let source = makeAudioFileURL()
+        let source = try TestSupport.makeAudioFile()
         let capture = TestAudioCaptureService(audioFileURL: source, stopGate: stopGate)
         let direct = TestTranscriptionService(result: "new")
-        let service = ConfigurableSpeechService(
-            settingsStore: store,
-            pipelineFactory: DictationPipelineFactory(
-                makeLocalTranscriptionService: { direct },
-                makeRewriteService: { _, _ in RecordingRewriteService() }),
-            captureService: capture)
+        let service = makeDictationService(store, direct, capture: capture)
         try await service.startRecordingAndActivate()
         let stop = Task { try await service.stopRecording() }
         try #require(await TestSupport.eventuallyAsync { await stopGate.hasWaiter })
@@ -238,10 +220,10 @@ struct ConfigurableSpeechServiceTests {
     }
 
     @Test func cancelDuringPostProcessingDeletesAllOwnedAudio() async throws {
-        let (store, _, _) = try makeSettingsStore()
+        let store = try makeSettingsStore()
         store.saveTranscriptionEngine(.fluidAudio)
-        let source = makeAudioFileURL()
-        let processed = makeAudioFileURL()
+        let source = try TestSupport.makeAudioFile()
+        let processed = try TestSupport.makeAudioFile()
         let gate = TestSuspensionGate()
         let direct = TestTranscriptionService(result: "unused")
         let service = ConfigurableSpeechService(
@@ -264,22 +246,16 @@ struct ConfigurableSpeechServiceTests {
         await #expect(throws: CancellationError.self) { try await stop.value }
         #expect(!FileManager.default.fileExists(atPath: source.path))
         #expect(!FileManager.default.fileExists(atPath: processed.path))
+        #expect(!FileManager.default.fileExists(atPath: source.path))
         #expect(await direct.callCount() == 0)
     }
 
     @Test func cancelDuringCaptureStoppedCallbackDeletesSourceAudio() async throws {
-        let (store, _, _) = try makeSettingsStore()
-        let source = makeAudioFileURL()
+        let store = try makeSettingsStore()
+        let source = try TestSupport.makeAudioFile()
         let gate = TestSuspensionGate()
         let direct = TestTranscriptionService(result: "unused")
-        let service = ConfigurableSpeechService(
-            settingsStore: store,
-            pipelineFactory: DictationPipelineFactory(
-                makeLocalTranscriptionService: { direct },
-                makeRewriteService: { _, _ in RecordingRewriteService() }
-            ),
-            captureService: TestAudioCaptureService(audioFileURL: source)
-        )
+        let service = makeDictationService(store, direct, capture: TestAudioCaptureService(audioFileURL: source))
         try await service.startRecordingAndActivate()
         let stop = Task { try await service.stopRecording(onCaptureStopped: { await gate.wait() }) }
         try #require(await TestSupport.eventuallyAsync(timeout: .seconds(3)) { await gate.hasWaiter })
@@ -329,7 +305,7 @@ struct ConfigurableSpeechServiceTests {
                 makeLocalTranscriptionService: { TestTranscriptionService(result: "test") },
                 makeRewriteService: { _, _ in RecordingRewriteService() }
             ),
-            captureService: TestAudioCaptureService(audioFileURL: makeAudioFileURL())
+            captureService: TestAudioCaptureService(audioFileURL: try TestSupport.makeAudioFile())
         )
 
         try await service.startRecording()
@@ -337,11 +313,11 @@ struct ConfigurableSpeechServiceTests {
     }
 
     @Test func missingLocalModelFailsBeforeCaptureStarts() async throws {
-        let (store, _, _) = try makeSettingsStore(
+        let store = try makeSettingsStore(
             rewriteProvider: .openAI,
             openAIAPIKey: "sk-test"
         )
-        let capture = TestAudioCaptureService(audioFileURL: makeAudioFileURL())
+        let capture = TestAudioCaptureService(audioFileURL: try TestSupport.makeAudioFile())
         let missingAssets = [URL(fileURLWithPath: "/tmp/funasr-encoder-f16.gguf")]
         let service = ConfigurableSpeechService(
             settingsStore: store,
@@ -363,12 +339,12 @@ struct ConfigurableSpeechServiceTests {
     }
 
     @Test func defaultCaptureServiceFactoryIsNotInvokedUntilRecordingStarts() async throws {
-        let audioFileURL = makeAudioFileURL()
+        let audioFileURL = try TestSupport.makeAudioFile()
         defer { try? FileManager.default.removeItem(at: audioFileURL) }
 
         let direct = TestTranscriptionService(result: "source")
         let rewrite = RecordingRewriteService()
-        let (store, _, _) = try makeSettingsStore()
+        let store = try makeSettingsStore()
         let factory = CountingAudioCaptureFactory(audioFileURL: audioFileURL)
 
         let service = ConfigurableSpeechService(
@@ -393,45 +369,30 @@ struct ConfigurableSpeechServiceTests {
     }
 
     @Test func startRecordingCanBeCalledOnlyOnceUntilStopOrCancel() async throws {
-        let audioFileURL = makeAudioFileURL()
+        let audioFileURL = try TestSupport.makeAudioFile()
         defer { try? FileManager.default.removeItem(at: audioFileURL) }
         let direct = TestTranscriptionService(result: "source")
         let rewrite = RecordingRewriteService()
-        let (store, _, _) = try makeSettingsStore()
+        let store = try makeSettingsStore()
         let capture = TestAudioCaptureService(audioFileURL: audioFileURL)
-        let service = ConfigurableSpeechService(
-            settingsStore: store,
-            pipelineFactory: DictationPipelineFactory(
-                makeLocalTranscriptionService: { direct },
-                makeRewriteService: { _, _ in rewrite }
-            ),
-            audienceProvider: { .ai },
-            captureService: capture
-        )
+        let service = makeDictationService(store, direct, rewrite, capture: capture, audience: { .ai })
 
         try await service.startRecording()
         await #expect(throws: SpeechServiceError.alreadyRecording) {
             try await service.startRecording()
         }
 
-        await #expect(await capture.counts().start == 1)
+        #expect(await capture.counts().start == 1)
         await service.cancelRecording()
     }
 
     @Test func cancelRecordingClearsPipelineAndPreventsStop() async throws {
-        let audioFileURL = makeAudioFileURL()
+        let audioFileURL = try TestSupport.makeAudioFile()
         let direct = TestTranscriptionService(result: "source")
         let rewrite = RecordingRewriteService()
-        let (store, _, _) = try makeSettingsStore()
+        let store = try makeSettingsStore()
         let capture = TestAudioCaptureService(audioFileURL: audioFileURL)
-        let service = ConfigurableSpeechService(
-            settingsStore: store,
-            pipelineFactory: DictationPipelineFactory(
-                makeLocalTranscriptionService: { direct },
-                makeRewriteService: { _, _ in rewrite }
-            ),
-            captureService: capture
-        )
+        let service = makeDictationService(store, direct, rewrite, capture: capture)
 
         try await service.startRecording()
         await service.cancelRecording()
@@ -443,21 +404,14 @@ struct ConfigurableSpeechServiceTests {
     }
 
     @Test func activateRecordingWindowForwardsToCaptureService() async throws {
-        let audioFileURL = makeAudioFileURL()
+        let audioFileURL = try TestSupport.makeAudioFile()
         defer { try? FileManager.default.removeItem(at: audioFileURL) }
 
         let direct = TestTranscriptionService(result: "source")
         let rewrite = RecordingRewriteService()
-        let (store, _, _) = try makeSettingsStore()
+        let store = try makeSettingsStore()
         let capture = TestAudioCaptureService(audioFileURL: audioFileURL)
-        let service = ConfigurableSpeechService(
-            settingsStore: store,
-            pipelineFactory: DictationPipelineFactory(
-                makeLocalTranscriptionService: { direct },
-                makeRewriteService: { _, _ in rewrite }
-            ),
-            captureService: capture
-        )
+        let service = makeDictationService(store, direct, rewrite, capture: capture)
 
         try await service.startRecording()
         try await service.activateRecordingWindow()
@@ -468,21 +422,14 @@ struct ConfigurableSpeechServiceTests {
     }
 
     @Test func audioLevelStreamSurvivesMultipleRecordingSessions() async throws {
-        let audioFileURL = makeAudioFileURL()
+        let audioFileURL = try TestSupport.makeAudioFile()
         defer { try? FileManager.default.removeItem(at: audioFileURL) }
 
         let direct = TestTranscriptionService(result: "source")
         let rewrite = RecordingRewriteService()
-        let (store, _, _) = try makeSettingsStore()
+        let store = try makeSettingsStore()
         let capture = TestAudioCaptureService(audioFileURL: audioFileURL)
-        let service = ConfigurableSpeechService(
-            settingsStore: store,
-            pipelineFactory: DictationPipelineFactory(
-                makeLocalTranscriptionService: { direct },
-                makeRewriteService: { _, _ in rewrite }
-            ),
-            captureService: capture
-        )
+        let service = makeDictationService(store, direct, rewrite, capture: capture)
 
         let levelLog = LevelLog()
         let stream = await service.makeAudioLevelStream()
@@ -522,95 +469,42 @@ struct ConfigurableSpeechServiceTests {
         #expect(finalLevels.contains(0.6))
     }
 
-    @Test func stopRecordingCallsCaptureStoppedHookBeforeAudioPostProcessing() async throws {
-        let sourceAudioURL = makeAudioFileURL()
-        let processedAudioURL = TestSupport.temporaryFileURL("processed-speech", ext: "wav")
+    @Test(arguments: [
+        ("source transcript", "captureStopped", true), ("complete interval", "captureStoppedHook", false),
+    ])
+    func captureStoppedHookRunsBeforePostProcessing(transcript: String, hook: String, logCompletion: Bool) async throws
+    {
+        let source = try TestSupport.makeAudioFile()
+        let processed = TestSupport.temporaryFileURL(ext: "wav")
         defer {
-            try? FileManager.default.removeItem(at: sourceAudioURL)
-            try? FileManager.default.removeItem(at: processedAudioURL)
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: processed)
         }
-
-        let direct = TestTranscriptionService(result: "source transcript")
-        let rewrite = RecordingRewriteService()
-        let (store, _, _) = try makeSettingsStore()
+        let events = EventLog()
+        let store = try makeSettingsStore()
         store.saveTranscriptionEngine(.fluidAudio)
-        let capture = TestAudioCaptureService(audioFileURL: sourceAudioURL)
-        let eventLog = EventLog()
-        let postProcessor = TestAudioPostProcessor(
-            result: makeProcessedAudioResult(
-                processedURL: processedAudioURL,
-                sourceURL: sourceAudioURL
-            ),
-            onProcessAudioFile: {
-                await eventLog.append("postProcess")
-            }
-        )
-
-        let service = ConfigurableSpeechService(
-            settingsStore: store,
-            pipelineFactory: DictationPipelineFactory(
-                makeLocalTranscriptionService: { direct },
-                makeRewriteService: { _, _ in rewrite }
-            ),
-            audioPostProcessor: postProcessor,
-            captureService: capture
-        )
-
+        let processor = TestAudioPostProcessor(
+            result: makeProcessedAudioResult(processedURL: processed, sourceURL: source),
+            onProcessAudioFile: { await events.append("postProcess") })
+        let service = makeDictationService(
+            store, TestTranscriptionService(result: transcript),
+            capture: TestAudioCaptureService(audioFileURL: source), processor: processor)
         try await service.startRecording()
-        _ = try await service.stopRecording(onCaptureStopped: {
-            await eventLog.append("captureStopped")
-        })
-        await eventLog.append("stopCompleted")
+        _ = try await service.stopRecording(onCaptureStopped: { await events.append(hook) })
+        if logCompletion { await events.append("stopCompleted") }
 
-        #expect(await eventLog.snapshot() == ["captureStopped", "postProcess", "stopCompleted"])
-    }
-
-    @Test func captureStoppedHookRunsBeforePostProcessing() async throws {
-        let sourceAudioURL = makeAudioFileURL()
-        let processedAudioURL = TestSupport.temporaryFileURL("processed-speech", ext: "wav")
-        defer {
-            try? FileManager.default.removeItem(at: sourceAudioURL)
-            try? FileManager.default.removeItem(at: processedAudioURL)
-        }
-        let eventLog = EventLog()
-        let (store, _, _) = try makeSettingsStore()
-        store.saveTranscriptionEngine(.fluidAudio)
-        let service = ConfigurableSpeechService(
-            settingsStore: store,
-            pipelineFactory: DictationPipelineFactory(
-                makeLocalTranscriptionService: { TestTranscriptionService(result: "complete interval") },
-                makeRewriteService: { _, _ in RecordingRewriteService() }
-            ),
-            audioPostProcessor: TestAudioPostProcessor(
-                result: makeProcessedAudioResult(
-                    processedURL: processedAudioURL,
-                    sourceURL: sourceAudioURL
-                ),
-                onProcessAudioFile: { await eventLog.append("postProcess") }
-            ),
-            captureService: TestAudioCaptureService(audioFileURL: sourceAudioURL)
-        )
-
-        try await service.startRecording()
-        _ = try await service.stopRecording(onCaptureStopped: {
-            await eventLog.append("captureStoppedHook")
-        })
-
-        #expect(
-            await eventLog.snapshot()
-                == ["captureStoppedHook", "postProcess"]
-        )
+        #expect(await events.snapshot() == ([hook, "postProcess"] + (logCompletion ? ["stopCompleted"] : [])))
     }
 
     @Test func funASRNanoKeepsFullCaptureAndSkipsPrecisePostProcessing() async throws {
-        let sourceAudioURL = makeAudioFileURL()
-        let processedAudioURL = makeAudioFileURL()
+        let sourceAudioURL = try TestSupport.makeAudioFile()
+        let processedAudioURL = try TestSupport.makeAudioFile()
         defer {
             try? FileManager.default.removeItem(at: sourceAudioURL)
             try? FileManager.default.removeItem(at: processedAudioURL)
         }
         let direct = TestTranscriptionService(result: "full interval")
-        let (store, _, _) = try makeSettingsStore()
+        let store = try makeSettingsStore()
         store.saveTranscriptionEngine(.funASRNano)
         let postProcessor = TestAudioPostProcessor(
             result: makeProcessedAudioResult(
@@ -644,26 +538,19 @@ struct ConfigurableSpeechServiceTests {
     }
 
     @Test func byokUsesDirectPathAndLocalRewrite() async throws {
-        let audioFileURL = makeAudioFileURL()
+        let audioFileURL = try TestSupport.makeAudioFile()
         defer { try? FileManager.default.removeItem(at: audioFileURL) }
 
         let direct = TestTranscriptionService(result: "source transcript")
         let rewrite = RecordingRewriteService()
         await rewrite.setResult("rewritten transcript")
-        let (store, _, _) = try makeSettingsStore(
+        let store = try makeSettingsStore(
             rewriteEnabled: true,
             preferredSpellings: ["OpenAI", "Groq"]
         )
         let capture = TestAudioCaptureService(audioFileURL: audioFileURL)
 
-        let service = ConfigurableSpeechService(
-            settingsStore: store,
-            pipelineFactory: DictationPipelineFactory(
-                makeLocalTranscriptionService: { direct },
-                makeRewriteService: { _, _ in rewrite }
-            ),
-            captureService: capture
-        )
+        let service = makeDictationService(store, direct, rewrite, capture: capture)
 
         try await service.startRecording()
         let transcript = try await service.stopRecording()
@@ -682,7 +569,7 @@ struct ConfigurableSpeechServiceTests {
     }
 
     @Test func startRecordingPrewarmsRewriteService() async throws {
-        let (store, _, _) = try makeSettingsStore(
+        let store = try makeSettingsStore(
             rewriteProvider: .appleIntelligence,
             rewriteEnabled: true,
             apiKey: nil,
@@ -691,10 +578,8 @@ struct ConfigurableSpeechServiceTests {
         let direct = TestTranscriptionService(result: "source transcript")
         let rewrite = RecordingRewriteService()
         let service = makeDictationService(
-            settingsStore: store,
-            directTranscriptionService: direct,
-            rewriteService: rewrite
-        )
+            store, direct, rewrite, capture: TestAudioCaptureService(audioFileURL: try TestSupport.makeAudioFile()),
+            audience: { .ai })
 
         try await service.startRecording()
 
@@ -711,74 +596,39 @@ struct ConfigurableSpeechServiceTests {
         await service.cancelRecording()
     }
 
-    @Test func byokHumanAudienceUsesHumanLocalCleanupPrompt() async throws {
-        let audioFileURL = makeAudioFileURL()
+    @Test(arguments: [AppAudience.human, .ai])
+    func byokCleanupUsesTargetAudience(audience: AppAudience) async throws {
+        let audioFileURL = try TestSupport.makeAudioFile()
         defer { try? FileManager.default.removeItem(at: audioFileURL) }
 
         let direct = TestTranscriptionService(result: "source transcript")
         let rewrite = RecordingRewriteService()
         await rewrite.setResult("rewritten transcript")
-        let (store, _, _) = try makeSettingsStore(
+        let store = try makeSettingsStore(
             rewriteEnabled: true,
             preferredSpellings: ["Cursor"]
         )
 
-        let service = ConfigurableSpeechService(
-            settingsStore: store,
-            pipelineFactory: DictationPipelineFactory(
-                makeLocalTranscriptionService: { direct },
-                makeRewriteService: { _, _ in rewrite }
-            ),
-            audienceProvider: { .human },
-            captureService: TestAudioCaptureService(audioFileURL: audioFileURL)
+        let service = makeDictationService(
+            store, direct, rewrite, capture: TestAudioCaptureService(audioFileURL: audioFileURL), audience: { audience }
         )
 
         try await service.startRecording()
         _ = try await service.stopRecording()
 
         let request = try #require(await rewrite.recordedRequests().first)
-        #expect(request.audience == .human)
-        #expect(request.preferredSpellings == ["Cursor"])
-    }
-
-    @Test func byokUsesAIAudiencePromptWhenTargetAppIsUnknown() async throws {
-        let audioFileURL = makeAudioFileURL()
-        defer { try? FileManager.default.removeItem(at: audioFileURL) }
-
-        let direct = TestTranscriptionService(result: "source transcript")
-        let rewrite = RecordingRewriteService()
-        await rewrite.setResult("rewritten transcript")
-        let (store, _, _) = try makeSettingsStore(
-            rewriteEnabled: true,
-            preferredSpellings: ["Cursor"]
-        )
-
-        let service = ConfigurableSpeechService(
-            settingsStore: store,
-            pipelineFactory: DictationPipelineFactory(
-                makeLocalTranscriptionService: { direct },
-                makeRewriteService: { _, _ in rewrite }
-            ),
-            audienceProvider: { .ai },
-            captureService: TestAudioCaptureService(audioFileURL: audioFileURL)
-        )
-
-        try await service.startRecording()
-        _ = try await service.stopRecording()
-
-        let request = try #require(await rewrite.recordedRequests().first)
-        #expect(request.audience == .ai)
+        #expect(request.audience == audience)
         #expect(request.preferredSpellings == ["Cursor"])
     }
 
     @Test func byokOpenAIToOpenAIReturnsOnlyRewrittenText() async throws {
-        let audioFileURL = makeAudioFileURL()
+        let audioFileURL = try TestSupport.makeAudioFile()
         defer { try? FileManager.default.removeItem(at: audioFileURL) }
 
         let direct = TestTranscriptionService(result: "raw transcript")
         let rewrite = RecordingRewriteService()
         await rewrite.setResult("rewritten transcript")
-        let (store, _, _) = try makeSettingsStore(
+        let store = try makeSettingsStore(
             transcriptionProvider: .openAI,
             rewriteProvider: .openAI,
             rewriteEnabled: true,
@@ -786,10 +636,7 @@ struct ConfigurableSpeechServiceTests {
         )
 
         let service = makeDictationService(
-            settingsStore: store,
-            directTranscriptionService: direct,
-            rewriteService: rewrite
-        )
+            store, direct, rewrite, capture: TestAudioCaptureService(audioFileURL: audioFileURL), audience: { .ai })
 
         try await service.startRecording()
         let result = try await service.stopRecording()
@@ -801,97 +648,35 @@ struct ConfigurableSpeechServiceTests {
         #expect(await rewrite.recordedRequests().count == 1)
     }
 
-    @Test func cloudRewriteSkipsPunctuationWidthNormalization() async throws {
-        let audioFileURL = makeAudioFileURL()
+    @Test(arguments: [
+        (DictationProvider.openAI, "你好,world。", "你好,world"),
+        (.openAI, "Hello world.", "Hello world"),
+        (.appleIntelligence, "Apple Intelligence 仍然需要这层清理。", "Apple Intelligence 仍然需要这层清理"),
+    ])
+    func rewriteCleansPunctuation(provider: DictationProvider, response: String, expected: String) async throws {
+        let audioFileURL = try TestSupport.makeAudioFile()
         defer { try? FileManager.default.removeItem(at: audioFileURL) }
-
         let direct = TestTranscriptionService(result: "raw transcript")
         let rewrite = RecordingRewriteService()
-        await rewrite.setResult("你好,world。")
-        let (store, _, _) = try makeSettingsStore(
-            transcriptionProvider: .openAI,
-            rewriteProvider: .openAI,
-            rewriteEnabled: true,
-            openAIAPIKey: "sk-test"
-        )
-
+        await rewrite.setResult(response)
+        let store = try makeSettingsStore(rewriteProvider: provider, rewriteEnabled: true, openAIAPIKey: "sk-test")
         let service = makeDictationService(
-            settingsStore: store,
-            directTranscriptionService: direct,
-            rewriteService: rewrite
-        )
-
+            store, direct, rewrite, capture: TestAudioCaptureService(audioFileURL: audioFileURL), audience: { .ai })
         try await service.startRecording()
         let result = try await service.stopRecording()
-
         #expect(result.rawText == "raw transcript")
-        #expect(result.text == "你好,world")
-        #expect(result.wasRewritten)
-    }
-
-    @Test func cloudRewriteStillStripsTrailingPeriod() async throws {
-        let audioFileURL = makeAudioFileURL()
-        defer { try? FileManager.default.removeItem(at: audioFileURL) }
-
-        let direct = TestTranscriptionService(result: "raw transcript")
-        let rewrite = RecordingRewriteService()
-        await rewrite.setResult("Hello world.")
-        let (store, _, _) = try makeSettingsStore(
-            transcriptionProvider: .openAI,
-            rewriteProvider: .openAI,
-            rewriteEnabled: true,
-            openAIAPIKey: "sk-test"
-        )
-
-        let service = makeDictationService(
-            settingsStore: store,
-            directTranscriptionService: direct,
-            rewriteService: rewrite
-        )
-
-        try await service.startRecording()
-        let result = try await service.stopRecording()
-
-        #expect(result.text == "Hello world")
-        #expect(result.wasRewritten)
-    }
-
-    @Test func appleIntelligenceRewriteKeepsManualPunctuationCleanup() async throws {
-        let audioFileURL = makeAudioFileURL()
-        defer { try? FileManager.default.removeItem(at: audioFileURL) }
-
-        let direct = TestTranscriptionService(result: "raw transcript")
-        let rewrite = RecordingRewriteService()
-        await rewrite.setResult("Apple Intelligence 仍然需要这层清理。")
-        let (store, _, _) = try makeSettingsStore(
-            transcriptionProvider: .openAI,
-            rewriteProvider: .appleIntelligence,
-            rewriteEnabled: true,
-            openAIAPIKey: "sk-test"
-        )
-
-        let service = makeDictationService(
-            settingsStore: store,
-            directTranscriptionService: direct,
-            rewriteService: rewrite
-        )
-
-        try await service.startRecording()
-        let result = try await service.stopRecording()
-
-        #expect(result.rawText == "raw transcript")
-        #expect(result.text == "Apple Intelligence 仍然需要这层清理")
+        #expect(result.text == expected)
         #expect(result.wasRewritten)
     }
 
     @Test func retiredGroqRewriteProviderPreservesLocalTranscript() async throws {
-        let audioFileURL = makeAudioFileURL()
+        let audioFileURL = try TestSupport.makeAudioFile()
         defer { try? FileManager.default.removeItem(at: audioFileURL) }
 
         let direct = TestTranscriptionService(result: "groq transcript")
         let rewrite = RecordingRewriteService()
         await rewrite.setResult("groq rewrite")
-        let (store, _, _) = try makeSettingsStore(
+        let store = try makeSettingsStore(
             transcriptionProvider: .groq,
             rewriteProvider: .groq,
             rewriteEnabled: true,
@@ -899,10 +684,7 @@ struct ConfigurableSpeechServiceTests {
         )
 
         let service = makeDictationService(
-            settingsStore: store,
-            directTranscriptionService: direct,
-            rewriteService: rewrite
-        )
+            store, direct, rewrite, capture: TestAudioCaptureService(audioFileURL: audioFileURL), audience: { .ai })
 
         try await service.startRecording()
         let result = try await service.stopRecording()
@@ -914,13 +696,13 @@ struct ConfigurableSpeechServiceTests {
     }
 
     @Test func byokGroqToOpenAIUsesIntermediateTranscriptOnlyForRewrite() async throws {
-        let audioFileURL = makeAudioFileURL()
+        let audioFileURL = try TestSupport.makeAudioFile()
         defer { try? FileManager.default.removeItem(at: audioFileURL) }
 
         let direct = TestTranscriptionService(result: "mixed provider transcript")
         let rewrite = RecordingRewriteService()
         await rewrite.setResult("mixed provider rewrite")
-        let (store, _, _) = try makeSettingsStore(
+        let store = try makeSettingsStore(
             transcriptionProvider: .groq,
             rewriteProvider: .openAI,
             rewriteEnabled: true,
@@ -929,10 +711,7 @@ struct ConfigurableSpeechServiceTests {
         )
 
         let service = makeDictationService(
-            settingsStore: store,
-            directTranscriptionService: direct,
-            rewriteService: rewrite
-        )
+            store, direct, rewrite, capture: TestAudioCaptureService(audioFileURL: audioFileURL), audience: { .ai })
 
         try await service.startRecording()
         let result = try await service.stopRecording()
@@ -947,18 +726,15 @@ struct ConfigurableSpeechServiceTests {
     }
 
     @Test func stopRecordingKeepsRawASRSeparateFromRewrittenText() async throws {
-        let audioFileURL = makeAudioFileURL()
+        let audioFileURL = try TestSupport.makeAudioFile()
         defer { try? FileManager.default.removeItem(at: audioFileURL) }
 
         let direct = TestTranscriptionService(result: " um hello world ")
         let rewrite = RecordingRewriteService()
         await rewrite.setResult("Hello world.")
-        let (store, _, _) = try makeSettingsStore(rewriteEnabled: true)
+        let store = try makeSettingsStore(rewriteEnabled: true)
         let service = makeDictationService(
-            settingsStore: store,
-            directTranscriptionService: direct,
-            rewriteService: rewrite
-        )
+            store, direct, rewrite, capture: TestAudioCaptureService(audioFileURL: audioFileURL), audience: { .ai })
 
         try await service.startRecording()
         let result = try await service.stopRecording()
@@ -968,68 +744,41 @@ struct ConfigurableSpeechServiceTests {
         #expect(result.wasRewritten)
     }
 
-    @Test func stopRecordingDoesNotMarkRewriteWhenRewriteIsDisabled() async throws {
-        let audioFileURL = makeAudioFileURL()
+    @Test(arguments: [("raw asr text", "raw asr text"), ("hello.", "hello")])
+    func disabledRewriteUsesCleanedTranscript(raw: String, expected: String) async throws {
+        let audioFileURL = try TestSupport.makeAudioFile()
         defer { try? FileManager.default.removeItem(at: audioFileURL) }
 
-        let direct = TestTranscriptionService(result: "raw asr text")
+        let direct = TestTranscriptionService(result: raw)
         let rewrite = RecordingRewriteService()
         await rewrite.setResult("should not be used")
-        let (store, _, _) = try makeSettingsStore(rewriteEnabled: false)
+        let store = try makeSettingsStore(rewriteEnabled: false)
         let service = makeDictationService(
-            settingsStore: store,
-            directTranscriptionService: direct,
-            rewriteService: rewrite
-        )
+            store, direct, rewrite, capture: TestAudioCaptureService(audioFileURL: audioFileURL), audience: { .ai })
 
         try await service.startRecording()
         let result = try await service.stopRecording()
 
-        #expect(result.rawText == "raw asr text")
-        #expect(result.text == "raw asr text")
+        #expect(result.rawText == expected)
+        #expect(result.text == expected)
         #expect(!result.wasRewritten)
         #expect(await rewrite.recordedRequests().isEmpty)
     }
 
-    @Test func stopRecordingUsesCleanedTextAsRawWhenRewriteIsDisabled() async throws {
-        let audioFileURL = makeAudioFileURL()
-        defer { try? FileManager.default.removeItem(at: audioFileURL) }
-
-        let direct = TestTranscriptionService(result: "hello.")
-        let rewrite = RecordingRewriteService()
-        await rewrite.setResult("should not be used")
-        let (store, _, _) = try makeSettingsStore(rewriteEnabled: false)
-        let service = makeDictationService(
-            settingsStore: store,
-            directTranscriptionService: direct,
-            rewriteService: rewrite
-        )
-
-        try await service.startRecording()
-        let result = try await service.stopRecording()
-
-        #expect(result.rawText == "hello")
-        #expect(result.text == "hello")
-        #expect(!result.wasRewritten)
-    }
-
     @Test func stopRecordingUsesCleanedTextAsRawAfterRewriteFailure() async throws {
-        let audioFileURL = makeAudioFileURL()
+        let audioFileURL = try TestSupport.makeAudioFile()
         defer { try? FileManager.default.removeItem(at: audioFileURL) }
 
         let direct = TestTranscriptionService(result: "hello.")
         let rewrite = RecordingRewriteService()
         await rewrite.setError(TestError.expected)
-        let (store, _, _) = try makeSettingsStore(
+        let store = try makeSettingsStore(
             rewriteProvider: .appleIntelligence,
             rewriteEnabled: true,
             apiKey: nil
         )
         let service = makeDictationService(
-            settingsStore: store,
-            directTranscriptionService: direct,
-            rewriteService: rewrite
-        )
+            store, direct, rewrite, capture: TestAudioCaptureService(audioFileURL: audioFileURL), audience: { .ai })
 
         try await service.startRecording()
         let result = try await service.stopRecording()
@@ -1041,15 +790,15 @@ struct ConfigurableSpeechServiceTests {
     }
 
     @Test func stopRecordingUsesProcessedAudioURLForTranscription() async throws {
-        let sourceAudioURL = makeAudioFileURL()
-        let processedAudioURL = makeAudioFileURL()
+        let sourceAudioURL = try TestSupport.makeAudioFile()
+        let processedAudioURL = try TestSupport.makeAudioFile()
         defer { try? FileManager.default.removeItem(at: sourceAudioURL) }
         defer { try? FileManager.default.removeItem(at: processedAudioURL) }
 
         let direct = TestTranscriptionService(result: "processed transcript")
         let rewrite = RecordingRewriteService()
         await rewrite.setResult("processed transcript")
-        let (store, _, _) = try makeSettingsStore()
+        let store = try makeSettingsStore()
         store.saveTranscriptionEngine(.fluidAudio)
         let postProcessor = TestAudioPostProcessor(
             result: makeProcessedAudioResult(
@@ -1059,15 +808,7 @@ struct ConfigurableSpeechServiceTests {
         )
         let capture = TestAudioCaptureService(audioFileURL: sourceAudioURL)
 
-        let service = ConfigurableSpeechService(
-            settingsStore: store,
-            pipelineFactory: DictationPipelineFactory(
-                makeLocalTranscriptionService: { direct },
-                makeRewriteService: { _, _ in rewrite }
-            ),
-            audioPostProcessor: postProcessor,
-            captureService: capture
-        )
+        let service = makeDictationService(store, direct, rewrite, capture: capture, processor: postProcessor)
 
         try await service.startRecording()
         let transcript = try await service.stopRecording()
@@ -1083,134 +824,56 @@ struct ConfigurableSpeechServiceTests {
         #expect(await direct.callCount() == 1)
     }
 
-    @Test func processedTemporaryFilesAreRemovedAfterSuccessfulTranscription() async throws {
-        let sourceAudioURL = makeAudioFileURL()
-        let processedAudioURL = makeAudioFileURL()
-        defer { try? FileManager.default.removeItem(at: sourceAudioURL) }
+    enum ProcessingOutcome: CaseIterable { case success, transcriptionFailure, rewriteFailure }
 
-        let direct = TestTranscriptionService(result: "processed transcript")
-        let rewrite = RecordingRewriteService()
-        let (store, _, _) = try makeSettingsStore()
-        let postProcessor = TestAudioPostProcessor(
-            result: makeProcessedAudioResult(
-                processedURL: processedAudioURL,
-                sourceURL: sourceAudioURL
-            )
-        )
-        let capture = TestAudioCaptureService(audioFileURL: sourceAudioURL)
-
-        let service = ConfigurableSpeechService(
-            settingsStore: store,
-            pipelineFactory: DictationPipelineFactory(
-                makeLocalTranscriptionService: { direct },
-                makeRewriteService: { _, _ in rewrite }
-            ),
-            audioPostProcessor: postProcessor,
-            captureService: capture
-        )
-
-        try await service.startRecording()
-        _ = try await service.stopRecording()
-
-        #expect(!FileManager.default.fileExists(atPath: processedAudioURL.path))
-    }
-
-    @Test func processedTemporaryFilesAreRemovedAfterTranscriptionFailure() async throws {
-        let sourceAudioURL = makeAudioFileURL()
-        let processedAudioURL = makeAudioFileURL()
-        defer { try? FileManager.default.removeItem(at: sourceAudioURL) }
-
-        let direct = TestTranscriptionService(outcome: .failure(TestError.expected))
-        let rewrite = RecordingRewriteService()
-        let (store, _, _) = try makeSettingsStore()
-        let postProcessor = TestAudioPostProcessor(
-            result: makeProcessedAudioResult(
-                processedURL: processedAudioURL,
-                sourceURL: sourceAudioURL
-            )
-        )
-        let capture = TestAudioCaptureService(audioFileURL: sourceAudioURL)
-
-        let service = ConfigurableSpeechService(
-            settingsStore: store,
-            pipelineFactory: DictationPipelineFactory(
-                makeLocalTranscriptionService: { direct },
-                makeRewriteService: { _, _ in rewrite }
-            ),
-            audioPostProcessor: postProcessor,
-            captureService: capture
-        )
-
-        try await service.startRecording()
-
-        await #expect(throws: TestError.expected) {
-            try await service.stopRecording()
+    @Test(arguments: ProcessingOutcome.allCases, [StoredTranscriptionEngine.funASRNano, .fluidAudio])
+    func temporaryFilesAreRemoved(outcome: ProcessingOutcome, engine: StoredTranscriptionEngine) async throws {
+        let source = try TestSupport.makeAudioFile()
+        // Nano transcribes the original recording. FluidAudio owns a second processed file.
+        let processed = engine == .funASRNano ? source : try TestSupport.makeAudioFile()
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: processed)
         }
-
-        #expect(!FileManager.default.fileExists(atPath: processedAudioURL.path))
-        #expect(await direct.callCount() == 1)
-        #expect(await rewrite.recordedRequests().isEmpty)
-    }
-
-    @Test func processedTemporaryFilesAreRemovedAfterRewriteFailure() async throws {
-        let sourceAudioURL = makeAudioFileURL()
-        let processedAudioURL = makeAudioFileURL()
-        defer { try? FileManager.default.removeItem(at: sourceAudioURL) }
-
         let direct = TestTranscriptionService(result: "processed transcript")
+        if outcome == .transcriptionFailure { await direct.setOutcome(.failure(TestError.expected)) }
         let rewrite = RecordingRewriteService()
-        await rewrite.setError(TestError.expected)
-        let (store, _, _) = try makeSettingsStore(rewriteEnabled: true)
-        let postProcessor = TestAudioPostProcessor(
-            result: makeProcessedAudioResult(
-                processedURL: processedAudioURL,
-                sourceURL: sourceAudioURL
-            )
-        )
-        let capture = TestAudioCaptureService(audioFileURL: sourceAudioURL)
-
-        let service = ConfigurableSpeechService(
-            settingsStore: store,
-            pipelineFactory: DictationPipelineFactory(
-                makeLocalTranscriptionService: { direct },
-                makeRewriteService: { _, _ in rewrite }
-            ),
-            audioPostProcessor: postProcessor,
-            captureService: capture
-        )
-
+        if outcome == .rewriteFailure { await rewrite.setError(TestError.expected) }
+        let store = try makeSettingsStore(rewriteEnabled: outcome == .rewriteFailure)
+        store.saveTranscriptionEngine(engine)
+        let processor = TestAudioPostProcessor(
+            result: makeProcessedAudioResult(processedURL: processed, sourceURL: source))
+        let service = makeDictationService(
+            store, direct, rewrite, capture: TestAudioCaptureService(audioFileURL: source), processor: processor)
         try await service.startRecording()
-
-        let result = try await service.stopRecording()
-
-        #expect(result.rawText == "processed transcript")
-        #expect(result.text == "processed transcript")
-        #expect(!result.wasRewritten)
-        #expect(!FileManager.default.fileExists(atPath: processedAudioURL.path))
+        if outcome == .transcriptionFailure {
+            await #expect(throws: TestError.expected) { try await service.stopRecording() }
+        } else {
+            let result = try await service.stopRecording()
+            #expect(result.rawText == "processed transcript")
+            #expect(result.text == "processed transcript")
+            #expect(!result.wasRewritten)
+        }
+        #expect(await direct.lastInvocation()?.fileURL == processed)
+        #expect(!FileManager.default.fileExists(atPath: processed.path))
+        #expect(!FileManager.default.fileExists(atPath: source.path))
         #expect(await direct.callCount() == 1)
-        #expect(await rewrite.recordedRequests().count == 1)
+        #expect(await rewrite.recordedRequests().count == (outcome == .rewriteFailure ? 1 : 0))
     }
 
     @Test func primaryChineseLanguageIsForwardedToLocalTranscriptionAndRewrite() async throws {
-        let audioFileURL = makeAudioFileURL()
+        let audioFileURL = try TestSupport.makeAudioFile()
         defer { try? FileManager.default.removeItem(at: audioFileURL) }
 
         let direct = TestTranscriptionService(result: "Today we are reviewing this PR")
         let rewrite = RecordingRewriteService()
-        let (store, _, _) = try makeSettingsStore(
+        let store = try makeSettingsStore(
             rewriteEnabled: true,
             transcriptionPrimaryLanguage: "zh"
         )
         let capture = TestAudioCaptureService(audioFileURL: audioFileURL)
 
-        let service = ConfigurableSpeechService(
-            settingsStore: store,
-            pipelineFactory: DictationPipelineFactory(
-                makeLocalTranscriptionService: { direct },
-                makeRewriteService: { _, _ in rewrite }
-            ),
-            captureService: capture
-        )
+        let service = makeDictationService(store, direct, rewrite, capture: capture)
 
         try await service.startRecording()
         _ = try await service.stopRecording()
@@ -1223,19 +886,12 @@ struct ConfigurableSpeechServiceTests {
     }
 
     @Test func emptyTranscriptThrowsEmptyTranscription() async throws {
-        let audioFileURL = makeAudioFileURL()
+        let audioFileURL = try TestSupport.makeAudioFile()
         let direct = TestTranscriptionService(result: "")
         let rewrite = RecordingRewriteService()
-        let (store, _, _) = try makeSettingsStore()
+        let store = try makeSettingsStore()
         let capture = TestAudioCaptureService(audioFileURL: audioFileURL)
-        let service = ConfigurableSpeechService(
-            settingsStore: store,
-            pipelineFactory: DictationPipelineFactory(
-                makeLocalTranscriptionService: { direct },
-                makeRewriteService: { _, _ in rewrite }
-            ),
-            captureService: capture
-        )
+        let service = makeDictationService(store, direct, rewrite, capture: capture)
 
         try await service.startRecording()
         defer { try? FileManager.default.removeItem(at: audioFileURL) }
@@ -1246,22 +902,15 @@ struct ConfigurableSpeechServiceTests {
     }
 
     @Test func silentAudioIsDiscardedBeforeTranscription() async throws {
-        let audioFileURL = try Self.makeSilentAudioFileURL()
+        let audioFileURL = try TestSupport.makePCMFileURL(samples: Array(repeating: 0, count: 16_000))
         defer { try? FileManager.default.removeItem(at: audioFileURL) }
 
         let direct = TestTranscriptionService(result: "should not be used")
         let rewrite = RecordingRewriteService()
-        let (store, _, _) = try makeSettingsStore()
+        let store = try makeSettingsStore()
         store.saveTranscriptionEngine(.fluidAudio)
         let capture = TestAudioCaptureService(audioFileURL: audioFileURL, audioDurationSeconds: 1)
-        let service = ConfigurableSpeechService(
-            settingsStore: store,
-            pipelineFactory: DictationPipelineFactory(
-                makeLocalTranscriptionService: { direct },
-                makeRewriteService: { _, _ in rewrite }
-            ),
-            captureService: capture
-        )
+        let service = makeDictationService(store, direct, rewrite, capture: capture)
 
         try await service.startRecording()
         await #expect(throws: SpeechServiceError.emptyTranscription) {
@@ -1272,22 +921,15 @@ struct ConfigurableSpeechServiceTests {
         #expect(await rewrite.recordedRequests().isEmpty)
     }
 
-    @Test func rewriteFailureThrows() async throws {
-        let audioFileURL = makeAudioFileURL()
+    @Test func rewriteFailureReturnsSource() async throws {
+        let audioFileURL = try TestSupport.makeAudioFile()
         let direct = TestTranscriptionService(result: "source")
         let rewrite = RecordingRewriteService()
         await rewrite.setError(TestError.expected)
-        let (store, _, _) = try makeSettingsStore(rewriteEnabled: true)
+        let store = try makeSettingsStore(rewriteEnabled: true)
         let capture = TestAudioCaptureService(audioFileURL: audioFileURL)
 
-        let service = ConfigurableSpeechService(
-            settingsStore: store,
-            pipelineFactory: DictationPipelineFactory(
-                makeLocalTranscriptionService: { direct },
-                makeRewriteService: { _, _ in rewrite }
-            ),
-            captureService: capture
-        )
+        let service = makeDictationService(store, direct, rewrite, capture: capture)
 
         try await service.startRecording()
         defer { try? FileManager.default.removeItem(at: audioFileURL) }
@@ -1299,20 +941,15 @@ struct ConfigurableSpeechServiceTests {
         #expect(await rewrite.recordedRequests().count == 1)
     }
 
-    @Test func transcriptionFailurePropagatesAndCannotRetryLocally() async throws {
-        let audioFileURL = makeAudioFileURL()
+    @Test(arguments: [false, true])
+    func transcriptionFailurePropagatesWithoutRetryOrRewrite(rewriteEnabled: Bool) async throws {
+        let audioFileURL = try TestSupport.makeAudioFile()
         let direct = TestTranscriptionService(outcome: .failure(TestError.expected))
         let rewrite = RecordingRewriteService()
-        let (store, _, _) = try makeSettingsStore()
+        let store = try makeSettingsStore(rewriteEnabled: rewriteEnabled)
         let capture = TestAudioCaptureService(audioFileURL: audioFileURL)
-        let service = ConfigurableSpeechService(
-            settingsStore: store,
-            pipelineFactory: DictationPipelineFactory(
-                makeLocalTranscriptionService: { direct },
-                makeRewriteService: { _, _ in rewrite }
-            ),
-            captureService: capture
-        )
+        let service = makeDictationService(
+            store, direct, rewrite, capture: capture, audience: rewriteEnabled ? { @Sendable in .ai } : nil)
 
         try await service.startRecording()
         defer { try? FileManager.default.removeItem(at: audioFileURL) }
@@ -1322,31 +959,6 @@ struct ConfigurableSpeechServiceTests {
         }
 
         #expect(await direct.callCount() == 1)
-        #expect(await rewrite.recordedRequests().isEmpty)
-    }
-
-    @Test func transcriptionFailurePreventsRewriteStepFromStarting() async throws {
-        let audioFileURL = makeAudioFileURL()
-        defer { try? FileManager.default.removeItem(at: audioFileURL) }
-
-        let direct = TestTranscriptionService(outcome: .failure(TestError.expected))
-        let rewrite = RecordingRewriteService()
-        let (store, _, _) = try makeSettingsStore(
-            rewriteEnabled: true
-        )
-
-        let service = makeDictationService(
-            settingsStore: store,
-            directTranscriptionService: direct,
-            rewriteService: rewrite
-        )
-
-        try await service.startRecording()
-
-        await #expect(throws: TestError.expected) {
-            try await service.stopRecording()
-        }
-
         #expect(await rewrite.recordedRequests().isEmpty)
     }
 
@@ -1433,23 +1045,13 @@ struct ConfigurableSpeechServiceTests {
     }
 
     @Test func stopRecordingQueuesNoHotwordPassThenDeletesAudio() async throws {
-        let audioFileURL = makeAudioFileURL()
+        let audioFileURL = try TestSupport.makeAudioFile()
         let recorder = NoHotwordTranscriptRecorder()
         let direct = TestTranscriptionService(result: "with hotwords")
         await direct.setNilPromptOutcome(.success("without hotwords"))
-        let (store, _, _) = try makeSettingsStore(preferredSpellings: ["OpenAI", "Groq"])
-        let service = ConfigurableSpeechService(
-            settingsStore: store,
-            pipelineFactory: DictationPipelineFactory(
-                makeLocalTranscriptionService: { direct },
-                makeRewriteService: { _, _ in RecordingRewriteService() },
-                recordsNoHotwordTranscript: true
-            ),
-            captureService: TestAudioCaptureService(audioFileURL: audioFileURL),
-            recordNoHotwordTranscript: { text in
-                await recorder.record(text)
-            }
-        )
+        let store = try makeSettingsStore(preferredSpellings: ["OpenAI", "Groq"])
+        let service = makeDictationService(
+            store, direct, capture: TestAudioCaptureService(audioFileURL: audioFileURL), recorder: recorder)
 
         try await service.startRecording()
         let result = try await service.stopRecording()
@@ -1470,24 +1072,14 @@ struct ConfigurableSpeechServiceTests {
     }
 
     @Test func noHotwordPassFailureDoesNotSurfaceToTheUser() async throws {
-        let audioFileURL = makeAudioFileURL()
+        let audioFileURL = try TestSupport.makeAudioFile()
         defer { try? FileManager.default.removeItem(at: audioFileURL) }
         let recorder = NoHotwordTranscriptRecorder()
         let direct = TestTranscriptionService(result: "with hotwords")
         await direct.setNilPromptOutcome(.failure(TestError.expected))
-        let (store, _, _) = try makeSettingsStore(preferredSpellings: ["Stet"])
-        let service = ConfigurableSpeechService(
-            settingsStore: store,
-            pipelineFactory: DictationPipelineFactory(
-                makeLocalTranscriptionService: { direct },
-                makeRewriteService: { _, _ in RecordingRewriteService() },
-                recordsNoHotwordTranscript: true
-            ),
-            captureService: TestAudioCaptureService(audioFileURL: audioFileURL),
-            recordNoHotwordTranscript: { text in
-                await recorder.record(text)
-            }
-        )
+        let store = try makeSettingsStore(preferredSpellings: ["Stet"])
+        let service = makeDictationService(
+            store, direct, capture: TestAudioCaptureService(audioFileURL: audioFileURL), recorder: recorder)
 
         try await service.startRecording()
         let result = try await service.stopRecording()
@@ -1502,26 +1094,16 @@ struct ConfigurableSpeechServiceTests {
     }
 
     @Test func startRecordingCancelsInFlightNoHotwordPass() async throws {
-        let audioFileURL = makeAudioFileURL()
+        let audioFileURL = try TestSupport.makeAudioFile()
         defer { try? FileManager.default.removeItem(at: audioFileURL) }
         let recorder = NoHotwordTranscriptRecorder()
         let nilPromptGate = TestSuspensionGate()
         let direct = TestTranscriptionService(result: "with hotwords")
         await direct.setNilPromptOutcome(.success("without hotwords"))
         await direct.setNilPromptGate(nilPromptGate)
-        let (store, _, _) = try makeSettingsStore(preferredSpellings: ["Stet"])
-        let service = ConfigurableSpeechService(
-            settingsStore: store,
-            pipelineFactory: DictationPipelineFactory(
-                makeLocalTranscriptionService: { direct },
-                makeRewriteService: { _, _ in RecordingRewriteService() },
-                recordsNoHotwordTranscript: true
-            ),
-            captureService: TestAudioCaptureService(audioFileURL: audioFileURL),
-            recordNoHotwordTranscript: { text in
-                await recorder.record(text)
-            }
-        )
+        let store = try makeSettingsStore(preferredSpellings: ["Stet"])
+        let service = makeDictationService(
+            store, direct, capture: TestAudioCaptureService(audioFileURL: audioFileURL), recorder: recorder)
 
         try await service.startRecording()
         _ = try await service.stopRecording()
@@ -1540,47 +1122,14 @@ struct ConfigurableSpeechServiceTests {
 }
 
 extension ConfigurableSpeechServiceTests {
-    private static func makeSilentAudioFileURL() throws -> URL {
-        let fileURL = TestSupport.temporaryFileURL(ext: "wav")
-        let outputFormat = try #require(
-            AVAudioFormat(
-                commonFormat: .pcmFormatInt16,
-                sampleRate: TranscriptionUploadAudioFormat.macSampleRate,
-                channels: TranscriptionUploadAudioFormat.macChannelCount,
-                interleaved: false
-            )
-        )
-        let audioFile = try AVAudioFile(
-            forWriting: fileURL,
-            settings: outputFormat.settings,
-            commonFormat: outputFormat.commonFormat,
-            interleaved: outputFormat.isInterleaved
-        )
-        let frameCount = 16_000
-        let buffer = try #require(
-            AVAudioPCMBuffer(
-                pcmFormat: outputFormat,
-                frameCapacity: AVAudioFrameCount(frameCount)
-            )
-        )
-        buffer.frameLength = AVAudioFrameCount(frameCount)
-        let channelData = try #require(buffer.int16ChannelData)
-
-        for index in 0..<frameCount {
-            channelData[0][index] = 0
-        }
-
-        try audioFile.write(from: buffer)
-        return fileURL
-    }
 
     @Test func warmContextSkipsPrewarmDelayAndMemoryPressureEvictsIdleModels() async throws {
-        let (store, _, _) = try makeSettingsStore(
+        let store = try makeSettingsStore(
             transcriptionProvider: .openAI,
             rewriteEnabled: false
         )
         store.saveTranscriptionEngine(.fluidAudio)
-        let audioURL = makeAudioFileURL()
+        let audioURL = try TestSupport.makeAudioFile()
         defer { try? FileManager.default.removeItem(at: audioURL) }
         let postProcessor = TestAudioPostProcessor(
             result: .passthrough(url: audioURL, duration: 1.0)
@@ -1691,9 +1240,9 @@ private actor TestAudioPostProcessor: AudioPostProcessing {
     }
 }
 
-private actor TestAudioCaptureService: AudioCaptureService, AudioLevelSource {
+private actor TestAudioCaptureService: AudioCaptureService, TestAudioLevelSource {
     private let audioFileURL: URL
-    private let audioLevelBridge = LatestValueBroadcast<Double>()
+    let audioLevelBridge = LatestValueBroadcast<Double>()
     private var startCount = 0
     private var activationCount = 0
     private var stopCount = 0
@@ -1743,10 +1292,6 @@ private actor TestAudioCaptureService: AudioCaptureService, AudioLevelSource {
         (startCount, activationCount, stopCount, cancelCount)
     }
 
-    func makeAudioLevelStream() async -> AsyncStream<Double> {
-        audioLevelBridge.makeStream()
-    }
-
     func emitAudioLevel(_ level: Double) {
         audioLevelBridge.emit(level)
     }
@@ -1784,82 +1329,5 @@ private actor NoHotwordTranscriptRecorder {
 
     func texts() -> [String] {
         recordedTexts
-    }
-}
-
-private actor TestTranscriptionService: AudioFileTranscriptionService {
-    enum Outcome: Sendable {
-        case success(String)
-        case failure(any Error & Sendable)
-    }
-
-    private(set) var outcome: Outcome
-    private var gate: TestSuspensionGate?
-    private var nilPromptGate: TestSuspensionGate?
-    private var nilPromptOutcome: Outcome?
-
-    func setGate(_ gate: TestSuspensionGate) { self.gate = gate }
-    func setNilPromptGate(_ gate: TestSuspensionGate) { nilPromptGate = gate }
-    func setNilPromptOutcome(_ outcome: Outcome) { nilPromptOutcome = outcome }
-    private var callCountValue = 0
-    private var lastInvocationValue: (fileURL: URL, languageCode: String?, prompt: String?, duration: TimeInterval?)?
-    private var promptsValue: [String?] = []
-
-    init(result: String) {
-        self.outcome = .success(result)
-    }
-
-    init(outcome: Outcome) {
-        self.outcome = outcome
-    }
-
-    func setOutcome(_ outcome: Outcome) {
-        self.outcome = outcome
-    }
-
-    func transcribe(
-        audioFileAt fileURL: URL,
-        languageCode: String?,
-        prompt: String?,
-        audioDurationSeconds: TimeInterval?
-    ) async throws -> TranscriptionResult {
-        callCountValue += 1
-        lastInvocationValue = (
-            fileURL: fileURL, languageCode: languageCode, prompt: prompt, duration: audioDurationSeconds
-        )
-        promptsValue.append(prompt)
-        #expect(!fileURL.path.isEmpty)
-        if prompt == nil {
-            await nilPromptGate?.wait()
-            try Task.checkCancellation()
-            if let nilPromptOutcome {
-                switch nilPromptOutcome {
-                case .success(let value):
-                    return TranscriptionResult(text: value, languageCode: languageCode)
-                case .failure(let error):
-                    throw error
-                }
-            }
-        }
-        await gate?.wait()
-
-        switch outcome {
-        case .success(let value):
-            return TranscriptionResult(text: value, languageCode: languageCode)
-        case .failure(let error):
-            throw error
-        }
-    }
-
-    func callCount() -> Int {
-        callCountValue
-    }
-
-    func prompts() -> [String?] {
-        promptsValue
-    }
-
-    func lastInvocation() -> (fileURL: URL, languageCode: String?, prompt: String?, duration: TimeInterval?)? {
-        lastInvocationValue
     }
 }

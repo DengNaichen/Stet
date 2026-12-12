@@ -46,13 +46,13 @@
 
                     notepadCard
 
-                    if let firstSuccessPreviewText = viewModel.firstSuccessPreviewText {
+                    if let firstSuccessPreviewText = viewModel.coordinator.firstSuccessPreviewText {
                         LinearInlineBanner(
                             systemImage: "checkmark.circle.fill",
                             tint: MacUI.Foreground.success,
                             message: "It worked: \(firstSuccessPreviewText)"
                         )
-                    } else if let firstSuccessFailureMessage = viewModel.firstSuccessFailureMessage {
+                    } else if let firstSuccessFailureMessage = viewModel.coordinator.firstSuccessFailureMessage {
                         LinearInlineBanner(
                             systemImage: "exclamationmark.circle.fill",
                             tint: MacUI.Foreground.error,
@@ -66,10 +66,12 @@
 
                 OnboardingFooterBar {
                     OnboardingBackButton {
-                        viewModel.retreatOnboarding()
+                        viewModel.coordinator.retreatOnboarding()
                     }
                 } trailing: {
-                    if viewModel.canSkipFirstSuccessOnboarding && !viewModel.canContinueFirstSuccessOnboarding {
+                    if viewModel.coordinator.canSkipFirstSuccessOnboarding
+                        && !viewModel.coordinator.canContinueFirstSuccessOnboarding
+                    {
                         OnboardingSecondaryButton("Skip for now") {
                             viewModel.continueOnboarding()
                         }
@@ -77,8 +79,8 @@
 
                     OnboardingPrimaryButton(
                         "Continue",
-                        isEnabled: viewModel.canContinueFirstSuccessOnboarding
-                            || viewModel.canSkipFirstSuccessOnboarding
+                        isEnabled: viewModel.coordinator.canContinueFirstSuccessOnboarding
+                            || viewModel.coordinator.canSkipFirstSuccessOnboarding
                     ) {
                         viewModel.continueOnboarding()
                     }
@@ -86,14 +88,14 @@
             }
             .onAppear {
                 currentShortcut = KeyboardShortcuts.getShortcut(for: HotkeyBinding.dictation.name)
-                if draftText.isEmpty, let preview = viewModel.firstSuccessPreviewText {
+                if draftText.isEmpty, let preview = viewModel.coordinator.firstSuccessPreviewText {
                     draftText = preview
                 }
                 DispatchQueue.main.async {
                     isDraftFocused = true
                 }
             }
-            .onChange(of: viewModel.firstSuccessPreviewText) { _, newValue in
+            .onChange(of: viewModel.coordinator.firstSuccessPreviewText) { _, newValue in
                 if let newValue, !newValue.isEmpty, draftText.isEmpty {
                     draftText = newValue
                 }

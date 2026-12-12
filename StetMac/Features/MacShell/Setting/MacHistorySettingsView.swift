@@ -205,14 +205,7 @@
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: MacUI.LinearMetrics.cardCornerRadius, style: .continuous)
-                    .fill(MacUI.LinearSurfaces.card)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: MacUI.LinearMetrics.cardCornerRadius, style: .continuous)
-                    .strokeBorder(MacUI.LinearSurfaces.hairline, lineWidth: 1)
-            )
+            .linearCard()
         }
 
         private func textStageRow(text: String, isRefined: Bool = false) -> some View {

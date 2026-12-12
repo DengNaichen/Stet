@@ -19,6 +19,8 @@ final class MicrophoneTestViewModel: ObservableObject {
 
     // MARK: - Initialization
 
+    convenience init() { self.init(microphoneTestService: DefaultMicrophoneTestService.shared) }
+
     init(microphoneTestService: MicrophoneTestService) {
         self.microphoneTestService = microphoneTestService
     }
