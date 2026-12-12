@@ -10,13 +10,13 @@
     struct MCPQueryConcurrencyTests {
         @Test func meetingQueriesLeaveTheMainActorEvenWhenCalledFromUI() async {
             let tools = MCPRecordingTools(catalog: ThreadCheckingCatalog())
-            let result = await tools.call(.init(name: MCPRecordingTools.listMeetingsToolName))
+            let result = await tools.definitions[0].call()
             #expect(result.isError != true)
         }
 
         @Test func calendarQueriesUseTheAsyncReadBoundary() async {
-            let tools = MCPCalendarTools(readClient: QueryOnlyCalendarClient())
-            let result = await tools.call(.init(name: MCPCalendarTools.listCalendarsToolName))
+            let tools = MCPCalendarTools.definitions(read: QueryOnlyCalendarClient(), write: nil)
+            let result = await tools[0].call()
             #expect(result.isError != true)
         }
     }

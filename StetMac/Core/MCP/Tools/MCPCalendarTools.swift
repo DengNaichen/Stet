@@ -2,88 +2,110 @@ import Foundation
 import MCP
 
 nonisolated struct MCPCalendarTools: Sendable {
-    nonisolated static let listCalendarsToolName = "calendar_calendars_list"
-    nonisolated static let fetchEventsToolName = "calendar_events_fetch"
-    nonisolated static let getEventToolName = "calendar_events_get"
-    nonisolated static let freeBusyToolName = "calendar_free_busy"
-    nonisolated static let createEventToolName = "calendar_events_create"
-    nonisolated static let updateEventToolName = "calendar_events_update"
-    nonisolated static let deleteEventToolName = "calendar_events_delete"
-    nonisolated static let readNames: Set<String> = [
-        listCalendarsToolName, fetchEventsToolName, getEventToolName, freeBusyToolName,
-    ]
-    nonisolated static let writeNames: Set<String> = [createEventToolName, updateEventToolName, deleteEventToolName]
-
     let readClient: any CalendarReadClient
     let writeClient: (any CalendarWriteClient)?
 
-    nonisolated init(
-        readClient: any CalendarReadClient,
-        writeClient: (any CalendarWriteClient)? = nil
-    ) {
-        self.readClient = readClient
-        self.writeClient = writeClient
+    static func definitions(read: (any CalendarReadClient)?, write: (any CalendarWriteClient)?) -> [MCPToolDefinition] {
+        let reader = (read ?? write).map { Self(readClient: $0, writeClient: write) }
+        let writer = write == nil ? nil : reader
+        let readError = "Calendar access is unavailable."
+        let writeError = reader == nil ? readError : "Calendar modifications are unavailable."
+        return [
+            .init(
+                "calendar_calendars_list", "List calendars",
+                "Lists calendars with opaque IDs and editability metadata.",
+                input: .object(), output: .list("calendars", of: .anyObject), unavailable: readError,
+                handler: reader?.listCalendars),
+            .init(
+                "calendar_events_fetch", "Fetch calendar events",
+                "Fetches calendar events with date range, calendar, and event filters.",
+                input: querySchema(freeBusy: false), output: .list("events", of: eventSchema),
+                unavailable: readError, handler: reader?.fetchEvents),
+            .init(
+                "calendar_events_get", "Get calendar event",
+                "Gets one event by opaque ID and optional recurring occurrence.",
+                input: .object(identityProperties, required: ["id"]), output: eventSchema, unavailable: readError,
+                handler: reader?.getEvent),
+            .init(
+                "calendar_free_busy", "Get calendar free/busy", "Returns merged busy windows for a date range.",
+                input: querySchema(freeBusy: true), output: freeBusyOutputSchema, unavailable: readError,
+                handler: reader?.freeBusy),
+            .init(
+                "calendar_events_create", "Create calendar event", "Creates a calendar event.",
+                input: mutationSchema(update: false), output: eventSchema, effect: .create,
+                unavailable: writeError, handler: writer?.createEvent),
+            .init(
+                "calendar_events_update", "Update calendar event",
+                "Updates one event or this and future recurring occurrences. Null clears location, URL, or notes.",
+                input: mutationSchema(update: true), output: eventSchema, effect: .update,
+                unavailable: writeError, handler: writer?.updateEvent),
+            .init(
+                "calendar_events_delete", "Delete calendar event",
+                "Deletes one event or this and future recurring occurrences.",
+                input: deleteSchema, output: deletion, effect: .delete, unavailable: writeError,
+                handler: writer?.deleteEvent),
+        ]
     }
 
-    var tools: [Tool] {
-        Self.readTools + (writeClient == nil ? [] : Self.writeTools)
+    private struct Empty: Decodable {}
+    private struct Query: Decodable {
+        let from, to, query, status, availability: PatchField<String>
+        let calendar_ids, list_names: PatchField<[PatchField<String>]>
+        let include_all_day, include_tentative, has_alarms, is_recurring: PatchField<Bool>
     }
 
-    @concurrent
-    func call(_ parameters: CallTool.Parameters) async -> CallTool.Result {
-        do {
-            try Task.checkCancellation()
-            switch parameters.name {
-            case Self.listCalendarsToolName: return try await listCalendars()
-            case Self.fetchEventsToolName: return try await fetchEvents(parameters.arguments)
-            case Self.getEventToolName: return try await getEvent(parameters.arguments)
-            case Self.freeBusyToolName: return try await freeBusy(parameters.arguments)
-            case Self.createEventToolName: return try await createEvent(parameters.arguments)
-            case Self.updateEventToolName: return try await updateEvent(parameters.arguments)
-            case Self.deleteEventToolName: return try await deleteEvent(parameters.arguments)
-            default: return MCPToolSupport.error("Unknown tool: \(parameters.name)")
-            }
-        } catch {
-            return MCPToolSupport.error(error.localizedDescription)
-        }
-    }
-
-    private func listCalendars() async throws -> CallTool.Result {
+    private func listCalendars(_: Empty) async throws -> (String, [String: [CalendarOutput]]) {
         let calendars = try await readClient.queryCalendars().map(CalendarOutput.init)
-        return try MCPToolSupport.result(text: "Found \(calendars.count) calendars.", output: ["calendars": calendars])
+        return ("Found \(calendars.count) calendars.", ["calendars": calendars])
     }
 
-    private func fetchEvents(_ arguments: [String: Value]?) async throws -> CallTool.Result {
-        let values = arguments ?? [:]
-        let query = try await eventQuery(values)
-        let includeAllDay = try MCPToolSupport.bool("include_all_day", in: values, default: true)
-        let status = try enumValue(CalendarEventStatus.self, key: "status", in: values)
-        let availability = try enumValue(CalendarEventAvailability.self, key: "availability", in: values)
-        let hasAlarms = try optionalBool("has_alarms", in: values)
-        let recurring = try optionalBool("is_recurring", in: values)
-        let search = values["query"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func eventQuery(_ input: Query) async throws -> CalendarEventQuery {
+        let start = try input.from.date("from")
+        let end = try input.to.date("to")
+        let dayOnly = input.to.value?.count == 10
+        let from = start ?? (dayOnly ? end : nil) ?? Date()
+        let days = input.from.value?.count == 10 ? 1 : 7
+        let to =
+            if dayOnly, let end {
+                Calendar.current.date(byAdding: .day, value: 1, to: end)!
+            } else {
+                end ?? Calendar.current.date(byAdding: .day, value: days, to: from)!
+            }
+        var ids = try input.calendar_ids.elements("calendar_ids", "strings")
+        let names = try input.list_names.elements("list_names", "strings")
+        let calendars = try await readClient.queryCalendars()
+        ids += try names.map { try calendarID(named: $0, in: calendars) }
+        return CalendarEventQuery(startAt: from, endAt: to, calendarIDs: Set(ids.isEmpty ? calendars.map(\.id) : ids))
+    }
+
+    private func fetchEvents(_ input: Query) async throws -> (String, [String: [EventOutput]]) {
+        let query = try await eventQuery(input)
+        let includeAllDay = try input.include_all_day.bool("include_all_day") ?? true
+        let status: CalendarEventStatus? = try input.status.choice("status")
+        let availability: CalendarEventAvailability? = try input.availability.choice("availability")
+        let hasAlarms = try input.has_alarms.bool("has_alarms")
+        let recurring = try input.is_recurring.bool("is_recurring")
+        let search = input.query.value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let events = try await readClient.queryEvents(matching: query).filter { event in
             (includeAllDay || !event.isAllDay)
                 && (status == nil || event.status == status)
                 && (availability == nil || event.availability == availability)
                 && (hasAlarms == nil || event.hasAlarms == hasAlarms)
                 && (recurring == nil || event.isRecurring == recurring)
-                && (search?.isEmpty != false || matches(event, search: search!))
+                && (search.isEmpty || matches(event, search: search))
         }
-        let output = ["events": events.map(EventOutput.init)]
-        return try MCPToolSupport.result(text: "Found \(events.count) calendar events.", output: output)
+        return ("Found \(events.count) calendar events.", ["events": events.map(EventOutput.init)])
     }
 
-    private func getEvent(_ arguments: [String: Value]?) async throws -> CallTool.Result {
-        let event = try await readClient.queryEvent(identity(arguments ?? [:]))
-        return try MCPToolSupport.result(text: event.title ?? "Untitled event", output: EventOutput(event))
+    private func getEvent(_ input: Identity) async throws -> (String, EventOutput) {
+        let event = try await readClient.queryEvent(input.identity())
+        return (event.title ?? "Untitled event", EventOutput(event))
     }
 
-    private func freeBusy(_ arguments: [String: Value]?) async throws -> CallTool.Result {
-        let values = arguments ?? [:]
-        let includeAllDay = try MCPToolSupport.bool("include_all_day", in: values, default: true)
-        let includeTentative = try MCPToolSupport.bool("include_tentative", in: values, default: true)
-        let query = try await eventQuery(values)
+    private func freeBusy(_ input: Query) async throws -> (String, FreeBusyOutput) {
+        let includeAllDay = try input.include_all_day.bool("include_all_day") ?? true
+        let includeTentative = try input.include_tentative.bool("include_tentative") ?? true
+        let query = try await eventQuery(input)
         guard query.endAt.timeIntervalSince(query.startAt) <= 31 * 86_400 else {
             throw MCPToolInputError.invalid("Free/busy ranges cannot exceed 31 days.")
         }
@@ -106,305 +128,210 @@ nonisolated struct MCPCalendarTools: Sendable {
         let output = FreeBusyOutput(
             from: query.startAt, to: query.endAt,
             busy: busy, free: free, conflicts: conflicts)
-        return try MCPToolSupport.result(text: "Found \(windows.count) busy windows.", output: output)
+        return ("Found \(windows.count) busy windows.", output)
+    }
+
+    private struct Identity: Decodable {
+        let id, occurrence_start, original_start_at, span: PatchField<String>
+        let confirm: PatchField<Bool>
+
+        func identity() throws -> CalendarEventIdentity {
+            let encoded = try id.required("id")
+            guard let data = Data(base64Encoded: encoded),
+                let base = try? JSONDecoder().decode(EventIdentityWire.self, from: data)
+            else { throw MCPToolInputError.invalid("id is not a valid calendar event ID.") }
+            let start = try occurrence_start.date("occurrence_start")
+            let original = try original_start_at.date("original_start_at")
+            let occurrence: CalendarOccurrenceIdentity?
+            switch (start, original) {
+            case (let start?, let original?):
+                occurrence = .init(occurrenceStart: start, originalStart: original, isDetached: base.isDetached)
+            case (nil, nil): occurrence = nil
+            default:
+                throw MCPToolInputError.invalid("occurrence_start and original_start_at must be provided together.")
+            }
+            return CalendarEventIdentity(
+                eventID: base.eventID, calendarID: base.calendarID, sourceID: base.sourceID, occurrence: occurrence)
+        }
+
+        @MainActor
+        func mutation(_ client: any CalendarWriteClient) throws -> (
+            CalendarEventIdentity, CalendarEvent, CalendarEventMutationSpan
+        ) {
+            let identity = try identity()
+            let existing = try client.event(identity)
+            let mutationSpan: CalendarEventMutationSpan
+            switch span.value ?? "this_event" {
+            case "this_event": mutationSpan = .thisEvent
+            case "future_events": mutationSpan = .futureEvents
+            default: throw MCPToolInputError.invalid("span must be this_event or future_events.")
+            }
+            if existing.isRecurring, identity.occurrence == nil {
+                throw MCPToolInputError.invalid(
+                    "occurrence_start and original_start_at are required for recurring mutations.")
+            }
+            if mutationSpan == .futureEvents, !existing.isRecurring {
+                throw MCPToolInputError.invalid("future_events requires a recurring event.")
+            }
+            return (identity, existing, mutationSpan)
+        }
+    }
+
+    private struct EventFields: Decodable {
+        let calendar_id, list_name, title, start_at, end_at, availability: PatchField<String>
+        let location, notes, url, time_zone: PatchField<String>
+        let is_all_day: PatchField<Bool>
+        let alarms: PatchField<[PatchField<Alarm>]>
+        let recurrence: PatchField<Recurrence>
+
+        func eventAvailability() throws -> CalendarEventAvailability? {
+            let result: CalendarEventAvailability? = try availability.choice("availability")
+            guard result != .unknown else {
+                throw MCPToolInputError.invalid("availability must be busy, free, tentative, or unavailable.")
+            }
+            return result
+        }
+    }
+
+    private struct Update: Decodable {
+        let target: Identity
+        let fields: EventFields
+        let hasFields: Bool
+
+        init(from decoder: Decoder) throws {
+            target = try Identity(from: decoder)
+            fields = try EventFields(from: decoder)
+            // Unknown keys also count here. The live client checks the actual changes separately.
+            let keys = try decoder.container(keyedBy: ArgumentKey.self).allKeys
+            hasFields = keys.contains {
+                !["id", "occurrence_start", "original_start_at", "span"].contains($0.stringValue)
+            }
+        }
+
+        private struct ArgumentKey: CodingKey {
+            let stringValue: String
+            var intValue: Int? { nil }
+            init(stringValue: String) { self.stringValue = stringValue }
+            init?(intValue: Int) { return nil }
+        }
     }
 
     @MainActor
-    private func createEvent(_ arguments: [String: Value]?) throws -> CallTool.Result {
-        try Task.checkCancellation()
+    private func createEvent(_ input: EventFields) throws -> (String, EventOutput) {
         let client = try requiredWriteClient()
-        let values = arguments ?? [:]
-        let timeZoneIdentifier = try timeZone("time_zone", in: values)
-        let eventTimeZone = timeZoneIdentifier.flatMap(TimeZone.init(identifier:)) ?? .current
-        let startAt = try requiredDate("start_at", in: values, timeZone: eventTimeZone)
-        let endAt = try requiredDate("end_at", in: values, timeZone: eventTimeZone)
-        let calendarID = try resolveWriteCalendar(values)
-        let isAllDay = try MCPToolSupport.bool("is_all_day", in: values, default: false)
-        try validateRange(start: startAt, end: endAt, isAllDay: isAllDay)
-        let recurrence = try recurrence("recurrence", in: values)
-        let availability = try enumValue(CalendarEventAvailability.self, key: "availability", in: values) ?? .busy
-        guard availability != .unknown else {
-            throw MCPToolInputError.invalid("availability must be busy, free, tentative, or unavailable.")
-        }
+        let zoneID = try input.time_zone.update("time_zone", "an IANA time zone identifier") { $0 }.resolved(nil)
+        let zone = try timeZone(zoneID)
+        let start = try input.start_at.requiredDate("start_at", timeZone: zone)
+        let end = try input.end_at.requiredDate("end_at", timeZone: zone)
+        let calendarID = try writeCalendar(input) ?? defaultCalendar()
+        let allDay = try input.is_all_day.bool("is_all_day") ?? false
+        try validateRange(start: start, end: end, isAllDay: allDay)
+        let rules = try input.recurrence.optional("recurrence", "an object")?.rules() ?? []
+        let availability = try input.eventAvailability() ?? .busy
         let event = try client.create(
-            CalendarEventCreateRequest(
-                calendarID: calendarID,
-                title: try MCPToolSupport.requiredString("title", in: values),
-                startAt: startAt,
-                endAt: endAt,
-                isAllDay: isAllDay,
-                availability: availability,
-                location: values["location"]?.stringValue,
-                url: try optionalURL("url", in: values),
-                notes: values["notes"]?.stringValue,
-                timeZoneIdentifier: timeZoneIdentifier,
-                alarms: try alarms("alarms", in: values) ?? [],
-                recurrenceRules: recurrence.map { [$0] } ?? []
-            ))
-        return try MCPToolSupport.result(text: "Created calendar event.", output: EventOutput(event))
+            .init(
+                calendarID: calendarID, title: input.title.required("title"), startAt: start, endAt: end,
+                isAllDay: allDay, availability: availability, location: input.location.value,
+                url: input.url.update("url", "a URL string", parseURL).resolved(nil), notes: input.notes.value,
+                timeZoneIdentifier: zoneID, alarms: parseAlarms(input.alarms.optional("alarms", "an array") ?? []),
+                recurrenceRules: rules))
+        return ("Created calendar event.", EventOutput(event))
     }
 
     @MainActor
-    private func updateEvent(_ arguments: [String: Value]?) throws -> CallTool.Result {
-        try Task.checkCancellation()
+    private func updateEvent(_ update: Update) throws -> (String, EventOutput) {
         let client = try requiredWriteClient()
-        let values = arguments ?? [:]
-        let identity = try identity(values)
-        let existing = try client.event(identity)
-        try validateRecurringMutation(existing: existing, identity: identity, span: try span(values))
-        let metadata = Set(["id", "occurrence_start", "original_start_at", "span"])
-        guard values.keys.contains(where: { !metadata.contains($0) }) else {
-            throw MCPToolInputError.invalid("At least one event field must be updated.")
-        }
-        let calendarID = try resolveOptionalWriteCalendar(values)
-        let recurrenceUpdate = try recurrenceUpdate("recurrence", in: values)
-        let availability = try enumValue(CalendarEventAvailability.self, key: "availability", in: values)
-        guard availability != .unknown else {
-            throw MCPToolInputError.invalid("availability must be busy, free, tentative, or unavailable.")
-        }
-        let timeZoneUpdate = try timeZoneUpdate("time_zone", in: values)
-        let eventTimeZone = try resolvedTimeZone(update: timeZoneUpdate, existing: existing.timeZoneIdentifier)
-        let request = CalendarEventUpdateRequest(
-            title: values["title"]?.stringValue,
-            startAt: try MCPToolSupport.date("start_at", in: values, required: false, timeZone: eventTimeZone),
-            endAt: try MCPToolSupport.date("end_at", in: values, required: false, timeZone: eventTimeZone),
-            calendarID: calendarID,
-            isAllDay: try optionalBool("is_all_day", in: values),
-            availability: availability,
-            location: try stringUpdate("location", in: values),
-            url: try urlUpdate("url", in: values),
-            notes: try stringUpdate("notes", in: values),
-            timeZoneIdentifier: timeZoneUpdate,
-            alarms: try alarmsUpdate("alarms", in: values),
-            recurrenceRules: recurrenceUpdate
-        )
+        let (identity, existing, span) = try update.target.mutation(client)
+        guard update.hasFields else { throw MCPToolInputError.invalid("At least one event field must be updated.") }
+        let input = update.fields
+        let calendarID = try writeCalendar(input)
+        let rules = try input.recurrence.update("recurrence", "an object") { try $0.rules() }
+        let availability = try input.eventAvailability()
+        let zoneID = try input.time_zone.update("time_zone", "an IANA time zone identifier") { $0 }
+        let zone = try timeZone(zoneID.resolved(existing.timeZoneIdentifier))
+        let request = try CalendarEventUpdateRequest(
+            title: input.title.value, startAt: input.start_at.date("start_at", timeZone: zone),
+            endAt: input.end_at.date("end_at", timeZone: zone), calendarID: calendarID,
+            isAllDay: input.is_all_day.bool("is_all_day"), availability: availability,
+            location: input.location.update("location", "a string") { $0 },
+            url: input.url.update("url", "a URL string", parseURL),
+            notes: input.notes.update("notes", "a string") { $0 },
+            timeZoneIdentifier: zoneID,
+            alarms: input.alarms.update("alarms", "an array", parseAlarms).replacement,
+            recurrenceRules: rules.replacement)
         try validateRange(
             start: request.startAt ?? existing.startAt, end: request.endAt ?? existing.endAt,
             isAllDay: request.isAllDay ?? existing.isAllDay)
-        let event = try client.update(identity, with: request, span: try span(values))
-        return try MCPToolSupport.result(text: "Updated calendar event.", output: EventOutput(event))
+        let event = try client.update(identity, with: request, span: span)
+        return ("Updated calendar event.", EventOutput(event))
     }
 
     @MainActor
-    private func deleteEvent(_ arguments: [String: Value]?) throws -> CallTool.Result {
-        try Task.checkCancellation()
+    private func deleteEvent(_ input: Identity) throws -> (String, DeleteOutput) {
         let client = try requiredWriteClient()
-        let values = arguments ?? [:]
-        guard try MCPToolSupport.bool("confirm", in: values, default: false) else {
+        guard try input.confirm.bool("confirm") == true else {
             throw MCPToolInputError.invalid("confirm must be true to delete an event.")
         }
-        let identity = try identity(values)
-        let existing = try client.event(identity)
-        let mutationSpan = try span(values)
-        try validateRecurringMutation(existing: existing, identity: identity, span: mutationSpan)
-        try client.delete(identity, span: mutationSpan)
-        return try MCPToolSupport.result(
-            text: "Deleted calendar event.",
-            output: DeleteOutput(
+        let (identity, existing, span) = try input.mutation(client)
+        try client.delete(identity, span: span)
+        return (
+            "Deleted calendar event.",
+            DeleteOutput(
                 deleted: true, id: Self.calendarOpaqueID(existing),
                 occurrenceStart: identity.occurrence?.occurrenceStart,
                 originalStartAt: identity.occurrence?.originalStart,
-                span: mutationSpan == .thisEvent ? "this_event" : "future_events",
-                title: existing.title ?? "", calendarID: existing.identity.calendarID,
-                calendarTitle: existing.calendarTitle))
+                span: span == .thisEvent ? "this_event" : "future_events", title: existing.title ?? "",
+                calendarID: existing.identity.calendarID, calendarTitle: existing.calendarTitle)
+        )
     }
 
     private func requiredWriteClient() throws -> any CalendarWriteClient {
+        try Task.checkCancellation()
         guard let writeClient else { throw MCPToolInputError.invalid("Calendar modifications are unavailable.") }
         return writeClient
     }
 
-    private func eventQuery(_ values: [String: Value]) async throws -> CalendarEventQuery {
-        let parsedFrom = try dateInput("from", in: values)
-        let parsedTo = try dateInput("to", in: values)
-        var from = parsedFrom?.date ?? Date()
-        var to = parsedTo?.date ?? Calendar.current.date(byAdding: .day, value: 7, to: from)!
-        if parsedFrom == nil, parsedTo?.dateOnly == true { from = parsedTo!.date }
-        if parsedTo?.dateOnly == true { to = Calendar.current.date(byAdding: .day, value: 1, to: to)! }
-        if parsedTo == nil, parsedFrom?.dateOnly == true {
-            to = Calendar.current.date(byAdding: .day, value: 1, to: from)!
-        }
-        let calendarIDs = try await resolveReadCalendars(values)
-        return CalendarEventQuery(startAt: from, endAt: to, calendarIDs: Set(calendarIDs))
-    }
-
-    private func identity(_ values: [String: Value]) throws -> CalendarEventIdentity {
-        let encoded = try MCPToolSupport.requiredString("id", in: values)
-        guard let data = Data(base64Encoded: encoded),
-            let base = try? JSONDecoder().decode(EventIdentityWire.self, from: data)
-        else {
-            throw MCPToolInputError.invalid("id is not a valid calendar event ID.")
-        }
-        let occurrenceStart = try MCPToolSupport.date("occurrence_start", in: values, required: false)
-        let originalStart = try MCPToolSupport.date("original_start_at", in: values, required: false)
-        guard (occurrenceStart == nil) == (originalStart == nil) else {
-            throw MCPToolInputError.invalid("occurrence_start and original_start_at must be provided together.")
-        }
-        let occurrence = occurrenceStart.map {
-            CalendarOccurrenceIdentity(occurrenceStart: $0, originalStart: originalStart!, isDetached: base.isDetached)
-        }
-        return CalendarEventIdentity(
-            eventID: base.eventID,
-            calendarID: base.calendarID,
-            sourceID: base.sourceID,
-            occurrence: occurrence
-        )
-    }
-
-    private nonisolated func span(_ values: [String: Value]) throws -> CalendarEventMutationSpan {
-        switch values["span"]?.stringValue ?? "this_event" {
-        case "this_event": return .thisEvent
-        case "future_events": return .futureEvents
-        default: throw MCPToolInputError.invalid("span must be this_event or future_events.")
-        }
-    }
-
-    private nonisolated func requiredDate(
-        _ key: String,
-        in values: [String: Value],
-        timeZone: TimeZone = .current
-    ) throws -> Date {
-        guard let date = try MCPToolSupport.date(key, in: values, timeZone: timeZone) else {
-            throw MCPToolInputError.invalid("\(key) is required.")
-        }
-        return date
-    }
-
-    private nonisolated func resolvedTimeZone(
-        update: CalendarFieldUpdate<String>,
-        existing: String?
-    ) throws -> TimeZone {
-        let identifier: String?
-        switch update {
-        case .unchanged:
-            identifier = existing
-        case .set(let value):
-            identifier = value
-        case .clear:
-            identifier = nil
-        }
+    private func timeZone(_ identifier: String?) throws -> TimeZone {
         guard let identifier else { return .current }
-        guard let timeZone = TimeZone(identifier: identifier) else {
+        guard let zone = TimeZone(identifier: identifier) else {
             throw MCPToolInputError.invalid("time_zone must be an IANA time zone identifier.")
         }
-        return timeZone
+        return zone
     }
 
-    private nonisolated func stringArray(_ key: String, in values: [String: Value]) throws -> [String] {
-        guard let value = values[key] else { return [] }
-        guard let array = value.arrayValue else { throw MCPToolInputError.invalid("\(key) must be an array.") }
-        return try array.map { value in
-            guard let string = value.stringValue else {
-                throw MCPToolInputError.invalid("\(key) must contain strings.")
-            }
-            return string
-        }
-    }
-
-    private nonisolated func optionalBool(_ key: String, in values: [String: Value]) throws -> Bool? {
-        guard let value = values[key] else { return nil }
-        guard let parsed = value.boolValue else { throw MCPToolInputError.invalid("\(key) must be a boolean.") }
-        return parsed
-    }
-
-    private nonisolated func enumValue<T: RawRepresentable>(_ type: T.Type, key: String, in values: [String: Value])
-        throws -> T?
-    where T.RawValue == String {
-        guard let rawValue = values[key] else { return nil }
-        guard let raw = rawValue.stringValue else {
-            throw MCPToolInputError.invalid("\(key) must be a string.")
-        }
-        guard let value = T(rawValue: raw) else { throw MCPToolInputError.invalid("Invalid \(key) value.") }
-        return value
-    }
-
-    private nonisolated func optionalURL(_ key: String, in values: [String: Value]) throws -> URL? {
-        guard let value = values[key] else { return nil }
-        if value.isNull { return nil }
-        guard let raw = value.stringValue else {
-            throw MCPToolInputError.invalid("\(key) must be a URL string or null.")
-        }
+    private func parseURL(_ raw: String) throws -> URL {
         guard let url = URL(string: raw), url.scheme != nil else {
-            throw MCPToolInputError.invalid("\(key) must be a valid URL.")
+            throw MCPToolInputError.invalid("url must be a valid URL.")
         }
         return url
     }
 
-    private nonisolated func stringUpdate(
-        _ key: String,
-        in values: [String: Value]
-    ) throws -> CalendarFieldUpdate<String> {
-        guard let value = values[key] else { return .unchanged }
-        if value.isNull { return .clear }
-        guard let string = value.stringValue else {
-            throw MCPToolInputError.invalid("\(key) must be a string or null.")
-        }
-        return .set(string)
-    }
-
-    private nonisolated func urlUpdate(_ key: String, in values: [String: Value]) throws -> CalendarFieldUpdate<URL> {
-        guard let value = values[key] else { return .unchanged }
-        if value.isNull { return .clear }
-        guard let url = try optionalURL(key, in: values) else {
-            throw MCPToolInputError.invalid("\(key) must be a URL string or null.")
-        }
-        return .set(url)
-    }
-
-    private func resolveReadCalendars(_ values: [String: Value]) async throws -> [String] {
-        let ids = try stringArray("calendar_ids", in: values)
-        let names = try stringArray("list_names", in: values)
-        let calendars = try await readClient.queryCalendars()
-        var result = ids
-        for name in names {
-            let matches = calendars.filter { $0.title.caseInsensitiveCompare(name) == .orderedSame }
-            guard !matches.isEmpty else { throw CalendarClientError.calendarNotFound(name) }
-            guard matches.count == 1 else {
-                throw CalendarClientError.ambiguousCalendarTitle(name, matches.map(\.id).sorted())
-            }
-            result.append(matches[0].id)
-        }
-        if result.isEmpty { result = calendars.map(\.id) }
-        return Array(Set(result)).sorted()
-    }
-
-    @MainActor
-    private func resolveWriteCalendar(_ values: [String: Value]) throws -> String {
-        if let id = try resolveOptionalWriteCalendar(values) { return id }
-        if let id = try readClient.defaultCalendarID(),
-            try readClient.calendars().contains(where: { $0.id == id && $0.isEditable })
-        {
-            return id
-        }
-        throw CalendarClientError.defaultCalendarUnavailable
-    }
-
-    @MainActor
-    private func resolveOptionalWriteCalendar(_ values: [String: Value]) throws -> String? {
-        let id = values["calendar_id"]?.stringValue
-        let name = values["list_name"]?.stringValue
-        guard id == nil || name == nil else {
-            throw MCPToolInputError.invalid("Provide calendar_id or list_name, not both.")
-        }
-        if let id { return id }
-        guard let name else { return nil }
-        let matches = try readClient.calendars().filter { $0.title.caseInsensitiveCompare(name) == .orderedSame }
-        guard !matches.isEmpty else { throw CalendarClientError.calendarNotFound(name) }
+    private func calendarID(named name: String, in calendars: [CalendarRecord]) throws -> String {
+        let matches = calendars.filter { $0.title.caseInsensitiveCompare(name) == .orderedSame }
+        guard let match = matches.first else { throw CalendarClientError.calendarNotFound(name) }
         guard matches.count == 1 else {
             throw CalendarClientError.ambiguousCalendarTitle(name, matches.map(\.id).sorted())
         }
-        return matches[0].id
+        return match.id
     }
 
-    private nonisolated func dateInput(_ key: String, in values: [String: Value]) throws -> (
-        date: Date, dateOnly: Bool
-    )? {
-        guard let raw = values[key]?.stringValue else { return nil }
-        guard let date = try MCPToolSupport.date(key, in: values) else { return nil }
-        return (date, raw.count == 10)
+    @MainActor
+    private func defaultCalendar() throws -> String {
+        guard let id = try readClient.defaultCalendarID(),
+            try readClient.calendars().contains(where: { $0.id == id && $0.isEditable })
+        else { throw CalendarClientError.defaultCalendarUnavailable }
+        return id
     }
 
-    private nonisolated func validateRange(start: Date, end: Date, isAllDay: Bool) throws {
+    @MainActor
+    private func writeCalendar(_ input: EventFields) throws -> String? {
+        let id = input.calendar_id.value
+        guard let name = input.list_name.value else { return id }
+        guard id == nil else { throw MCPToolInputError.invalid("Provide calendar_id or list_name, not both.") }
+        return try calendarID(named: name, in: readClient.calendars())
+    }
+
+    private func validateRange(start: Date, end: Date, isAllDay: Bool) throws {
         guard isAllDay ? Calendar.current.startOfDay(for: end) > Calendar.current.startOfDay(for: start) : end >= start
         else {
             throw MCPToolInputError.invalid(
@@ -414,161 +341,94 @@ nonisolated struct MCPCalendarTools: Sendable {
         }
     }
 
-    private nonisolated func timeZone(_ key: String, in values: [String: Value]) throws -> String? {
-        guard let value = values[key] else { return nil }
-        if value.isNull { return nil }
-        guard let identifier = value.stringValue else {
-            throw MCPToolInputError.invalid("\(key) must be an IANA time zone identifier or null.")
-        }
-        guard TimeZone(identifier: identifier) != nil else {
-            throw MCPToolInputError.invalid("\(key) must be an IANA time zone identifier.")
-        }
-        return identifier
+    private struct Alarm: Decodable {
+        let type, email_address, at, proximity, location_title: PatchField<String>
+        let minutes: PatchField<Int>
+        // The MCP SDK distinguishes integer and floating-point coordinates.
+        let latitude, longitude, radius: Value?
     }
 
-    private nonisolated func timeZoneUpdate(_ key: String, in values: [String: Value]) throws -> CalendarFieldUpdate<
-        String
-    > {
-        guard let value = values[key] else { return .unchanged }
-        if value.isNull { return .clear }
-        guard let identifier = try timeZone(key, in: values) else {
-            throw MCPToolInputError.invalid("\(key) must be an IANA time zone identifier or null.")
-        }
-        return .set(identifier)
-    }
-
-    private nonisolated func alarms(_ key: String, in values: [String: Value]) throws -> [CalendarAlarmInput]? {
-        guard let value = values[key] else { return nil }
-        guard let array = value.arrayValue else { throw MCPToolInputError.invalid("\(key) must be an array.") }
-        guard array.count <= 20 else { throw MCPToolInputError.invalid("\(key) cannot contain more than 20 alarms.") }
-        return try array.enumerated().map { index, value in
-            guard let object = value.objectValue else {
-                throw MCPToolInputError.invalid("\(key)[\(index)] must be an object.")
-            }
-            let type = try MCPToolSupport.requiredString("type", in: object)
-            let email = object["email_address"]?.stringValue
-            switch type {
+    private func parseAlarms(_ alarms: [PatchField<Alarm>]) throws -> [CalendarAlarmInput] {
+        guard alarms.count <= 20 else { throw MCPToolInputError.invalid("alarms cannot contain more than 20 alarms.") }
+        return try alarms.enumerated().map { index, field in
+            let key = "alarms[\(index)]"
+            guard let alarm = field.value else { throw MCPToolInputError.invalid("\(key) must be an object.") }
+            let email = alarm.email_address.value
+            switch try alarm.type.required("type") {
             case "relative":
-                guard let minutes = object["minutes"]?.intValue,
+                guard let minutes = alarm.minutes.value,
                     (0...CalendarAlarmInput.maximumRelativeMinutes).contains(minutes)
-                else { throw MCPToolInputError.invalid("\(key)[\(index)].minutes is invalid.") }
+                else { throw MCPToolInputError.invalid("\(key).minutes is invalid.") }
                 return .relative(minutes: minutes, emailAddress: email)
             case "absolute":
-                return .absolute(at: try requiredDate("at", in: object), emailAddress: email)
+                return .absolute(at: try alarm.at.requiredDate("at"), emailAddress: email)
             case "proximity":
-                guard let latitude = object["latitude"]?.doubleValue, (-90...90).contains(latitude),
-                    let longitude = object["longitude"]?.doubleValue, (-180...180).contains(longitude)
-                else { throw MCPToolInputError.invalid("\(key)[\(index)] has invalid coordinates.") }
-                let radius = object["radius"]?.doubleValue ?? 200
-                guard radius > 0 else { throw MCPToolInputError.invalid("\(key)[\(index)].radius must be positive.") }
-                let proximity = object["proximity"]?.stringValue ?? "enter"
-                guard let proximity = CalendarAlarmProximity(rawValue: proximity) else {
-                    throw MCPToolInputError.invalid("\(key)[\(index)].proximity is invalid.")
+                guard let latitude = alarm.latitude?.doubleValue, (-90...90).contains(latitude),
+                    let longitude = alarm.longitude?.doubleValue, (-180...180).contains(longitude)
+                else { throw MCPToolInputError.invalid("\(key) has invalid coordinates.") }
+                let radius = alarm.radius?.doubleValue ?? 200
+                guard radius > 0 else { throw MCPToolInputError.invalid("\(key).radius must be positive.") }
+                guard let proximity = CalendarAlarmProximity(rawValue: alarm.proximity.value ?? "enter") else {
+                    throw MCPToolInputError.invalid("\(key).proximity is invalid.")
                 }
                 return .proximity(
-                    proximity: proximity,
-                    locationTitle: try MCPToolSupport.requiredString("location_title", in: object),
+                    proximity: proximity, locationTitle: try alarm.location_title.required("location_title"),
                     latitude: latitude, longitude: longitude, radius: radius, emailAddress: email)
-            default: throw MCPToolInputError.invalid("\(key)[\(index)].type is invalid.")
+            default: throw MCPToolInputError.invalid("\(key).type is invalid.")
             }
         }
     }
 
-    private nonisolated func alarmsUpdate(_ key: String, in values: [String: Value]) throws -> [CalendarAlarmInput]? {
-        guard let value = values[key] else { return nil }
-        if value.isNull { return [] }
-        guard value.arrayValue != nil else {
-            throw MCPToolInputError.invalid("\(key) must be an array or null.")
-        }
-        return try alarms(key, in: values)
-    }
+    private struct Recurrence: Decodable {
+        let frequency, end_at: PatchField<String>
+        let interval, occurrence_count: PatchField<Int>
+        let by_day: PatchField<[PatchField<String>]>
+        let by_month_day, by_month, by_week_no, by_year_day, by_set_pos: PatchField<[PatchField<Int>]>
 
-    private nonisolated func recurrenceUpdate(_ key: String, in values: [String: Value]) throws
-        -> [CalendarRecurrenceRule]?
-    {
-        guard let value = values[key] else { return nil }
-        if value.isNull { return [] }
-        guard value.objectValue != nil else {
-            throw MCPToolInputError.invalid("\(key) must be an object or null.")
-        }
-        return try recurrence(key, in: values).map { [$0] }
-    }
-
-    private nonisolated func recurrence(_ key: String, in values: [String: Value]) throws -> CalendarRecurrenceRule? {
-        guard let value = values[key] else { return nil }
-        guard let object = value.objectValue else { throw MCPToolInputError.invalid("\(key) must be an object.") }
-        guard
-            let frequency = CalendarRecurrenceFrequency(
-                rawValue: try MCPToolSupport.requiredString("frequency", in: object))
-        else {
-            throw MCPToolInputError.invalid("\(key).frequency is invalid.")
-        }
-        let interval = object["interval"]?.intValue ?? 1
-        let endDate = try MCPToolSupport.date("end_at", in: object, required: false)
-        let count = object["occurrence_count"]?.intValue
-        guard endDate == nil || count == nil else {
-            throw MCPToolInputError.invalid("recurrence end_at and occurrence_count are mutually exclusive.")
-        }
-        let end: CalendarRecurrenceEnd? =
-            endDate.map(CalendarRecurrenceEnd.endDate) ?? count.map(CalendarRecurrenceEnd.occurrenceCount)
-        let rule = CalendarRecurrenceRule(
-            frequency: frequency, interval: interval,
-            daysOfTheWeek: try weekdays("by_day", in: object),
-            daysOfTheMonth: try integers("by_month_day", in: object),
-            monthsOfTheYear: try integers("by_month", in: object),
-            weeksOfTheYear: try integers("by_week_no", in: object),
-            daysOfTheYear: try integers("by_year_day", in: object),
-            setPositions: try integers("by_set_pos", in: object), end: end)
-        try rule.validate()
-        return rule
-    }
-
-    private nonisolated func integers(_ key: String, in values: [String: Value]) throws -> [Int] {
-        guard let value = values[key] else { return [] }
-        guard let array = value.arrayValue else { throw MCPToolInputError.invalid("\(key) must be an array.") }
-        return try array.map {
-            guard let integer = $0.intValue else { throw MCPToolInputError.invalid("\(key) must contain integers.") };
-            return integer
-        }
-    }
-
-    private nonisolated func weekdays(_ key: String, in values: [String: Value]) throws -> [CalendarRecurrenceWeekday] {
-        let map: [String: CalendarWeekday] = [
-            "SU": .sunday, "MO": .monday, "TU": .tuesday, "WE": .wednesday, "TH": .thursday, "FR": .friday,
-            "SA": .saturday,
-        ]
-        return try stringArray(key, in: values).map { token in
-            let upper = token.uppercased()
-            guard upper.count >= 2, let day = map[String(upper.suffix(2))] else {
-                throw MCPToolInputError.invalid("Invalid RFC 5545 weekday '\(token)'.")
+        func rules() throws -> [CalendarRecurrenceRule] {
+            guard let frequency = CalendarRecurrenceFrequency(rawValue: try frequency.required("frequency")) else {
+                throw MCPToolInputError.invalid("recurrence.frequency is invalid.")
             }
-            let prefix = String(upper.dropLast(2))
-            guard prefix.isEmpty || (Int(prefix).map { $0 != 0 && abs($0) <= 53 } == true) else {
-                throw MCPToolInputError.invalid("Invalid RFC 5545 weekday '\(token)'.")
+            let date = try end_at.date("end_at")
+            let count = occurrence_count.value
+            guard date == nil || count == nil else {
+                throw MCPToolInputError.invalid("recurrence end_at and occurrence_count are mutually exclusive.")
             }
-            return CalendarRecurrenceWeekday(day: day, weekNumber: Int(prefix) ?? 0)
+            let rule = try CalendarRecurrenceRule(
+                frequency: frequency, interval: interval.value ?? 1,
+                daysOfTheWeek: weekdays(), daysOfTheMonth: by_month_day.elements("by_month_day", "integers"),
+                monthsOfTheYear: by_month.elements("by_month", "integers"),
+                weeksOfTheYear: by_week_no.elements("by_week_no", "integers"),
+                daysOfTheYear: by_year_day.elements("by_year_day", "integers"),
+                setPositions: by_set_pos.elements("by_set_pos", "integers"),
+                end: date.map(CalendarRecurrenceEnd.endDate) ?? count.map(CalendarRecurrenceEnd.occurrenceCount))
+            try rule.validate()
+            return [rule]
+        }
+
+        private func weekdays() throws -> [CalendarRecurrenceWeekday] {
+            try by_day.elements("by_day", "strings").map { token in
+                let upper = token.uppercased()
+                let prefix = upper.dropLast(2)
+                guard let day = weekdayCodes.first(where: { $0.value == upper.suffix(2) })?.key,
+                    prefix.isEmpty || Int(prefix).map({ $0 != 0 && (-53...53).contains($0) }) == true
+                else { throw MCPToolInputError.invalid("Invalid RFC 5545 weekday '\(token)'.") }
+                return CalendarRecurrenceWeekday(day: day, weekNumber: Int(prefix) ?? 0)
+            }
         }
     }
 
-    private nonisolated func validateRecurringMutation(
-        existing: CalendarEvent, identity: CalendarEventIdentity, span: CalendarEventMutationSpan
-    ) throws {
-        if existing.isRecurring, identity.occurrence == nil {
-            throw MCPToolInputError.invalid(
-                "occurrence_start and original_start_at are required for recurring mutations.")
-        }
-        if span == .futureEvents, !existing.isRecurring {
-            throw MCPToolInputError.invalid("future_events requires a recurring event.")
-        }
-    }
+    private static let weekdayCodes: [CalendarWeekday: String] = [
+        .sunday: "SU", .monday: "MO", .tuesday: "TU", .wednesday: "WE", .thursday: "TH", .friday: "FR", .saturday: "SA",
+    ]
 
-    private nonisolated func matches(_ event: CalendarEvent, search: String) -> Bool {
+    private func matches(_ event: CalendarEvent, search: String) -> Bool {
         [event.title, event.location, event.notes].compactMap { $0 }.contains {
             $0.localizedCaseInsensitiveContains(search)
         }
     }
 
-    private nonisolated func freeWindows(query: CalendarEventQuery, busy: [CalendarBusyWindow]) -> [TimeWindowOutput] {
+    private func freeWindows(query: CalendarEventQuery, busy: [CalendarBusyWindow]) -> [TimeWindowOutput] {
         var cursor = query.startAt
         var output: [TimeWindowOutput] = []
         for window in busy {
@@ -579,7 +439,7 @@ nonisolated struct MCPCalendarTools: Sendable {
         return output
     }
 
-    private nonisolated func conflictWindows(events: [CalendarEvent], query: CalendarEventQuery) -> [BusyWindowOutput] {
+    private func conflictWindows(events: [CalendarEvent], query: CalendarEventQuery) -> [BusyWindowOutput] {
         let boundaries = Set(events.flatMap { [max($0.startAt, query.startAt), min($0.endAt, query.endAt)] }).sorted()
         guard boundaries.count > 1 else { return [] }
         var result: [BusyWindowOutput] = []
@@ -747,11 +607,7 @@ nonisolated struct MCPCalendarTools: Sendable {
         init(_ rule: CalendarRecurrenceRule) {
             frequency = rule.frequency.rawValue
             interval = rule.interval
-            let codes: [CalendarWeekday: String] = [
-                .sunday: "SU", .monday: "MO", .tuesday: "TU", .wednesday: "WE", .thursday: "TH", .friday: "FR",
-                .saturday: "SA",
-            ]
-            byDay = rule.daysOfTheWeek.map { ($0.weekNumber == 0 ? "" : String($0.weekNumber)) + codes[$0.day]! }
+            byDay = rule.daysOfTheWeek.map { ($0.weekNumber == 0 ? "" : String($0.weekNumber)) + weekdayCodes[$0.day]! }
             byMonthDay = rule.daysOfTheMonth
             byMonth = rule.monthsOfTheYear
             byWeekNo = rule.weeksOfTheYear
@@ -807,349 +663,185 @@ nonisolated struct MCPCalendarTools: Sendable {
         }
     }
 
-    private nonisolated static var readTools: [Tool] {
-        [
-            Tool(
-                name: listCalendarsToolName, title: "List calendars",
-                description: "Lists calendars with opaque IDs and editability metadata.", inputSchema: emptySchema,
-                annotations: readAnnotations("List calendars"), outputSchema: calendarListSchema),
-            Tool(
-                name: fetchEventsToolName, title: "Fetch calendar events",
-                description: "Fetches calendar events with date range, calendar, and event filters.",
-                inputSchema: querySchema, annotations: readAnnotations("Fetch calendar events"),
-                outputSchema: eventListSchema),
-            Tool(
-                name: getEventToolName, title: "Get calendar event",
-                description: "Gets one event by opaque ID and optional recurring occurrence.",
-                inputSchema: identitySchema, annotations: readAnnotations("Get calendar event"),
-                outputSchema: eventSchema),
-            Tool(
-                name: freeBusyToolName, title: "Get calendar free/busy",
-                description: "Returns merged busy windows for a date range.", inputSchema: freeBusyInputSchema,
-                annotations: readAnnotations("Get calendar free/busy"), outputSchema: freeBusyOutputSchema),
-        ]
-    }
-
-    private nonisolated static var writeTools: [Tool] {
-        [
-            Tool(
-                name: createEventToolName, title: "Create calendar event", description: "Creates a calendar event.",
-                inputSchema: createSchema,
-                annotations: .init(
-                    title: "Create calendar event", readOnlyHint: false, destructiveHint: false, idempotentHint: false,
-                    openWorldHint: true), outputSchema: eventSchema),
-            Tool(
-                name: updateEventToolName, title: "Update calendar event",
-                description:
-                    "Updates one event or this and future recurring occurrences. Null clears location, URL, or notes.",
-                inputSchema: updateSchema,
-                annotations: .init(
-                    title: "Update calendar event", readOnlyHint: false, destructiveHint: true, idempotentHint: true,
-                    openWorldHint: true), outputSchema: eventSchema),
-            Tool(
-                name: deleteEventToolName, title: "Delete calendar event",
-                description: "Deletes one event or this and future recurring occurrences.", inputSchema: deleteSchema,
-                annotations: .init(
-                    title: "Delete calendar event", readOnlyHint: false, destructiveHint: true, idempotentHint: false,
-                    openWorldHint: true),
-                outputSchema: .object([
-                    "type": .string("object"),
-                    "properties": .object([
-                        "deleted": .object(["type": .string("boolean")]),
-                        "id": .object(["type": .string("string")]),
-                        "occurrence_start": dateSchema, "original_start_at": dateSchema,
-                        "span": .object(["type": .string("string")]),
-                        "title": .object(["type": .string("string")]),
-                        "calendar_id": .object(["type": .string("string")]),
-                        "calendar_title": .object(["type": .string("string")]),
-                    ]),
-                    "required": .array([
-                        .string("deleted"), .string("id"), .string("span"), .string("title"),
-                        .string("calendar_id"), .string("calendar_title"),
-                    ]), "additionalProperties": .bool(false),
-                ])),
-        ]
-    }
-
-    private nonisolated static func readAnnotations(_ title: String) -> Tool.Annotations {
-        .init(title: title, readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false)
-    }
-
-    private nonisolated static var emptySchema: Value {
-        .object(["type": .string("object"), "additionalProperties": .bool(false)])
-    }
-    private nonisolated static var dateSchema: Value {
-        .object(["type": .string("string"), "description": .string("ISO 8601 date-time or local YYYY-MM-DD date.")])
-    }
-    private nonisolated static var calendarIDsSchema: Value {
-        return .object([
-            "type": .string("array"), "items": .object(["type": .string("string")]), "minItems": .int(1),
-            "uniqueItems": .bool(true),
-        ])
-    }
-    private nonisolated static var identityProperties: [String: Value] {
-        ["id": .object(["type": .string("string")]), "occurrence_start": dateSchema, "original_start_at": dateSchema]
-    }
-    private nonisolated static var identitySchema: Value {
-        .object([
-            "type": .string("object"), "properties": .object(identityProperties), "required": .array([.string("id")]),
-            "additionalProperties": .bool(false),
-        ])
-    }
-    private nonisolated static var queryProperties: [String: Value] {
-        [
-            "from": dateSchema, "to": dateSchema, "calendar_ids": calendarIDsSchema,
-            "list_names": calendarIDsSchema,
-            "include_all_day": .object(["type": .string("boolean")]),
-            "status": .object([
-                "type": .string("string"),
-                "enum": .array([.string("none"), .string("tentative"), .string("confirmed"), .string("canceled")]),
-            ]),
-            "availability": .object([
-                "type": .string("string"),
-                "enum": .array([
-                    .string("busy"), .string("free"), .string("tentative"), .string("unavailable"),
-                ]),
-            ]),
-            "has_alarms": .object(["type": .string("boolean")]),
-            "is_recurring": .object(["type": .string("boolean")]), "query": .object(["type": .string("string")]),
-        ]
-    }
-    private nonisolated static var querySchema: Value {
-        .object([
-            "type": .string("object"), "properties": .object(queryProperties),
-            "additionalProperties": .bool(false),
-        ])
-    }
-    private nonisolated static var freeBusyInputSchema: Value {
-        var properties = queryProperties
-        properties.removeValue(forKey: "status")
-        properties.removeValue(forKey: "availability")
-        properties.removeValue(forKey: "is_recurring")
-        properties.removeValue(forKey: "has_alarms")
-        properties.removeValue(forKey: "query")
-        properties["include_tentative"] = .object(["type": .string("boolean")])
-        return .object([
-            "type": .string("object"), "properties": .object(properties),
-            "required": .array([.string("from"), .string("to")]), "additionalProperties": .bool(false),
-        ])
-    }
-    private nonisolated static var eventProperties: [String: Value] {
-        [
-            "id": .object(["type": .string("string")]), "calendar_id": .object(["type": .string("string")]),
-            "external_id": .object(["type": .string("string")]),
-            "calendar_title": .object(["type": .string("string")]),
-            "title": .object(["type": .string("string")]),
-            "start_at": dateSchema, "end_at": dateSchema, "is_all_day": .object(["type": .string("boolean")]),
-            "start_date": dateSchema, "end_date": dateSchema,
-            "status": .object(["type": .string("string")]), "availability": .object(["type": .string("string")]),
-            "location": .object(["type": .string("string")]), "url": .object(["type": .string("string")]),
-            "notes": .object(["type": .string("string")]),
-            "structured_location": .object(["type": .string("object")]),
-            "time_zone": .object(["type": .string("string")]), "created_at": dateSchema,
-            "modified_at": dateSchema, "occurrence_start": dateSchema, "original_start_at": dateSchema,
-            "is_detached": .object(["type": .string("boolean")]),
-            "alarms": .object(["type": .string("array"), "items": .object(["type": .string("object")])]),
-            "recurrence_rules": .object([
-                "type": .string("array"), "items": .object(["type": .string("object")]),
-            ]),
-            "has_alarms": .object(["type": .string("boolean")]),
-            "is_recurring": .object(["type": .string("boolean")]),
-            "list_title": .object(["type": .string("string")]),
-            "organizer": participantSchema,
-            "attendees": .object(["type": .string("array"), "items": participantSchema]),
-        ]
-    }
-    private nonisolated static var participantSchema: Value {
-        .object([
-            "type": .string("object"),
-            "properties": .object([
-                "name": .object(["type": .string("string")]), "email": .object(["type": .string("string")]),
-                "url": .object(["type": .string("string")]), "status": .object(["type": .string("string")]),
-                "role": .object(["type": .string("string")]), "type": .object(["type": .string("string")]),
-                "is_current_user": .object(["type": .string("boolean")]),
-            ]), "required": .array([.string("status"), .string("role"), .string("type"), .string("is_current_user")]),
-            "additionalProperties": .bool(false),
-        ])
-    }
-    private nonisolated static var eventSchema: Value {
-        .object([
-            "type": .string("object"), "properties": .object(eventProperties),
-            "required": .array([
-                .string("id"), .string("calendar_id"), .string("start_at"), .string("end_at"), .string("is_all_day"),
-                .string("status"), .string("availability"), .string("attendees"), .string("alarms"),
-                .string("recurrence_rules"), .string("has_alarms"), .string("is_recurring"), .string("list_title"),
-            ]), "additionalProperties": .bool(false),
-        ])
-    }
-    private nonisolated static var eventListSchema: Value {
-        .object([
-            "type": .string("object"),
-            "properties": .object(["events": .object(["type": .string("array"), "items": eventSchema])]),
-            "required": .array([.string("events")]), "additionalProperties": .bool(false),
-        ])
-    }
-    private nonisolated static var calendarListSchema: Value {
-        .object([
-            "type": .string("object"),
-            "properties": .object([
-                "calendars": .object(["type": .string("array"), "items": .object(["type": .string("object")])])
-            ]), "required": .array([.string("calendars")]), "additionalProperties": .bool(false),
-        ])
-    }
-    private nonisolated static var freeBusyOutputSchema: Value {
-        let window = Value.object([
-            "type": .string("object"),
-            "properties": .object([
-                "start_at": dateSchema, "end_at": dateSchema,
-                "event_count": .object(["type": .string("integer")]),
-                "events": .object(["type": .string("array"), "items": .object(["type": .string("object")])]),
-            ]),
-            "required": .array([.string("start_at"), .string("end_at"), .string("event_count"), .string("events")]),
-            "additionalProperties": .bool(false),
-        ])
-        let free = Value.object([
-            "type": .string("object"), "properties": .object(["start_at": dateSchema, "end_at": dateSchema]),
-            "required": .array([.string("start_at"), .string("end_at")]), "additionalProperties": .bool(false),
-        ])
-        return .object([
-            "type": .string("object"),
-            "properties": .object([
-                "from": dateSchema, "to": dateSchema,
-                "busy": .object(["type": .string("array"), "items": window]),
-                "free": .object(["type": .string("array"), "items": free]),
-                "conflicts": .object(["type": .string("array"), "items": window]),
-            ]),
-            "required": .array([
-                .string("from"), .string("to"), .string("busy"), .string("free"), .string("conflicts"),
-            ]), "additionalProperties": .bool(false),
-        ])
-    }
-    private nonisolated static var createSchema: Value {
-        .object([
-            "type": .string("object"),
-            "properties": .object([
-                "calendar_id": .object(["type": .string("string")]), "list_name": .object(["type": .string("string")]),
-                "title": .object(["type": .string("string")]),
-                "start_at": dateSchema, "end_at": dateSchema, "is_all_day": .object(["type": .string("boolean")]),
-                "availability": .object(["type": .string("string")]), "location": .object(["type": .string("string")]),
-                "url": .object(["type": .string("string"), "format": .string("uri")]),
-                "notes": .object(["type": .string("string")]),
-                "time_zone": .object(["type": .string("string")]), "alarms": alarmsSchema,
-                "recurrence": recurrenceSchema,
-            ]), "required": .array([.string("title"), .string("start_at"), .string("end_at")]),
-            "additionalProperties": .bool(false),
-        ])
-    }
-    private nonisolated static var updateSchema: Value {
-        var properties = identityProperties.merging([
-            "title": .object(["type": .array([.string("string"), .string("null")])]), "start_at": dateSchema,
-            "end_at": dateSchema, "calendar_id": .object(["type": .string("string")]),
-            "list_name": .object(["type": .string("string")]),
-            "is_all_day": .object(["type": .string("boolean")]), "availability": .object(["type": .string("string")]),
-            "location": .object(["type": .array([.string("string"), .string("null")])]),
-            "url": .object(["type": .array([.string("string"), .string("null")])]),
-            "notes": .object(["type": .array([.string("string"), .string("null")])]),
-            "time_zone": .object(["type": .array([.string("string"), .string("null")])]),
-            "alarms": .object(["anyOf": .array([alarmsSchema, .object(["type": .string("null")])])]),
-            "recurrence": .object(["anyOf": .array([recurrenceSchema, .object(["type": .string("null")])])]),
-            "span": .object([
-                "type": .string("string"), "enum": .array([.string("this_event"), .string("future_events")]),
-            ]),
-        ]) { _, new in new }
-        properties["title"] = .object(["type": .string("string")])
-        return .object([
-            "type": .string("object"), "properties": .object(properties), "required": .array([.string("id")]),
-            "additionalProperties": .bool(false),
-        ])
-    }
-    private nonisolated static var deleteSchema: Value {
-        var properties = identityProperties
-        properties["span"] = .object([
-            "type": .string("string"), "enum": .array([.string("this_event"), .string("future_events")]),
-        ])
-        properties["confirm"] = .object(["type": .string("boolean"), "const": .bool(true)])
-        return .object([
-            "type": .string("object"), "properties": .object(properties),
-            "required": .array([.string("id"), .string("confirm")]), "additionalProperties": .bool(false),
-        ])
-    }
-
-    private nonisolated static var alarmsSchema: Value {
-        let email: Value = .object(["type": .string("string"), "format": .string("email")])
-        return .object([
-            "type": .string("array"), "maxItems": .int(20),
-            "items": .object([
-                "oneOf": .array([
-                    .object([
-                        "type": .string("object"),
-                        "properties": .object([
-                            "type": .object(["const": .string("relative")]),
-                            "minutes": .object([
-                                "type": .string("integer"), "minimum": .int(0), "maximum": .int(525_600),
-                            ]), "email_address": email,
-                        ]),
-                        "required": .array([.string("type"), .string("minutes")]), "additionalProperties": .bool(false),
-                    ]),
-                    .object([
-                        "type": .string("object"),
-                        "properties": .object([
-                            "type": .object(["const": .string("absolute")]), "at": dateSchema, "email_address": email,
-                        ]),
-                        "required": .array([.string("type"), .string("at")]), "additionalProperties": .bool(false),
-                    ]),
-                    .object([
-                        "type": .string("object"),
-                        "properties": .object([
-                            "type": .object(["const": .string("proximity")]),
-                            "proximity": .object(["enum": .array([.string("enter"), .string("leave")])]),
-                            "location_title": .object(["type": .string("string")]),
-                            "latitude": .object(["type": .string("number"), "minimum": .int(-90), "maximum": .int(90)]),
-                            "longitude": .object([
-                                "type": .string("number"), "minimum": .int(-180), "maximum": .int(180),
-                            ]), "radius": .object(["type": .string("number"), "exclusiveMinimum": .int(0)]),
-                            "email_address": email,
-                        ]),
-                        "required": .array([
-                            .string("type"), .string("location_title"), .string("latitude"), .string("longitude"),
-                        ]), "additionalProperties": .bool(false),
-                    ]),
-                ])
-            ]),
-        ])
-    }
-
-    private nonisolated static var recurrenceSchema: Value {
-        .object([
-            "type": .string("object"),
-            "properties": .object([
-                "frequency": .object([
-                    "enum": .array([.string("daily"), .string("weekly"), .string("monthly"), .string("yearly")])
-                ]),
-                "interval": .object(["type": .string("integer"), "minimum": .int(1), "maximum": .int(Int(Int32.max))]),
-                "by_day": .object([
-                    "type": .string("array"), "items": .object(["type": .string("string")]), "uniqueItems": .bool(true),
-                ]),
-                "by_month_day": integerArraySchema(-31, 31), "by_month": integerArraySchema(1, 12),
-                "by_week_no": integerArraySchema(-53, 53), "by_year_day": integerArraySchema(-366, 366),
-                "by_set_pos": integerArraySchema(-366, 366), "end_at": dateSchema,
-                "occurrence_count": .object(["type": .string("integer"), "minimum": .int(1)]),
-            ]), "required": .array([.string("frequency")]), "additionalProperties": .bool(false),
-        ])
-    }
-
-    private nonisolated static func integerArraySchema(_ minimum: Int, _ maximum: Int) -> Value {
-        .object([
-            "type": .string("array"),
-            "items": .object(["type": .string("integer"), "minimum": .int(minimum), "maximum": .int(maximum)]),
-            "uniqueItems": .bool(true), "maxItems": .int(366),
-        ])
-    }
-
     private static func calendarOpaqueID(_ event: CalendarEvent) -> String {
         let wire = EventIdentityWire(
             eventID: event.identity.eventID, calendarID: event.identity.calendarID,
             sourceID: event.identity.sourceID, isDetached: event.identity.occurrence?.isDetached ?? false)
         return (try? EventIdentityWire.encoder.encode(wire).base64EncodedString()) ?? event.identity.stableID
+    }
+}
+
+private nonisolated extension PatchField {
+    func update<U>(_ key: String, _ expected: String, _ transform: (T) throws -> U) throws -> CalendarFieldUpdate<U> {
+        switch self {
+        case .unchanged: return .unchanged
+        case .clear: return .clear
+        case .set(let value): return .set(try transform(value))
+        case .invalid: throw MCPToolInputError.invalid("\(key) must be \(expected) or null.")
+        }
+    }
+
+    func bool(_ key: String) throws -> Bool? where T == Bool {
+        try optional(key, "a boolean")
+    }
+
+    func choice<U: RawRepresentable>(_ key: String) throws -> U? where T == String, U.RawValue == String {
+        guard let raw = try optional(key, "a string") else { return nil }
+        guard let parsed = U(rawValue: raw) else { throw MCPToolInputError.invalid("Invalid \(key) value.") }
+        return parsed
+    }
+
+    func elements<U>(_ key: String, _ type: String) throws -> [U] where T == [PatchField<U>] {
+        try (optional(key, "an array") ?? []).map {
+            guard let value = $0.value else { throw MCPToolInputError.invalid("\(key) must contain \(type).") }
+            return value
+        }
+    }
+}
+
+private nonisolated extension CalendarFieldUpdate {
+    func resolved(_ current: Value?) -> Value? {
+        switch self {
+        case .unchanged: current
+        case .clear: nil
+        case .set(let value): value
+        }
+    }
+
+}
+
+private nonisolated extension CalendarFieldUpdate where Value: RangeReplaceableCollection {
+    var replacement: Value? {
+        if case .clear = self { return Value() }
+        return resolved(nil)
+    }
+}
+
+private nonisolated extension MCPCalendarTools {
+    static let identityProperties: [String: MCPSchema] = [
+        "id": .string, "occurrence_start": .date, "original_start_at": .date,
+    ]
+    static let spanSchema = MCPSchema.strings(["this_event", "future_events"])
+
+    static func querySchema(freeBusy: Bool) -> MCPSchema {
+        let ids = MCPSchema.array(.string, ["minItems": 1, "uniqueItems": true])
+        var fields: [String: MCPSchema] = [
+            "from": .date, "to": .date, "calendar_ids": ids, "list_names": ids, "include_all_day": .boolean,
+        ]
+        if freeBusy {
+            fields["include_tentative"] = .boolean
+            return .object(fields, required: ["from", "to"])
+        }
+        fields["status"] = .strings(["none", "tentative", "confirmed", "canceled"])
+        fields["availability"] = .strings(["busy", "free", "tentative", "unavailable"])
+        fields["has_alarms"] = .boolean
+        fields["is_recurring"] = .boolean
+        fields["query"] = .string
+        return .object(fields)
+    }
+
+    static let participant = MCPSchema.object(
+        [
+            "name": .string, "email": .string, "url": .string, "status": .string, "role": .string,
+            "type": .string, "is_current_user": .boolean,
+        ], required: ["status", "role", "type", "is_current_user"])
+
+    static let eventSchema = MCPSchema.object(
+        [
+            "id": .string, "calendar_id": .string, "external_id": .string, "calendar_title": .string,
+            "title": .string, "start_at": .date, "end_at": .date, "is_all_day": .boolean,
+            "start_date": .date, "end_date": .date, "status": .string, "availability": .string,
+            "location": .string, "url": .string, "notes": .string, "structured_location": .anyObject,
+            "time_zone": .string, "created_at": .date, "modified_at": .date, "occurrence_start": .date,
+            "original_start_at": .date, "is_detached": .boolean, "alarms": .array(.anyObject),
+            "recurrence_rules": .array(.anyObject), "has_alarms": .boolean, "is_recurring": .boolean,
+            "list_title": .string, "organizer": participant, "attendees": .array(participant),
+        ],
+        required: [
+            "id", "calendar_id", "start_at", "end_at", "is_all_day", "status", "availability", "attendees",
+            "alarms", "recurrence_rules", "has_alarms", "is_recurring", "list_title",
+        ])
+
+    static var freeBusyOutputSchema: MCPSchema {
+        let window = MCPSchema.object(
+            [
+                "start_at": .date, "end_at": .date, "event_count": .integer, "events": .array(.anyObject),
+            ], required: ["start_at", "end_at", "event_count", "events"])
+        let free = MCPSchema.object(["start_at": .date, "end_at": .date], required: ["start_at", "end_at"])
+        return .object(
+            [
+                "from": .date, "to": .date, "busy": .array(window), "free": .array(free), "conflicts": .array(window),
+            ], required: ["from", "to", "busy", "free", "conflicts"])
+    }
+
+    static func mutationSchema(update: Bool) -> MCPSchema {
+        let text: MCPSchema = update ? .nullableString : .string
+        var fields: [String: MCPSchema] = [
+            "calendar_id": .string, "list_name": .string, "title": .string, "start_at": .date, "end_at": .date,
+            "is_all_day": .boolean, "availability": .string, "location": text, "notes": text, "time_zone": text,
+            "url": update ? .nullableString : .init("string", ["format": "uri"]),
+            "alarms": update ? .nullable(alarmsSchema) : alarmsSchema,
+            "recurrence": update ? .nullable(recurrenceSchema) : recurrenceSchema,
+        ]
+        if update {
+            fields.merge(identityProperties) { _, new in new }
+            fields["span"] = spanSchema
+        }
+        return .object(fields, required: update ? ["id"] : ["title", "start_at", "end_at"])
+    }
+
+    static var deleteSchema: MCPSchema {
+        var fields = identityProperties
+        fields["span"] = spanSchema
+        fields["confirm"] = .init("boolean", ["const": true])
+        return .object(fields, required: ["id", "confirm"])
+    }
+
+    static let deletion = MCPSchema.object(
+        [
+            "deleted": .boolean, "id": .string, "occurrence_start": .date, "original_start_at": .date,
+            "span": .string, "title": .string, "calendar_id": .string, "calendar_title": .string,
+        ], required: ["deleted", "id", "span", "title", "calendar_id", "calendar_title"])
+
+    static var alarmsSchema: MCPSchema {
+        let email = MCPSchema("string", ["format": "email"])
+        let alarms: [MCPSchema] = [
+            .object(
+                [
+                    "type": .init(nil, ["const": "relative"]),
+                    "minutes": .init(
+                        "integer", ["minimum": 0, "maximum": .int(CalendarAlarmInput.maximumRelativeMinutes)]),
+                    "email_address": email,
+                ], required: ["type", "minutes"]),
+            .object(
+                [
+                    "type": .init(nil, ["const": "absolute"]), "at": .date, "email_address": email,
+                ], required: ["type", "at"]),
+            .object(
+                [
+                    "type": .init(nil, ["const": "proximity"]), "proximity": .init(nil, ["enum": ["enter", "leave"]]),
+                    "location_title": .string, "latitude": .init("number", ["minimum": -90, "maximum": 90]),
+                    "longitude": .init("number", ["minimum": -180, "maximum": 180]),
+                    "radius": .init("number", ["exclusiveMinimum": 0]), "email_address": email,
+                ], required: ["type", "location_title", "latitude", "longitude"]),
+        ]
+        return .array(.init(nil, ["oneOf": .array(alarms.map(\.value))]), ["maxItems": 20])
+    }
+
+    static var recurrenceSchema: MCPSchema {
+        func integers(_ min: Int, _ max: Int) -> MCPSchema {
+            .array(
+                .init("integer", ["minimum": .int(min), "maximum": .int(max)]),
+                ["uniqueItems": true, "maxItems": 366])
+        }
+        return .object(
+            [
+                "frequency": .init(nil, ["enum": ["daily", "weekly", "monthly", "yearly"]]),
+                "interval": .init("integer", ["minimum": 1, "maximum": .int(CalendarRecurrenceRule.maximumInterval)]),
+                "by_day": .array(.string, ["uniqueItems": true]),
+                "by_month_day": integers(-31, 31), "by_month": integers(1, 12), "by_week_no": integers(-53, 53),
+                "by_year_day": integers(-366, 366), "by_set_pos": integers(-366, 366), "end_at": .date,
+                "occurrence_count": .init("integer", ["minimum": 1]),
+            ], required: ["frequency"])
     }
 }
