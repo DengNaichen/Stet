@@ -8,12 +8,15 @@
     @Observable
     final class MacMeetingViewModel: MacCalendarSettingsAppModeling {
         private let coordinator: any MacMeetingCoordinating
-        private let observed: PresentationValue<MacMeetingSnapshot>
-        private var snapshot: MacMeetingSnapshot { observed.value }
+        private var snapshot: MacMeetingSnapshot
+        @ObservationIgnored private var subscription: AnyCancellable?
 
         init(coordinator: any MacMeetingCoordinating) {
             self.coordinator = coordinator
-            observed = PresentationValue(coordinator.meetingSnapshot, updates: coordinator.meetingSnapshots)
+            snapshot = coordinator.meetingSnapshot
+            subscription = coordinator.meetingSnapshots.sink { [weak self] in
+                self?.snapshot = $0
+            }
         }
 
         var meetingSpeakerSettings: MeetingSpeakerSettings { coordinator.meetingSpeakerSettings }
@@ -36,12 +39,12 @@
 
         func setCalendarMeetingsEnabled(_ enabled: Bool) async {
             await coordinator.setCalendarMeetingsEnabled(enabled)
-            observed.value = coordinator.meetingSnapshot
+            snapshot = coordinator.meetingSnapshot
         }
 
         func setSelectedCalendarIDs(_ ids: Set<String>) async {
             await coordinator.setSelectedCalendarIDs(ids)
-            observed.value = coordinator.meetingSnapshot
+            snapshot = coordinator.meetingSnapshot
         }
     }
 #endif

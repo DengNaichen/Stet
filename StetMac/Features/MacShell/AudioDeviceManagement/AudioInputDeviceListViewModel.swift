@@ -8,17 +8,24 @@
     @Observable
     final class AudioInputDeviceListViewModel {
         private let deviceManager: AudioDeviceSelectionManager
-        private let selected: PresentationValue<AudioHardwareDevice?>
-        private let devices: PresentationValue<[AudioHardwareDevice]>
+        private(set) var selectedDevice: AudioHardwareDevice?
+        private var availableDevices: [AudioHardwareDevice]
+        @ObservationIgnored private var selectedDeviceSubscription: AnyCancellable?
+        @ObservationIgnored private var availableDevicesSubscription: AnyCancellable?
 
         init(deviceManager: AudioDeviceSelectionManager = .shared) {
             self.deviceManager = deviceManager
-            selected = PresentationValue(deviceManager.selectedDevice, updates: deviceManager.$selectedDevice)
-            devices = PresentationValue(deviceManager.availableDevices, updates: deviceManager.$availableDevices)
+            selectedDevice = deviceManager.selectedDevice
+            availableDevices = deviceManager.availableDevices
+            selectedDeviceSubscription = deviceManager.$selectedDevice.sink { [weak self] in
+                self?.selectedDevice = $0
+            }
+            availableDevicesSubscription = deviceManager.$availableDevices.sink { [weak self] in
+                self?.availableDevices = $0
+            }
         }
 
-        var selectedDevice: AudioHardwareDevice? { selected.value }
-        var externalDevices: [AudioHardwareDevice] { devices.value.filter { !$0.isBuiltIn } }
+        var externalDevices: [AudioHardwareDevice] { availableDevices.filter { !$0.isBuiltIn } }
 
         /// Refreshes the device list and keeps it current while a device UI is visible.
         func startMonitoring() {
