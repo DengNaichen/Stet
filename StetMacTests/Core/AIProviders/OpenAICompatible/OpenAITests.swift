@@ -54,14 +54,15 @@ struct OpenAITests {
         #expect(sdkConfiguration.customHeaders["X-Test"] == "1")
     }
 
-    @Test func openAIRewriteServiceUsesFallbackOutputParsing() async throws {
-        let session = TestURLSessionFactory.makeSession { request in
-            let body =
-                try JSONSerialization.jsonObject(with: TestSupport.requestBodyData(from: request)) as? [String: Any]
-            let input = try #require(body?["input"] as? [[String: Any]])
+    @Test(arguments: [false, true])
+    func parsesOutputWithOrWithoutUnknownSDKItem(unknownItem: Bool) async throws {
+        let expected = unknownItem ? "recovered rewrite" : "rewritten"
+        let session = URLProtocolStub.makeSession { request in
+            let body = try TestSupport.jsonBody(from: request)
+            let input = try #require(body["input"] as? [[String: Any]])
             #expect((input.first?["role"] as? String) == "system")
             #expect((input.last?["content"] as? String)?.contains("Instruction:") == true)
-            let textConfiguration = try #require(body?["text"] as? [String: Any])
+            let textConfiguration = try #require(body["text"] as? [String: Any])
             let format = try #require(textConfiguration["format"] as? [String: Any])
             #expect(format["type"] as? String == "json_schema")
             #expect(format["name"] as? String == "rewrite_output")
@@ -72,6 +73,7 @@ struct OpenAITests {
 
             let response = HTTPURLResponse(
                 url: try #require(request.url), statusCode: 200, httpVersion: nil, headerFields: nil)!
+            let reasoning = unknownItem ? #"{"id":"reasoning-1","type":"reasoning_mystery","content":[]},"# : ""
             let data = Data(
                 """
                 {
@@ -85,6 +87,7 @@ struct OpenAITests {
                   "model": "test-model",
                   "object": "response",
                   "output": [
+                    \(reasoning)
                     {
                       "id": "msg-1",
                       "type": "message",
@@ -92,7 +95,7 @@ struct OpenAITests {
                       "content": [
                         {
                           "type": "output_text",
-                          "text": "{\\\"text\\\":\\\"rewritten\\\"}",
+                          "text": "{\\\"text\\\":\\\"\(expected)\\\"}",
                           "annotations": [],
                           "logprobs": []
                         }
@@ -127,18 +130,12 @@ struct OpenAITests {
         )
 
         let text = try await service.rewrite(
-            .cleanup(
-                "hello",
-                audience: .human,
-                preferredSpellings: ["OpenAI"]
-            )
-        )
-
-        #expect(text == "rewritten")
+            unknownItem ? .cleanup("hello") : .cleanup("hello", audience: .human, preferredSpellings: ["OpenAI"]))
+        #expect(text == expected)
     }
 
     @Test func openAIRewriteServiceMapsProviderErrors() async {
-        let session = TestURLSessionFactory.makeSession { request in
+        let session = URLProtocolStub.makeSession { request in
             let response = HTTPURLResponse(
                 url: try #require(request.url), statusCode: 401, httpVersion: nil, headerFields: nil)!
             return (
@@ -156,90 +153,19 @@ struct OpenAITests {
         }
     }
 
-    @Test func openAIRewriteServiceRecoversTextFromRawResponseWhenSDKDecodingFails() async throws {
-        let session = TestURLSessionFactory.makeSession { request in
-            let response = HTTPURLResponse(
-                url: try #require(request.url), statusCode: 200, httpVersion: nil, headerFields: nil)!
-            let data = Data(
-                """
-                {
-                  "created_at": 123,
-                  "error": null,
-                  "id": "resp-1",
-                  "incomplete_details": null,
-                  "instructions": null,
-                  "max_output_tokens": null,
-                  "metadata": {},
-                  "model": "test-model",
-                  "object": "response",
-                  "output": [
-                    {
-                      "id": "reasoning-1",
-                      "type": "reasoning_mystery",
-                      "content": []
-                    },
-                    {
-                      "id": "msg-1",
-                      "type": "message",
-                      "role": "assistant",
-                      "content": [
-                        {
-                          "type": "output_text",
-                          "text": "{\\\"text\\\":\\\"recovered rewrite\\\"}",
-                          "annotations": [],
-                          "logprobs": []
-                        }
-                      ],
-                      "status": "completed"
-                    }
-                  ],
-                  "parallel_tool_calls": false,
-                  "previous_response_id": null,
-                  "reasoning": null,
-                  "status": "completed",
-                  "temperature": null,
-                  "text": {
-                    "format": {
-                      "type": "text"
-                    }
-                  },
-                  "tool_choice": "auto",
-                  "tools": [],
-                  "top_p": null,
-                  "truncation": null,
-                  "usage": null,
-                  "user": null
-                }
-                """.utf8
-            )
-            return (response, data)
-        }
-        let service = OpenAIRewriteService(
-            configuration: makeRewriteConfiguration(),
-            session: session
-        )
-
-        let text = try await service.rewrite(
-            .cleanup("hello")
-        )
-
-        #expect(text == "recovered rewrite")
-    }
-
     @Test func openAICompatibleChineseProviderUsesChatCompletionsEndpoint() async throws {
-        let session = TestURLSessionFactory.makeSession { request in
+        let session = URLProtocolStub.makeSession { request in
             #expect(request.url?.absoluteString == "https://api.deepseek.com/v1/chat/completions")
             #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer sk-test")
 
-            let body =
-                try JSONSerialization.jsonObject(with: TestSupport.requestBodyData(from: request)) as? [String: Any]
-            #expect(body?["model"] as? String == "deepseek-flash")
-            let thinking = try #require(body?["thinking"] as? [String: Any])
+            let body = try TestSupport.jsonBody(from: request)
+            #expect(body["model"] as? String == "deepseek-flash")
+            let thinking = try #require(body["thinking"] as? [String: Any])
             #expect(thinking["type"] as? String == "disabled")
-            #expect(body?["reasoning_effort"] == nil)
-            let responseFormat = try #require(body?["response_format"] as? [String: Any])
+            #expect(body["reasoning_effort"] == nil)
+            let responseFormat = try #require(body["response_format"] as? [String: Any])
             #expect(responseFormat["type"] as? String == "json_object")
-            let messages = try #require(body?["messages"] as? [[String: Any]])
+            let messages = try #require(body["messages"] as? [[String: Any]])
             #expect(messages.count == 2)
             #expect(messages.first?["role"] as? String == "system")
             #expect(messages.last?["role"] as? String == "user")
@@ -284,10 +210,9 @@ struct OpenAITests {
     }
 
     @Test func groqGPTOSSUsesStrictJSONSchema() async throws {
-        let session = TestURLSessionFactory.makeSession { request in
-            let body =
-                try JSONSerialization.jsonObject(with: TestSupport.requestBodyData(from: request)) as? [String: Any]
-            let responseFormat = try #require(body?["response_format"] as? [String: Any])
+        let session = URLProtocolStub.makeSession { request in
+            let body = try TestSupport.jsonBody(from: request)
+            let responseFormat = try #require(body["response_format"] as? [String: Any])
             #expect(responseFormat["type"] as? String == "json_schema")
             let jsonSchema = try #require(responseFormat["json_schema"] as? [String: Any])
             #expect(jsonSchema["name"] as? String == "rewrite_output")
@@ -318,14 +243,18 @@ struct OpenAITests {
         #expect(text == "Groq rewrite")
     }
 
-    @Test func cloudRewriteRejectsMalformedStructuredOutput() async {
-        let session = TestURLSessionFactory.makeSession { request in
+    @Test(arguments: [
+        (200, #"{"choices":[{"message":{"content":"plain text"}}]}"#, OpenAIError.invalidResponse(provider: .deepSeek)),
+        (
+            401, #"{"error":{"message":"invalid deepseek key"}}"#,
+            .api(provider: .deepSeek, statusCode: 401, message: "invalid deepseek key")
+        ),
+    ])
+    func chatCompletionFailure(status: Int, body: String, expected: StetAI.OpenAIError) async {
+        let session = URLProtocolStub.makeSession { request in
             let response = HTTPURLResponse(
-                url: try #require(request.url), statusCode: 200, httpVersion: nil, headerFields: nil)!
-            return (
-                response,
-                Data(#"{"choices":[{"message":{"content":"plain text"}}]}"#.utf8)
-            )
+                url: try #require(request.url), statusCode: status, httpVersion: nil, headerFields: nil)!
+            return (response, Data(body.utf8))
         }
         let service = OpenAIRewriteService(
             configuration: makeRewriteConfiguration(
@@ -335,30 +264,9 @@ struct OpenAITests {
             session: session
         )
 
-        await #expect(throws: OpenAIError.invalidResponse(provider: .deepSeek)) {
+        await #expect(throws: expected) {
             try await service.rewrite(.cleanup("hello"))
         }
     }
 
-    @Test func openAICompatibleChineseProviderMapsChatCompletionsErrors() async {
-        let session = TestURLSessionFactory.makeSession { request in
-            let response = HTTPURLResponse(
-                url: try #require(request.url), statusCode: 401, httpVersion: nil, headerFields: nil)!
-            return (
-                response,
-                Data(#"{"error":{"message":"invalid deepseek key"}}"#.utf8)
-            )
-        }
-        let service = OpenAIRewriteService(
-            configuration: makeRewriteConfiguration(
-                provider: .deepSeek,
-                baseURL: URL(string: "https://api.deepseek.com/v1")!
-            ),
-            session: session
-        )
-
-        await #expect(throws: OpenAIError.api(provider: .deepSeek, statusCode: 401, message: "invalid deepseek key")) {
-            try await service.rewrite(.cleanup("hello"))
-        }
-    }
 }

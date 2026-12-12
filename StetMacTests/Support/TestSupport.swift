@@ -40,6 +40,11 @@ enum TestSupport {
         }
     }
 
+    static func jsonBody(from request: URLRequest) throws -> [String: Any] {
+        let data = try requestBodyData(from: request)
+        return try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+
     static func requestBodyData(from request: URLRequest) throws -> Data {
         if let httpBody = request.httpBody {
             return httpBody
@@ -54,18 +59,16 @@ enum TestSupport {
 
         var data = Data()
         let bufferSize = 4_096
-        let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: bufferSize)
-        defer { buffer.deallocate() }
-
+        var buffer = [UInt8](repeating: 0, count: bufferSize)
         while stream.hasBytesAvailable {
-            let bytesRead = stream.read(buffer, maxLength: bufferSize)
+            let bytesRead = stream.read(&buffer, maxLength: bufferSize)
             if bytesRead < 0 {
                 throw stream.streamError ?? TestError.expected
             }
             if bytesRead == 0 {
                 break
             }
-            data.append(buffer, count: bytesRead)
+            data.append(contentsOf: buffer.prefix(bytesRead))
         }
 
         return data
@@ -416,35 +419,29 @@ actor RecordingRewriteService: TextRewriteService {
     }
 }
 
-final class URLProtocolStub: URLProtocol {
+final class URLProtocolStub: URLProtocol, @unchecked Sendable {
     static let sessionIdentifierHeader = "X-Stet-Test-Session-ID"
 
     private static let lock = NSLock()
     private static var handlers: [String: @Sendable (URLRequest) throws -> (HTTPURLResponse, Data)] = [:]
 
-    static func configure(
-        sessionID: String,
-        handler: @escaping @Sendable (URLRequest) throws -> (HTTPURLResponse, Data)
-    ) {
-        lock.lock()
-        defer { lock.unlock() }
-        handlers[sessionID] = handler
+    static func makeSession(
+        handler: (@Sendable (URLRequest) throws -> (HTTPURLResponse, Data))? = nil
+    ) -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [URLProtocolStub.self]
+        let id = UUID().uuidString
+        configuration.httpAdditionalHeaders = [sessionIdentifierHeader: id]
+        lock.withLock { handlers[id] = handler }
+        return URLSession(configuration: configuration)
     }
 
-    override class func canInit(with request: URLRequest) -> Bool {
-        true
-    }
-
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest {
-        request
-    }
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
-        URLProtocolStub.lock.lock()
-        let sessionID = request.value(forHTTPHeaderField: URLProtocolStub.sessionIdentifierHeader)
-        let handler = sessionID.flatMap { URLProtocolStub.handlers[$0] }
-        URLProtocolStub.lock.unlock()
-
+        let sessionID = request.value(forHTTPHeaderField: Self.sessionIdentifierHeader)
+        let handler = Self.lock.withLock { sessionID.flatMap { Self.handlers[$0] } }
         guard let handler else {
             client?.urlProtocol(self, didFailWithError: TestError.expected)
             return
@@ -461,26 +458,6 @@ final class URLProtocolStub: URLProtocol {
     }
 
     override func stopLoading() {}
-}
-
-enum TestURLSessionFactory {
-    static func makeSession(
-        handler: (@Sendable (URLRequest) throws -> (HTTPURLResponse, Data))? = nil
-    ) -> URLSession {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.protocolClasses = [URLProtocolStub.self]
-
-        let sessionID = UUID().uuidString
-        var additionalHeaders = configuration.httpAdditionalHeaders ?? [:]
-        additionalHeaders[URLProtocolStub.sessionIdentifierHeader] = sessionID
-        configuration.httpAdditionalHeaders = additionalHeaders
-
-        if let handler {
-            URLProtocolStub.configure(sessionID: sessionID, handler: handler)
-        }
-
-        return URLSession(configuration: configuration)
-    }
 }
 
 /// Holds an async dependency at a known suspension, even if its caller is cancelled.

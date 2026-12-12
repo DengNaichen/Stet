@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 
 @testable import StetAI
@@ -7,10 +8,9 @@ import Testing
 @Suite("Structured Rewrite Services", .serialized)
 struct StructuredRewriteServiceTests {
     @Test func googleRequestsSchemaAndExtractsText() async throws {
-        let session = TestURLSessionFactory.makeSession { request in
-            let body =
-                try JSONSerialization.jsonObject(with: TestSupport.requestBodyData(from: request)) as? [String: Any]
-            let generationConfig = try #require(body?["generationConfig"] as? [String: Any])
+        let session = URLProtocolStub.makeSession { request in
+            let body = try TestSupport.jsonBody(from: request)
+            let generationConfig = try #require(body["generationConfig"] as? [String: Any])
             #expect(generationConfig["responseMimeType"] as? String == "application/json")
             let schema = try #require(generationConfig["responseJsonSchema"] as? [String: Any])
             #expect(schema["required"] as? [String] == ["text"])
@@ -38,10 +38,9 @@ struct StructuredRewriteServiceTests {
     }
 
     @Test func anthropicRequestsSchemaAndExtractsText() async throws {
-        let session = TestURLSessionFactory.makeSession { request in
-            let body =
-                try JSONSerialization.jsonObject(with: TestSupport.requestBodyData(from: request)) as? [String: Any]
-            let outputConfig = try #require(body?["output_config"] as? [String: Any])
+        let session = URLProtocolStub.makeSession { request in
+            let body = try TestSupport.jsonBody(from: request)
+            let outputConfig = try #require(body["output_config"] as? [String: Any])
             let format = try #require(outputConfig["format"] as? [String: Any])
             #expect(format["type"] as? String == "json_schema")
             let schema = try #require(format["schema"] as? [String: Any])
@@ -69,9 +68,9 @@ struct StructuredRewriteServiceTests {
     }
 
     @Test func googleRejectsMalformedStructuredOutputWithoutRetrying() async {
-        var requestCount = 0
-        let session = TestURLSessionFactory.makeSession { request in
-            requestCount += 1
+        let requestCount = OSAllocatedUnfairLock(initialState: 0)
+        let session = URLProtocolStub.makeSession { request in
+            requestCount.withLock { $0 += 1 }
             let response = HTTPURLResponse(
                 url: try #require(request.url), statusCode: 200, httpVersion: nil, headerFields: nil)!
             return (
@@ -89,6 +88,6 @@ struct StructuredRewriteServiceTests {
         await #expect(throws: GoogleError.invalidStructuredOutput) {
             try await service.rewrite(.cleanup("hello"))
         }
-        #expect(requestCount == 1)
+        #expect(requestCount.withLock { $0 } == 1)
     }
 }
