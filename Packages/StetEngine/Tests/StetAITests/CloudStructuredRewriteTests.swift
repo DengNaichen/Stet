@@ -544,6 +544,66 @@ struct CloudStructuredRewriteTests {
     private static let standardChatResponse =
         #"{"id":"chat-test","object":"chat.completion","created":1,"model":"test","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"{\"text\":\"OK\"}"}}]}"#
 
+    @Test(arguments: [DictationProvider.openAI, .deepSeek, .google, .anthropic])
+    func hotwordJudgmentUsesProviderEnvelopeAndRecordsOnce(provider: DictationProvider) async throws {
+        let usage = APIUsageStore(storageURL: nil)
+        let session = TestHTTP.makeSession { request in
+            let body = try TestHTTP.jsonBody(from: request)
+            #expect(request.timeoutInterval == 30)
+            let text = #"{"version":1,"unnecessaryHotwords":["Stet"]}"#
+            let response: [String: Any]
+            switch provider {
+            case .google:
+                let config = try #require(body["generationConfig"] as? [String: Any])
+                #expect(config["responseJsonSchema"] == nil)
+                #expect(config["maxOutputTokens"] as? Int == 4096)
+                #expect(body["systemInstruction"] != nil)
+                response = ["candidates": [["content": ["parts": [["text": text]]]]]]
+            case .anthropic:
+                #expect(request.value(forHTTPHeaderField: "x-api-key") == "test")
+                #expect(body["output_config"] == nil)
+                #expect(body["max_tokens"] as? Int == 4096)
+                response = ["content": [["type": "text", "text": text]]]
+            default:
+                #expect(request.url?.path.hasSuffix("/chat/completions") == true)
+                #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test")
+                #expect(body["response_format"] as? [String: String] == ["type": "json_object"])
+                if provider == .deepSeek { #expect(body["thinking"] as? [String: String] == ["type": "disabled"]) }
+                response = ["choices": [["message": ["content": text]]]]
+            }
+            let data = try JSONSerialization.data(withJSONObject: response)
+            return try TestHTTP.response(for: request, body: String(decoding: data, as: UTF8.self))
+        }
+        defer { session.invalidateAndCancel() }
+        let service = CloudHotwordLearningJudgeService(
+            configuration: DictationProviderConfigurationResolver.transportConfiguration(
+                provider: provider, apiKey: " test ", model: "test-model"),
+            session: session, usageRecorder: usage)
+        let history = HotwordLearningHistory(
+            id: UUID(), hotwords: [.init(term: "Stet", source: .manual)], withHotwords: "Stet", withoutHotwords: "Stet")
+        let response = try await service.judge(.init(histories: [history]))
+        #expect(response.unnecessaryHotwords == ["Stet"])
+        let bucket = try #require(usage.allBuckets().first)
+        #expect(bucket.feature == .hotwordLearning)
+        #expect(bucket.callCount == 1)
+        #expect(bucket.failedCount == 0)
+    }
+
+    @Test func anthropicNonRetryableFailureIsRecordedOnce() async throws {
+        let attempts = RequestCounter()
+        let usage = APIUsageStore(storageURL: nil)
+        let session = TestHTTP.makeSession { request in
+            attempts.increment()
+            return try TestHTTP.response(for: request, body: #"{"error":{"message":"out of credits"}}"#, statusCode: 402)
+        }
+        defer { session.invalidateAndCancel() }
+        let service = AnthropicRewriteService(apiKey: "test", model: "test-model", session: session, usageRecorder: usage)
+        await #expect(throws: AnthropicError.self) { try await service.rewrite(.cleanup("hello")) }
+        #expect(attempts.value == 1)
+        #expect(usage.allBuckets().first?.failedCount == 1)
+        #expect(usage.providerHealth(for: .anthropic)?.status == .quotaExhausted)
+    }
+
     private func makeConfiguration(provider: DictationProvider) -> RewriteProviderConfiguration {
         let thinkingLevel: RewriteThinkingLevel? =
             switch provider {
