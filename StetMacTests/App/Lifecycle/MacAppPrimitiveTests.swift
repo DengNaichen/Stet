@@ -88,6 +88,18 @@
             #expect(AppUpdateManager.isNoUpdateFoundError(wrongDomain) == false)
         }
 
+        @Test func finishingWithoutAResultClearsTheManualCheck() {
+            let manager = AppUpdateManager()
+            let menu = MacAppUpdateViewModel(coordinator: manager)
+            manager.updateCheckRequested(sessionInProgress: false)
+            #expect(menu.isChecking)
+
+            manager.finishPendingCheck()
+
+            #expect(menu.state == .idle)
+            #expect(!manager.updateSnapshot.isChecking)
+        }
+
         @Test func configureUpdateWindowChromeRemovesTitlebarSeparator() {
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 380, height: 140),

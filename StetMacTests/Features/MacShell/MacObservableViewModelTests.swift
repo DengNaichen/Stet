@@ -27,6 +27,27 @@
             #expect(!model.automaticallyChecksForUpdates)
         }
 
+        @Test func availabilityRestoresMenuAndRefocusingDoesNotStartAnotherCheck() {
+            let manager = AppUpdateManager()
+            let menu = MacAppUpdateViewModel(coordinator: manager)
+            let settings = MacGeneralSettingsViewModel(defaults: TestSupport.makeUserDefaults())
+            settings.configure(appModel: GeneralSettingsCoordinator(), appUpdateManager: menu)
+
+            manager.updateCheckRequested(sessionInProgress: false)
+            manager.updateCheckAvailabilityChanged(false)
+            #expect(!menu.canCheckForUpdates)
+            #expect(menu.isChecking)
+            #expect(settings.updateSettings.isCheckingForUpdates)
+
+            manager.updateCheckAvailabilityChanged(true)
+            #expect(menu.canCheckForUpdates)
+            #expect(!menu.isChecking)
+            manager.updateCheckRequested(sessionInProgress: true)
+            #expect(!menu.isChecking)
+            #expect(settings.updateSettings.canCheckForUpdates)
+            #expect(!settings.updateSettings.isCheckingForUpdates)
+        }
+
         @Test func generalSettingsReceivesTheNewUpdateSnapshotSynchronously() {
             let coordinator = UpdateCoordinator()
             let model = MacAppUpdateViewModel(coordinator: coordinator)
