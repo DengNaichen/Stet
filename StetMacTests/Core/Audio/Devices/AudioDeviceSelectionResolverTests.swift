@@ -6,10 +6,10 @@
 
     @Suite("Audio Device Selection Resolver")
     struct AudioDeviceSelectionResolverTests {
+        private let builtIn = TestSupport.builtInMic
+        private let usb = TestSupport.usbMic
+
         @Test func builtInDefaultPrefersBuiltInWhenPresent() {
-            let builtIn = makeDevice(
-                id: 1, uid: "built-in", name: "MacBook Microphone", transportType: kAudioDeviceTransportTypeBuiltIn)
-            let usb = makeDevice(id: 2, uid: "usb", name: "USB Mic", transportType: kAudioDeviceTransportTypeUSB)
 
             let resolution = AudioDeviceSelectionResolver.resolve(
                 availableDevices: [usb, builtIn],
@@ -23,8 +23,7 @@
         }
 
         @Test func builtInDefaultFallsBackToSystemDefaultWhenNoBuiltInExists() {
-            let usb = makeDevice(id: 2, uid: "usb", name: "USB Mic", transportType: kAudioDeviceTransportTypeUSB)
-            let bluetooth = makeDevice(
+            let bluetooth = Stet.AudioHardwareDevice(
                 id: 3, uid: "bt", name: "AirPods", transportType: kAudioDeviceTransportTypeBluetooth)
 
             let resolution = AudioDeviceSelectionResolver.resolve(
@@ -39,9 +38,6 @@
         }
 
         @Test func externalPreferenceUsesMatchingAvailableDevice() {
-            let builtIn = makeDevice(
-                id: 1, uid: "built-in", name: "MacBook Microphone", transportType: kAudioDeviceTransportTypeBuiltIn)
-            let usb = makeDevice(id: 2, uid: "usb", name: "USB Mic", transportType: kAudioDeviceTransportTypeUSB)
 
             let resolution = AudioDeviceSelectionResolver.resolve(
                 availableDevices: [builtIn, usb],
@@ -55,9 +51,6 @@
         }
 
         @Test func missingExternalPreferenceFallsBackToBuiltIn() {
-            let builtIn = makeDevice(
-                id: 1, uid: "built-in", name: "MacBook Microphone", transportType: kAudioDeviceTransportTypeBuiltIn)
-            let usb = makeDevice(id: 2, uid: "usb", name: "USB Mic", transportType: kAudioDeviceTransportTypeUSB)
 
             let resolution = AudioDeviceSelectionResolver.resolve(
                 availableDevices: [builtIn],
@@ -71,17 +64,4 @@
         }
     }
 
-    private func makeDevice(
-        id: AudioDeviceID,
-        uid: String,
-        name: String,
-        transportType: UInt32
-    ) -> Stet.AudioHardwareDevice {
-        Stet.AudioHardwareDevice(
-            id: id,
-            uid: uid,
-            name: name,
-            transportType: transportType
-        )
-    }
 #endif

@@ -7,11 +7,11 @@
     @MainActor
     @Suite("Audio Device Selection Manager")
     struct AudioDeviceSelectionManagerTests {
+        private let builtIn = TestSupport.builtInMic
+        private let usb = TestSupport.usbMic
+
         @Test func currentRecordingDeviceMatchesActiveDevice() {
             let defaults = TestSupport.makeUserDefaults()
-            let builtIn = makeDevice(
-                id: 1, uid: "built-in", name: "MacBook Microphone", transportType: kAudioDeviceTransportTypeBuiltIn)
-            let usb = makeDevice(id: 2, uid: "usb", name: "USB Mic", transportType: kAudioDeviceTransportTypeUSB)
             let provider = TestAudioDeviceProvider(
                 inputDevices: [builtIn, usb],
                 defaultInputDevice: usb
@@ -27,9 +27,6 @@
 
         @Test func refreshDevicesFallsBackToBuiltInButPreservesExternalPreference() {
             let defaults = TestSupport.makeUserDefaults()
-            let builtIn = makeDevice(
-                id: 1, uid: "built-in", name: "MacBook Microphone", transportType: kAudioDeviceTransportTypeBuiltIn)
-            let usb = makeDevice(id: 2, uid: "usb", name: "USB Mic", transportType: kAudioDeviceTransportTypeUSB)
             let provider = TestAudioDeviceProvider(
                 inputDevices: [builtIn, usb],
                 defaultInputDevice: builtIn
@@ -56,9 +53,6 @@
 
         @Test func refreshDevicesRestoresExternalDeviceWhenItReturns() {
             let defaults = TestSupport.makeUserDefaults()
-            let builtIn = makeDevice(
-                id: 1, uid: "built-in", name: "MacBook Microphone", transportType: kAudioDeviceTransportTypeBuiltIn)
-            let usb = makeDevice(id: 2, uid: "usb", name: "USB Mic", transportType: kAudioDeviceTransportTypeUSB)
             let provider = TestAudioDeviceProvider(
                 inputDevices: [builtIn, usb],
                 defaultInputDevice: builtIn
@@ -83,9 +77,6 @@
 
         @Test func selectingBuiltInDefaultDuringFallbackClearsStoredExternalPreference() {
             let defaults = TestSupport.makeUserDefaults()
-            let builtIn = makeDevice(
-                id: 1, uid: "built-in", name: "MacBook Microphone", transportType: kAudioDeviceTransportTypeBuiltIn)
-            let usb = makeDevice(id: 2, uid: "usb", name: "USB Mic", transportType: kAudioDeviceTransportTypeUSB)
             let provider = TestAudioDeviceProvider(
                 inputDevices: [builtIn, usb],
                 defaultInputDevice: builtIn
@@ -134,17 +125,4 @@
         }
     }
 
-    private func makeDevice(
-        id: AudioDeviceID,
-        uid: String,
-        name: String,
-        transportType: UInt32
-    ) -> Stet.AudioHardwareDevice {
-        Stet.AudioHardwareDevice(
-            id: id,
-            uid: uid,
-            name: name,
-            transportType: transportType
-        )
-    }
 #endif

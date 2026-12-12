@@ -2,6 +2,9 @@ import AppKit
 @preconcurrency import AVFoundation
 import Foundation
 import StetAI
+import StetCore
+import Testing
+import CoreAudio
 
 @testable import Stet
 
@@ -217,7 +220,7 @@ final class TestTextInjectionService: TextInjectionService {
     }
 }
 
-actor ControllableSpeechService: SpeechService, AudioLevelSource {
+actor ControllableSpeechService: SpeechService, TestAudioLevelSource {
     enum StartBehavior: Sendable {
         case immediate
         case suspended
@@ -236,7 +239,7 @@ actor ControllableSpeechService: SpeechService, AudioLevelSource {
         case fail(any Error & Sendable)
     }
 
-    private let audioLevelBridge = LatestValueBroadcast<Double>()
+    let audioLevelBridge = LatestValueBroadcast<Double>()
     private var startContinuation: CheckedContinuation<Void, Error>?
     private var activationContinuation: CheckedContinuation<Void, Error>?
     private var stopContinuation: CheckedContinuation<SpeechTranscriptionResult, Error>?
@@ -369,9 +372,6 @@ actor ControllableSpeechService: SpeechService, AudioLevelSource {
         audioLevelBridge.emit(level)
     }
 
-    func makeAudioLevelStream() async -> AsyncStream<Double> {
-        audioLevelBridge.makeStream()
-    }
 }
 
 actor RecordingRewriteService: TextRewriteService {
@@ -431,12 +431,6 @@ final class URLProtocolStub: URLProtocol {
         handlers[sessionID] = handler
     }
 
-    static func reset(sessionID: String) {
-        lock.lock()
-        defer { lock.unlock() }
-        handlers.removeValue(forKey: sessionID)
-    }
-
     override class func canInit(with request: URLRequest) -> Bool {
         true
     }
@@ -470,10 +464,6 @@ final class URLProtocolStub: URLProtocol {
 }
 
 enum TestURLSessionFactory {
-    static func makeSession() -> URLSession {
-        makeSession(handler: nil)
-    }
-
     static func makeSession(
         handler: (@Sendable (URLRequest) throws -> (HTTPURLResponse, Data))? = nil
     ) -> URLSession {
@@ -669,3 +659,189 @@ actor TestSuspensionGate {
         }
     }
 #endif
+
+protocol TestAudioLevelSource: AudioLevelSource {
+    var audioLevelBridge: LatestValueBroadcast<Double> { get }
+}
+
+extension TestAudioLevelSource {
+    func makeAudioLevelStream() async -> AsyncStream<Double> { audioLevelBridge.makeStream() }
+}
+
+extension TestSupport {
+    nonisolated static func makeAudioFile() throws -> URL {
+        let url = temporaryFileURL(ext: "wav")
+        try Data("audio-bytes".utf8).write(to: url)
+        return url
+    }
+}
+actor TestTranscriptionService: AudioFileTranscriptionService {
+    enum Outcome: Sendable {
+        case success(String)
+        case failure(any Error & Sendable)
+    }
+
+    private(set) var outcome: Outcome
+    private var gate: TestSuspensionGate?
+    private var nilPromptGate: TestSuspensionGate?
+    private var nilPromptOutcome: Outcome?
+
+    func setGate(_ gate: TestSuspensionGate) { self.gate = gate }
+    func setNilPromptGate(_ gate: TestSuspensionGate) { nilPromptGate = gate }
+    func setNilPromptOutcome(_ outcome: Outcome) { nilPromptOutcome = outcome }
+    private var callCountValue = 0
+    private var lastInvocationValue: (fileURL: URL, languageCode: String?, prompt: String?, duration: TimeInterval?)?
+    private var promptsValue: [String?] = []
+
+    init(result: String) {
+        self.outcome = .success(result)
+    }
+
+    init(outcome: Outcome) {
+        self.outcome = outcome
+    }
+
+    func setOutcome(_ outcome: Outcome) {
+        self.outcome = outcome
+    }
+
+    func transcribe(
+        audioFileAt fileURL: URL,
+        languageCode: String?,
+        prompt: String?,
+        audioDurationSeconds: TimeInterval?
+    ) async throws -> TranscriptionResult {
+        callCountValue += 1
+        lastInvocationValue = (
+            fileURL: fileURL, languageCode: languageCode, prompt: prompt, duration: audioDurationSeconds
+        )
+        promptsValue.append(prompt)
+        #expect(!fileURL.path.isEmpty)
+        if prompt == nil {
+            await nilPromptGate?.wait()
+            try Task.checkCancellation()
+            if let nilPromptOutcome { return try result(for: nilPromptOutcome, languageCode: languageCode) }
+        }
+        await gate?.wait()
+        return try result(for: outcome, languageCode: languageCode)
+    }
+
+    private func result(for outcome: Outcome, languageCode: String?) throws -> TranscriptionResult {
+        switch outcome {
+        case .success(let value):
+            return TranscriptionResult(text: value, languageCode: languageCode)
+        case .failure(let error):
+            throw error
+        }
+    }
+
+    func callCount() -> Int {
+        callCountValue
+    }
+
+    func prompts() -> [String?] {
+        promptsValue
+    }
+
+    func lastInvocation() -> (fileURL: URL, languageCode: String?, prompt: String?, duration: TimeInterval?)? {
+        lastInvocationValue
+    }
+}
+
+extension TestSupport {
+    nonisolated static let builtInMic = Stet.AudioHardwareDevice(
+        id: 1, uid: "built-in", name: "MacBook Microphone", transportType: kAudioDeviceTransportTypeBuiltIn)
+    nonisolated static let usbMic = Stet.AudioHardwareDevice(
+        id: 2, uid: "usb", name: "USB Mic", transportType: kAudioDeviceTransportTypeUSB)
+
+    nonisolated static func makePCMFileURL(samples: [Int16]) throws -> URL {
+        let fileURL = TestSupport.temporaryFileURL(ext: "wav")
+        let outputFormat = try #require(
+            AVAudioFormat(
+                commonFormat: .pcmFormatInt16,
+                sampleRate: TranscriptionUploadAudioFormat.macSampleRate,
+                channels: TranscriptionUploadAudioFormat.macChannelCount,
+                interleaved: false
+            )
+        )
+        let audioFile = try AVAudioFile(
+            forWriting: fileURL,
+            settings: outputFormat.settings,
+            commonFormat: outputFormat.commonFormat,
+            interleaved: outputFormat.isInterleaved
+        )
+
+        let chunkSize = 4_096
+        for startIndex in stride(from: 0, to: samples.count, by: chunkSize) {
+            let endIndex = min(startIndex + chunkSize, samples.count)
+            let frameCount = endIndex - startIndex
+            let buffer = try #require(
+                AVAudioPCMBuffer(
+                    pcmFormat: outputFormat,
+                    frameCapacity: AVAudioFrameCount(frameCount)
+                )
+            )
+            buffer.frameLength = AVAudioFrameCount(frameCount)
+            let channelData = try #require(buffer.int16ChannelData)
+
+            for sampleIndex in 0..<frameCount {
+                channelData[0][sampleIndex] = samples[startIndex + sampleIndex]
+            }
+
+            try audioFile.write(from: buffer)
+        }
+
+        return fileURL
+    }
+
+    private nonisolated static func speech(at time: Double) -> (envelope: Double, signal: Double) {
+        let envelope = 0.55 + 0.45 * sin(2 * .pi * 2.8 * time)
+        let glide = 170.0 + 35.0 * sin(2 * .pi * 1.3 * time)
+        let carrier =
+            sin(2 * .pi * glide * time)
+            + 0.45 * sin(2 * .pi * glide * 2.0 * time)
+            + 0.18 * sin(2 * .pi * glide * 3.0 * time)
+        return (envelope, 0.72 * carrier + 0.08 * sin(2 * .pi * 2_300 * time))
+    }
+
+    nonisolated static func makeSpeechLikeSamples(count: Int, amplitude: Float) -> [Float] {
+        var samples = Array(repeating: Float(0), count: count)
+        for index in 2_400..<(count - 2_400) {
+            let (envelope, signal) = speech(at: Double(index) / 16_000)
+            samples[index] = max(-1, min(amplitude * Float(envelope) * Float(signal), 1))
+        }
+        return samples
+    }
+
+    nonisolated static func makeSpeechLikeSamples(amplitude: Int16) -> [Int16] {
+        let silence = Array(repeating: Int16(0), count: 2_400)
+        let spoken = (0..<11_200).map { index -> Int16 in
+            let (envelope, signal) = speech(at: Double(index) / 16_000)
+            return Int16(clamping: Int(Double(amplitude) * envelope * signal))
+        }
+        return silence + spoken + silence
+    }
+
+    private nonisolated static func noise<T>(count: Int, sample: (Double, Double) -> T) -> [T] {
+        var state: UInt32 = 0x1234_ABCD
+        return (0..<count).map { index in
+            state = 1_664_525 &* state &+ 1_013_904_223
+            return sample(Double(index) / 16_000, Double(Int32(bitPattern: state)) / Double(Int32.max))
+        }
+    }
+
+    nonisolated static func makeStationaryNoiseSamples(count: Int, harmonic: Double = 0) -> [Float] {
+        noise(count: count) { time, white in
+            let hum = 0.3 * sin(2 * .pi * 90.0 * time) + harmonic * sin(2 * .pi * 180.0 * time)
+            return Float(0.015 * white + 0.02 * hum)
+        }
+    }
+
+    nonisolated static func makeStationaryNoiseSamples() -> [Int16] {
+        noise(count: 16_000) { time, white in
+            let hum =
+                sin(2 * .pi * 90.0 * time) + 0.55 * sin(2 * .pi * 180.0 * time) + 0.2 * sin(2 * .pi * 1_700.0 * time)
+            return Int16(clamping: Int(180.0 * hum + 35.0 * white))
+        }
+    }
+}

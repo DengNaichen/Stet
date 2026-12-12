@@ -35,7 +35,7 @@ struct SpeechAwareGainProcessorTests {
     }
 
     @Test func stationaryNoiseDoesNotGetBoostedWhenEnhancementIsDisabled() {
-        let samples = Self.makeStationaryNoiseSamples(count: 16_000)
+        let samples = TestSupport.makeStationaryNoiseSamples(count: 16_000, harmonic: 0.12)
         let analysis = Self.makeAnalysis(
             discard: true,
             speechLevelDBFS: -44,
@@ -184,17 +184,6 @@ extension SpeechAwareGainProcessorTests {
 
     private static func makeSilenceSamples(count: Int) -> [Float] {
         Array(repeating: 0, count: count)
-    }
-
-    private static func makeStationaryNoiseSamples(count: Int) -> [Float] {
-        var state: UInt32 = 0x1234_ABCD
-        return (0..<count).map { index in
-            state = 1_664_525 &* state &+ 1_013_904_223
-            let white = Double(Int32(bitPattern: state)) / Double(Int32.max)
-            let t = Double(index) / 16_000.0
-            let hum = 0.3 * sin(2 * .pi * 90.0 * t) + 0.12 * sin(2 * .pi * 180.0 * t)
-            return Float(0.015 * white + 0.02 * hum)
-        }
     }
 
     private static func makeSpeechFixture(

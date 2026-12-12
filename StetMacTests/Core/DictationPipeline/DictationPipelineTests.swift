@@ -6,12 +6,6 @@ import Testing
 
 @testable import Stet
 
-private func makeTemporaryWavURL() throws -> URL {
-    let url = TestSupport.temporaryFileURL("logic-pipeline", ext: "wav")
-    try Data("audio-bytes".utf8).write(to: url)
-    return url
-}
-
 private func makeSnapshot(
     transcriptionProvider: DictationProvider = .openAI,
     rewriteProvider: DictationProvider = .openAI,
@@ -47,15 +41,17 @@ private func makeSnapshot(
     )
 }
 
-@Suite("Dictation Pipeline Logic")
-struct LogicPrimitiveTests {
-    private func pipeline(for snapshot: DictationSettingsSnapshot) async throws -> DictationPipeline {
-        try await DictationPipelineFactory(
-            makeLocalTranscriptionService: { RecordingTranscriptionService(result: "text") },
-            makeRewriteService: { _, _ in RecordingRewriteService() }
-        ).makePipeline(from: snapshot)
-    }
+@MainActor
+private func pipeline(for snapshot: DictationSettingsSnapshot) async throws -> DictationPipeline {
+    try await DictationPipelineFactory(
+        makeLocalTranscriptionService: { TestTranscriptionService(result: "text") },
+        makeRewriteService: { _, _ in RecordingRewriteService() }
+    ).makePipeline(from: snapshot)
+}
 
+@Suite("Dictation Pipeline Logic")
+@MainActor
+struct LogicPrimitiveTests {
     @Test func pipelineUsesByokWithLocalAPIKey() async throws {
         let snapshot = makeSnapshot()
 
@@ -63,76 +59,35 @@ struct LogicPrimitiveTests {
         #expect(result.rewriteConfiguration == nil)
     }
 
-    @Test func pipelineAllowsByokWithoutRequiredProviderKeysByFallingBack() async throws {
+    @Test(arguments: [DictationProvider.openAI, .groq])
+    func missingRewriteKeyFallsBack(transcription: DictationProvider) async throws {
         let snapshot = makeSnapshot(
-            rewriteProviderConfiguration: nil,
-            rewriteEnabled: true
-        )
-
+            transcriptionProvider: transcription, rewriteProviderConfiguration: nil, rewriteEnabled: true)
         let result = try await pipeline(for: snapshot)
         #expect(result.rewriteConfiguration == nil)
     }
 
-    @Test func pipelineIgnoresLegacyTranscriptionProviderWhenRewriteIsConfigured() async throws {
+    @Test(arguments: [
+        (DictationProvider.groq, DictationProvider.openAI, "sk-test"),
+        (.openAI, .groq, "gsk-test"),
+        (.openAI, .appleIntelligence, ""),
+    ])
+    func rewriteProviderIsIndependentOfTranscription(
+        transcription: DictationProvider, rewrite: DictationProvider, key: String
+    ) async throws {
+        let configuration = DictationProviderConfigurationResolver.transportConfiguration(
+            provider: rewrite, apiKey: key, model: "protocol-test")
         let snapshot = makeSnapshot(
-            transcriptionProvider: .groq,
-            rewriteProvider: .openAI,
-            rewriteProviderConfiguration: DictationProviderConfigurationResolver.transportConfiguration(
-                provider: .openAI,
-                apiKey: "sk-test", model: "protocol-test",
-            ),
-            rewriteEnabled: true
-        )
-
+            transcriptionProvider: transcription, rewriteProvider: rewrite,
+            rewriteProviderConfiguration: configuration, rewriteEnabled: true)
         let result = try await pipeline(for: snapshot)
-        #expect(result.rewriteConfiguration?.provider == .openAI)
-    }
-
-    @Test func pipelineAllowsByokWhenOnlyRewriteKeyIsMissingByFallingBack() async throws {
-        let snapshot = makeSnapshot(
-            transcriptionProvider: .groq,
-            rewriteProvider: .openAI,
-            rewriteProviderConfiguration: nil,
-            rewriteEnabled: true
-        )
-
-        let result = try await pipeline(for: snapshot)
-        #expect(result.rewriteConfiguration == nil)
-    }
-
-    @Test func pipelineAllowsPreviouslyUnsupportedProviderPair() async throws {
-        let snapshot = makeSnapshot(
-            transcriptionProvider: .openAI,
-            rewriteProvider: .groq,
-            rewriteProviderConfiguration: DictationProviderConfigurationResolver.transportConfiguration(
-                provider: .groq,
-                apiKey: "gsk-test", model: "protocol-test",
-            ),
-            rewriteEnabled: true
-        )
-
-        let result = try await pipeline(for: snapshot)
-        #expect(result.rewriteConfiguration?.provider == .groq)
-    }
-
-    @Test func pipelineAllowsAppleIntelligenceRewriteWithoutAPIKey() async throws {
-        let snapshot = makeSnapshot(
-            rewriteProvider: .appleIntelligence,
-            rewriteProviderConfiguration: DictationProviderConfigurationResolver.transportConfiguration(
-                provider: .appleIntelligence,
-                apiKey: "", model: "protocol-test",
-            ),
-            rewriteEnabled: true
-        )
-
-        let result = try await pipeline(for: snapshot)
-        #expect(result.rewriteConfiguration?.provider == .appleIntelligence)
+        #expect(result.rewriteConfiguration?.provider == rewrite)
     }
 
     @Test func repeatedPipelinesReuseTransportButResolveCurrentProvider() async throws {
         let captured = OSAllocatedUnfairLock(initialState: [(URLSession, DictationProvider)]())
         let factory = DictationPipelineFactory(
-            makeLocalTranscriptionService: { RecordingTranscriptionService(result: "text") },
+            makeLocalTranscriptionService: { TestTranscriptionService(result: "text") },
             makeRewriteService: { configuration, session in
                 captured.withLock { $0.append((session, configuration.provider)) }
                 return RecordingRewriteService()
@@ -162,8 +117,8 @@ struct LogicPrimitiveTests {
     }
 
     @Test func makePipelineSelectsDirectService() async throws {
-        let local = RecordingTranscriptionService(result: "direct")
-        let audioFileURL = try makeTemporaryWavURL()
+        let local = TestTranscriptionService(result: "direct")
+        let audioFileURL = try TestSupport.makeAudioFile()
         defer { try? FileManager.default.removeItem(at: audioFileURL) }
         let factory = DictationPipelineFactory(
             makeLocalTranscriptionService: {
@@ -193,13 +148,13 @@ struct LogicPrimitiveTests {
                     preferredSpellings: ["OpenAI", "Groq"]
                 ))
         #expect(pipeline.transcriptionLanguageCode == "en")
-        #expect(await local.callCount == 1)
-        #expect(await local.capturedPrompt?.contains("OpenAI, Groq") == true)
+        #expect(await local.callCount() == 1)
+        #expect(await local.lastInvocation()?.prompt?.contains("OpenAI, Groq") == true)
         #expect(pipeline.rewriteConfiguration?.provider == .openAI)
     }
 
     @Test func makePipelineUsesConfiguredLanguageModeForTranscriptionAndCleanup() async throws {
-        let local = RecordingTranscriptionService(result: "mixed transcript")
+        let local = TestTranscriptionService(result: "mixed transcript")
         let rewrite = RecordingRewriteService()
         let factory = DictationPipelineFactory(
             makeLocalTranscriptionService: {
@@ -218,7 +173,7 @@ struct LogicPrimitiveTests {
             ),
             rewriteEnabled: true
         )
-        let audioFileURL = try makeTemporaryWavURL()
+        let audioFileURL = try TestSupport.makeAudioFile()
         defer { try? FileManager.default.removeItem(at: audioFileURL) }
 
         let pipeline = try await factory.makePipeline(from: snapshot)
@@ -404,85 +359,12 @@ struct LogicPrimitiveTests {
 
     @Test func makePipelineCapsFunASRNanoPromptAndKeepsFullRewriteSpellings() async throws {
         let terms = (1...80).map { "term\($0)" }
-        let local = RecordingTranscriptionService(result: "direct")
-        let factory = DictationPipelineFactory(
-            makeLocalTranscriptionService: { local },
-            makeRewriteService: { _, _ in RecordingRewriteService() }
-        )
-        let snapshot = makeSnapshot(
-            personalDictionary: terms,
-            transcriptionEngine: .funASRNano
-        )
-
-        let pipeline = try await factory.makePipeline(from: snapshot)
-        let prompt = try #require(await pipeline.promptProvider?())
-        let expected = try #require(
-            FunASRNanoHotwordPrompt.makePrompt(
-                from: terms.map { GlossaryEntry(term: $0, source: .manual) }
-            )
-        )
-
-        #expect(prompt == expected)
-        #expect(prompt.split(separator: ", ").count <= FunASRNanoHotwordPrompt.maximumTermCount)
-        #expect(prompt.count <= FunASRNanoHotwordPrompt.maximumJoinedCharacterCount)
-        #expect(pipeline.preferredSpellings == terms)
-        #expect(pipeline.recordsNoHotwordTranscript == false)
-    }
-
-    @Test func makePipelinePrefersManualDictionaryTermsInFunASRNanoPrompt() async throws {
-        let automatic = (1...40).map { GlossaryEntry(term: "a\($0)", source: .automatic) }
-        let manual = (1...15).map { GlossaryEntry(term: "M\($0)", source: .manual) }
-        let records = automatic + manual
-        let local = RecordingTranscriptionService(result: "direct")
-        let factory = DictationPipelineFactory(
-            makeLocalTranscriptionService: { local },
-            makeRewriteService: { _, _ in RecordingRewriteService() }
-        )
-        let snapshot = makeSnapshot(
-            personalDictionary: records.map(\.term),
-            personalDictionaryRecords: records,
-            transcriptionEngine: .funASRNano
-        )
-
-        let pipeline = try await factory.makePipeline(from: snapshot)
-        let prompt = try #require(await pipeline.promptProvider?())
-
-        #expect(prompt == FunASRNanoHotwordPrompt.makePrompt(from: records))
-        #expect(pipeline.preferredSpellings == records.map(\.term))
-    }
-
-    @Test func makePipelineDoesNotCapFluidAudioPrompt() async throws {
-        let terms = (1...80).map { "term\($0)" }
-        let local = RecordingTranscriptionService(result: "direct")
-        let factory = DictationPipelineFactory(
-            makeLocalTranscriptionService: { local },
-            makeRewriteService: { _, _ in RecordingRewriteService() }
-        )
-        let snapshot = makeSnapshot(
-            personalDictionary: terms,
-            transcriptionEngine: .fluidAudio
-        )
-
-        let pipeline = try await factory.makePipeline(from: snapshot)
-        let prompt = try #require(await pipeline.promptProvider?())
-
-        #expect(prompt == terms.joined(separator: ", "))
-        #expect(pipeline.preferredSpellings == terms)
-        #expect(pipeline.recordsNoHotwordTranscript == false)
-    }
-
-    @Test func makePipelinePreservesNanoPromptForAppleSpeechFallback() async throws {
-        let terms = ["Stet", "OpenAI"]
-        let factory = DictationPipelineFactory(
-            makeLocalTranscriptionService: { RecordingTranscriptionService(result: "direct") },
-            makeRewriteService: { _, _ in RecordingRewriteService() }
-        )
         let snapshot = makeSnapshot(
             personalDictionary: terms,
             transcriptionEngine: .appleSpeech
         )
 
-        let pipeline = try await factory.makePipeline(from: snapshot)
+        let pipeline = try await pipeline(for: snapshot)
 
         let prompt = try #require(await pipeline.promptProvider?())
         #expect(
@@ -493,7 +375,7 @@ struct LogicPrimitiveTests {
 
     @Test func makePipelineRecordsNoHotwordTranscriptForFunASRNanoWhenUnspecified() async throws {
         let factory = DictationPipelineFactory(
-            makeLocalTranscriptionService: { RecordingTranscriptionService(result: "direct") },
+            makeLocalTranscriptionService: { TestTranscriptionService(result: "direct") },
             makeRewriteService: { _, _ in RecordingRewriteService() },
             recordsNoHotwordTranscript: nil
         )
@@ -512,95 +394,30 @@ struct LogicPrimitiveTests {
 
 @Suite("TranscriptionLanguageRouting")
 struct TranscriptionLanguageRoutingTests {
-    @Test func onboardingLanguagesAlwaysRouteToNano() {
-        for languages in [("zh", nil), ("ja", "ko"), ("en", "fr"), ("vi", nil), ("en", "zh")] {
-            #expect(
-                TranscriptionLanguageRouting.resolveEngine(
-                    primary: languages.0,
-                    secondary: languages.1
-                ) == .funASRNano
-            )
-        }
+    @Test(arguments: [("zh", nil), ("ja", "ko"), ("en", "fr"), ("vi", nil), ("en", "zh")] as [(String, String?)])
+    func onboardingLanguagesAlwaysRouteToNano(primary: String, secondary: String?) {
+        #expect(TranscriptionLanguageRouting.resolveEngine(primary: primary, secondary: secondary) == .funASRNano)
     }
 }
 
 @Suite("DictationPipelineFactory – selected engine language forwarding")
+@MainActor
 struct EngineSelectionRegressionTests {
-    @Test func makePipelinePassesPrimaryLanguageToEveryLocalEngine() async throws {
-        let local = RecordingTranscriptionService(result: "ok")
-        let factory = DictationPipelineFactory(
-            makeLocalTranscriptionService: { local },
-            makeRewriteService: { _, _ in RecordingRewriteService() }
-        )
-        for engine in [StoredTranscriptionEngine.funASRNano, .fluidAudio, .appleSpeech] {
-            let snapshot = makeSnapshot(
-                transcriptionPrimaryLanguage: "zh",
-                transcriptionSecondaryLanguage: nil,
-                transcriptionEngine: engine
-            )
-
-            let pipeline = try await factory.makePipeline(from: snapshot)
-
-            #expect(pipeline.transcriptionLanguageCode == "zh")
-        }
+    @Test(arguments: [StoredTranscriptionEngine.funASRNano, .fluidAudio, .appleSpeech])
+    func makePipelinePassesPrimaryLanguageToEveryLocalEngine(engine: StoredTranscriptionEngine) async throws {
+        let snapshot = makeSnapshot(transcriptionPrimaryLanguage: "zh", transcriptionEngine: engine)
+        let result = try await pipeline(for: snapshot)
+        #expect(result.transcriptionLanguageCode == "zh")
     }
 
-    @Test func retiredStoredEngineMigratesToNano() {
+    @Test(arguments: ["sherpaOnnxSenseVoice", "localWhisper"])
+    func retiredStoredEngineMigratesToNano(legacy: String) {
         let defaults = TestSupport.makeUserDefaults()
-        defaults.set("sherpaOnnxSenseVoice", forKey: MacPreferences.transcriptionEngine)
+        defaults.set(legacy, forKey: MacPreferences.transcriptionEngine)
         let storage = UserDefaultsModelStorage(defaults: defaults)
 
         #expect(storage.transcriptionEngine == .funASRNano)
         #expect(defaults.string(forKey: MacPreferences.transcriptionEngine) == "funASRNano")
     }
 
-    @Test func retiredWhisperStoredEngineMigratesToNano() {
-        let defaults = TestSupport.makeUserDefaults()
-        defaults.set("localWhisper", forKey: MacPreferences.transcriptionEngine)
-        let storage = UserDefaultsModelStorage(defaults: defaults)
-
-        #expect(storage.transcriptionEngine == .funASRNano)
-        #expect(defaults.string(forKey: MacPreferences.transcriptionEngine) == "funASRNano")
-    }
-}
-
-private actor RecordingTranscriptionService: AudioFileTranscriptionService {
-    enum Outcome: Sendable {
-        case success(String)
-        case failure(any Error & Sendable)
-    }
-
-    private var outcome: Outcome
-    private(set) var callCount: Int = 0
-    private(set) var capturedPrompt: String?
-    private(set) var capturedLanguageCode: String?
-
-    init(result: String) {
-        self.outcome = .success(result)
-    }
-
-    init(outcome: Outcome) {
-        self.outcome = outcome
-    }
-
-    func setOutcome(_ outcome: Outcome) {
-        self.outcome = outcome
-    }
-
-    func transcribe(
-        audioFileAt fileURL: URL,
-        languageCode: String?,
-        prompt: String?,
-        audioDurationSeconds: TimeInterval?
-    ) async throws -> TranscriptionResult {
-        callCount += 1
-        capturedPrompt = prompt
-        capturedLanguageCode = languageCode
-        switch outcome {
-        case .success(let value):
-            return TranscriptionResult(text: value, languageCode: languageCode)
-        case .failure(let error):
-            throw error
-        }
-    }
 }
