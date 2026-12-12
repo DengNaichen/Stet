@@ -61,9 +61,9 @@ struct StructuredRewriteOutputTests {
         #expect(humanPayload.cacheAffinityKey == "stet-rewrite-human")
         #expect(aiPayload.cacheAffinityKey == "stet-rewrite-ai")
 
-        let dictionaryRange = try #require(
-            aiPayload.systemPrompt.range(of: "Personal dictionary entries are canonical recovery targets: Stet.")
-        )
+        #expect(!humanPayload.systemPrompt.contains("Slack"))
+        #expect(!aiPayload.systemPrompt.contains("Personal dictionary entries"))
+        #expect(aiPayload.selectedDictionaryCandidates.isEmpty)
         let structuredRange = try #require(
             aiPayload.systemPrompt.range(of: "Structured output: return exactly one JSON object")
         )
@@ -71,10 +71,9 @@ struct StructuredRewriteOutputTests {
             aiPayload.systemPrompt.range(of: "Language lock: preserve the detected transcript language (zh) exactly.")
         )
         let appRange = try #require(
-            aiPayload.systemPrompt.range(of: "The user is currently using the application: \"Cursor\".")
+            aiPayload.systemPrompt.range(of: "Background app context: \"Cursor\".")
         )
 
-        #expect(dictionaryRange.lowerBound < structuredRange.lowerBound)
         #expect(structuredRange.lowerBound < languageRange.lowerBound)
         #expect(languageRange.lowerBound < appRange.lowerBound)
     }

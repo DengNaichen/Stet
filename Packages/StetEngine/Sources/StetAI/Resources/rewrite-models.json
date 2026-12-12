@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": 4,
+  "revision": 5,
   "providers": [
     {
       "id": "openai",
@@ -68,7 +68,7 @@
             "high",
             "max"
           ],
-          "defaultThinkingLevel": "off",
+          "defaultThinkingLevel": "low",
           "pricing": {
             "currency": "CNY",
             "inputPerMillion": 2.0,

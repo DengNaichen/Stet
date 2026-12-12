@@ -169,7 +169,9 @@ struct CloudStructuredRewriteTests {
         #expect(catalog.resolvedModelID(for: .google, preferredID: nil) == "gemini-3.8-flash")
         #expect(catalog.resolvedModelID(for: .deepSeek, preferredID: nil) == "deepseek-flash")
         #expect(!catalog.isProviderEnabled(.qwen))
-        #expect(catalog.resolvedThinkingLevel(for: .deepSeek, modelID: nil, preferredLevel: .medium) == .off)
+        #expect(catalog.resolvedThinkingLevel(for: .deepSeek, modelID: nil, preferredLevel: .medium) == .low)
+        #expect(catalog.resolvedThinkingLevel(for: .deepSeek, modelID: nil, preferredLevel: nil) == .low)
+        #expect(catalog.resolvedThinkingLevel(for: .deepSeek, modelID: nil, preferredLevel: .off) == .off)
     }
 
     @Test func customEndpointRequestsJSONObjectWithoutThinking() async throws {

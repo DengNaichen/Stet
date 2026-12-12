@@ -103,7 +103,9 @@ public struct AppleIntelligenceRewriteService: TextRewriteService {
             """
 
         reminder += CloudRewritePromptBuilder.context(for: request)
-        reminder += CloudRewritePromptBuilder.dictionaryInstructions(request.preferredSpellings)
+        reminder += CloudRewritePromptBuilder.dictionaryInstructions(
+            DictionaryCandidateSelector.select(for: request.text, from: request.preferredSpellings)
+        )
 
         let examples = loadExamples(for: request.languageCode) ?? ""
 
