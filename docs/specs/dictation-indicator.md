@@ -170,10 +170,10 @@
 
 以下内容只记录核对基线 `b327f54` 时的代码状态，不代表产品决定。
 
-- 已批准参数与代码一致：[MacWatercolorOrbMotion](../../StetVisuals/MacWatercolorOrbMotion.swift)（尺寸、速度、颗粒、层间流动、包络、安静波纹、Thinking 正弦）、[MacWatercolorOrbLayout](../../StetVisuals/MacWatercolorOrbLayout.swift)（按钮几何与贝塞尔参数）、[MacWatercolorOrbPalette](../../StetVisuals/MacWatercolorOrbPalette.swift)（批准颜色与派生映射）、[MacDictationPanelLayout](../../StetMac/Features/MacShell/DictationPanel/MacDictationPanelLayout.swift)（370 × 106 pt）；对应测试见 [MacWatercolorOrbMotionTests](../../StetMacTests/StetVisuals/MacWatercolorOrbMotionTests.swift)。
+- 已批准参数与代码一致：[MacWatercolorOrbMotion](../../StetVisuals/MacWatercolorOrbMotion.swift)（尺寸、速度、颗粒、层间流动、包络、安静波纹、Thinking 正弦）、[MacWatercolorOrbLayout](../../StetVisuals/MacWatercolorOrbMotion.swift)（按钮几何与贝塞尔参数）、[MacWatercolorOrbPalette](../../StetVisuals/MacWatercolorOrbView.swift)（批准颜色与派生映射）、[MacDictationPanelLayout](../../StetMac/Features/MacShell/DictationPanel/MacDictationPanelLayout.swift)（370 × 106 pt）；对应测试见 [MacWatercolorOrbMotionTests](../../StetMacTests/StetVisuals/MacWatercolorOrbMotionTests.swift)。
 - 设置页聚焦主题即持久保存（[MacAppearanceSettingsView](../../StetMac/Features/MacShell/AppearanceSetting/MacAppearanceSettingsView.swift) 的 `onFocusedThemeChange` 以 `persist: true` 调用）。
 - 引导外观步骤左侧预览默认 Egg（[OnboardingViewModel](../../StetMac/Features/Onboarding/OnboardingViewModel.swift) 的 `onboardingPreviewTheme`），与已保存主题可能不一致。
-- 旧着色器路径仍保留在 StetVisuals 中，只用于着色器调试窗口和旧的 [DictationView](../../StetMac/Features/Dictation/DictationView.swift)；产品听写面板只使用圆球（[MacDictationCapsuleVisualView](../../StetVisuals/MacDictationCapsuleVisualView.swift)）。
+- 旧着色器路径仍保留在 StetVisuals 中，只用于着色器调试窗口和旧的 [DictationView](../../StetMac/Features/Dictation/DictationView.swift)；产品听写面板只使用圆球（[MacDictationCapsuleVisualView](../../StetVisuals/MacWatercolorOrbView.swift)）。
 - 处理中时面板把音频特征缩放为 0.35 后传入（[MacDictationPanelViewModel](../../StetMac/Features/MacShell/DictationPanel/MacDictationPanelViewModel.swift)），但圆球在 Thinking 中不读取麦克风，因此对外观没有影响。
 
 ## 历史验证记录（非规范，2026-09-11 初次实现）
