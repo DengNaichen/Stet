@@ -178,7 +178,7 @@
 
 以下内容只记录 2026-11-07（`b327f54`）核对时的代码状态，不代表产品决定。
 
-- 声纹登记与删除界面自 #112（`58e6c5c`）起不再被任何页面引用，与用户故事 4、FR-015 至 FR-018 的可达性不符；底层逻辑仍在。证据：[MacVoiceSettingsView](../../StetMac/Features/MacShell/AudioSetting/MacVoiceSettingsView.swift)、[MacAudioSettingsViewModel](../../StetMac/Features/MacShell/AudioSetting/MacAudioSettingsViewModel.swift)。
+- 声纹登记与删除界面自 #112（`58e6c5c`）起不再被任何页面引用，与用户故事 4、FR-015 至 FR-018 的可达性不符；底层逻辑仍在。证据：[MacVoiceSettingsView](https://github.com/DengNaichen/Stet/blob/b327f54dc202c6c85af9096b3fbc0c55c70fd41e/StetMac/Features/MacShell/AudioSetting/MacVoiceSettingsView.swift)、[MacAudioSettingsViewModel](../../StetMac/Features/MacShell/AudioSetting/MacAudioSettingsViewModel.swift)。
 - 已有档案仍在每次分离处理中读取并参与匹配。证据：[SpeakerIdentityService](../../StetMac/Core/Speech/SpeakerIdentityService.swift)、[SpeakerProfileStore](../../StetMac/Core/Speech/SpeakerProfileStore.swift)。
 - Fun-ASR Nano 服务在应用启动时创建一次；启动时模型未安装则本次运行期间所有会议处理都会失败，即使之后下载了模型。证据：[MacMeetingRecordingRuntime](../../StetMac/Core/Speech/MacMeetingRecordingRuntime.swift) 的 `live()`。
 - 声纹模型缺失时在处理阶段静默下载。证据：[SpeakerEmbeddingModelManager](../../StetMac/Core/Speech/SpeakerEmbeddingModelManager.swift) 的 `resolveModelURL`。

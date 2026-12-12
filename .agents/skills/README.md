@@ -6,5 +6,3 @@
 - [release](release/SKILL.md)：macOS 正式与候选发布。
 
 仓库约定以根目录 [`AGENTS.md`](../../AGENTS.md) 和 [`docs/index.md`](../../docs/index.md) 为入口。
-
-Apple 平台参考库位于 [`reference/apple-platform/`](../../reference/apple-platform/index.md)。

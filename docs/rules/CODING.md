@@ -30,9 +30,9 @@ macOS app target 默认隔离到 `MainActor`；`async` 和 `@unchecked Sendable`
 | 层 | 目录 | 说明 |
 |----|------|------|
 | App | [App/](../../StetMac/App)、[StetMac/](../../StetMac) 根文件 | 组装根：创建并连接各协作者，实现 Presentation 定义的协议。 |
-| Presentation | [Features/](../../StetMac/Features)、[Shared/UI/](../../StetMac/Shared/UI) | View 与 ViewModel。 |
+| Presentation | [Features/](../../StetMac/Features)、`Shared/UI/`（预留） | View 与 ViewModel。 |
 | Core | [Core/](../../StetMac/Core) | 能力与流程：采集、转写、存储、系统适配。 |
-| Shared | [Shared/](../../StetMac/Shared)（除 [UI/](../../StetMac/Shared/UI)） | 不含业务知识的基础代码。 |
+| Shared | [Shared/](../../StetMac/Shared)（除 `Shared/UI/`） | 不含业务知识的基础代码。 |
 
 依赖只能向内：App → Presentation → Core → Shared。仓库地图见 [ARCHITECTURE.md](../ARCHITECTURE.md)。
 脚本把“应用流程”按所在目录分别归入 App 或 Core。
@@ -44,7 +44,7 @@ macOS app target 默认隔离到 `MainActor`；`async` 和 `@unchecked Sendable`
   值类型（struct / enum）可以。
 - View 不直接访问 Core / Shared 的单例（`Type.shared`）；放进 ViewModel，init 参数默认值可以是 `.shared`，
   这样测试能替换。ViewModel 里的单例默认值目前允许，但新代码优先由 App 注入。
-- Core 和 Shared 不 import SwiftUI；Core 不引用 [Shared/UI/](../../StetMac/Shared/UI)；Shared 不引用 app 内其他层的类型。
+- Core 和 Shared 不 import SwiftUI；Core 不引用 `Shared/UI/`；Shared 不引用 app 内其他层的类型。
 - 每个 Swift 文件必须落在已声明的层里。新增顶层目录先在 `LAYER_OF_PATH` 中声明。
 
 新增依赖时由 App 创建并注入，不在 View 的默认值里写具体实现。

@@ -19,10 +19,12 @@ Apple 也说明，系统可因存储压力清理 specialization 缓存，且首�
 改为每个帧长桶独立持有模型及缓冲，在后台预热全部实例，再提供给前台复用。
 语言模型保活另从 300 秒延长至 1800 秒，仅严重系统内存压力触发提前回收。
 
-[真机复现脚本](../../scripts/funasr-nano-ane/verify_residency.py) 编译旧版与新版编码器，
+[真机复现脚本](https://github.com/DengNaichen/Stet/blob/f7992045ec803aac451a94a70ff0170b7a5ab3f2/scripts/funasr-nano-ane/verify_residency.py) 编译旧版与新版编码器，
 使用唯一进程名隔离 Core ML 缓存，预热后只删除该测试进程自己的 E5 缓存，
 再依次切换四种输入长度，共执行 24 次预测，并逐元素比较输出。
 它不删除 Stet 的缓存，也不改动用户模型。
+
+在历史版本 `f799204` 中运行：
 
 ```sh
 python3 scripts/funasr-nano-ane/verify_residency.py \

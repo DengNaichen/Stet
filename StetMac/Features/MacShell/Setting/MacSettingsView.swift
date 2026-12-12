@@ -305,7 +305,6 @@
         private var lastVisibleTab: MacSettingsTab = .general
 
         let openAISettingsViewModel = MacOpenAISettingsViewModel()
-        let titleScrollStore = MacSettingsTitleScrollStore()
 
         var visibleTabs: [MacSettingsTab] {
             MacSettingsTab.allCases.filter(\.isAvailable)
@@ -509,10 +508,6 @@
                     state.reloadStateFromPreferences()
                     state.synchronizeSelection()
                 }
-                .onChange(of: state.activeTab) { _, _ in
-                    state.titleScrollStore.reset()
-                }
-                .environment(\.macSettingsTitleScrollStore, state.titleScrollStore)
         }
 
         @ViewBuilder
@@ -546,33 +541,6 @@
                     MacShaderDebugSettingsView()
             #endif
             }
-        }
-    }
-
-    struct MacSettingsView: View {
-        @EnvironmentObject private var settingsShellViewModel: MacSettingsShellViewModel
-        var onBack: (() -> Void)? = nil
-
-        @StateObject private var state = MacSettingsNavigationState()
-        @State private var columnVisibility: NavigationSplitViewVisibility = .all
-
-        var body: some View {
-            NavigationSplitView(columnVisibility: $columnVisibility) {
-                MacSettingsSidebarView(state: state, onBack: onBack)
-                    .navigationSplitViewColumnWidth(
-                        min: 196,
-                        ideal: MacUI.LinearMetrics.sidebarWidth,
-                        max: 250
-                    )
-                    .toolbar(removing: .sidebarToggle)
-            } detail: {
-                MacSettingsDetailView(state: state)
-                    .background(MacUI.LinearSurfaces.detailCanvas.ignoresSafeArea())
-            }
-            .frame(
-                minWidth: MacUI.LinearMetrics.windowMinWidth,
-                minHeight: MacUI.LinearMetrics.windowMinHeight
-            )
         }
     }
 #endif

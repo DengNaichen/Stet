@@ -20,7 +20,7 @@
 
 **24是定向选取的行为变异，不是随机样本。13/24不能作为全应用的变异分数，更不能说641个测试的45.8%无效。** 一个变异被整组漏掉表示某个行为缺口；不表示该组每个测试都无用。一个测试抓到变异也不保证它有独立价值——可能被另一个测试完全包含。
 
-静态范围内逐方法判定：[清单JSON](macos-test-mutation-audit-2026-11-06-inventory.json)。原始行号对应删除前快照；`retain_not_dynamically_certified`明确表示未动态认证。普通保留项只做声明/断言筛查，不能声称641条都经过同等深度的生产代码审查。
+静态范围内逐方法判定：[清单JSON](https://github.com/DengNaichen/Stet/blob/f7992045ec803aac451a94a70ff0170b7a5ab3f2/docs/research/macos-test-mutation-audit-2026-11-06-inventory.json)。原始行号对应删除前快照；`retain_not_dynamically_certified`明确表示未动态认证。普通保留项只做声明/断言筛查，不能声称641条都经过同等深度的生产代码审查。
 
 ## 找到的讨论与采用的标准
 
@@ -45,7 +45,7 @@
 - 变异结果只声称所选suite范围，不把定向存活称作“全仓库任何测试都抓不到”。未运行线程sanitizer、真实麦克风/ASR/AX端到端测试。
 - 期间其他会话产生`d9878e7`和`0b885e5`架构提交。本会话不提交，保留其他工作；变异对照始终基于固定副本以避免并行生产修改污染因果关系。
 
-可复现定义、每次结果、具体失败方法与通过方法：[实验JSON](macos-test-mutation-audit-2026-11-06-evidence.json)。临时目录还保存`run_mutations.py`、`prune_tests.py`、所有xcresult与日志；JSON保存生产文件、替换锚点/函数体、测试范围，可在原始快照上复现。原始可执行产物未加入Git。
+可复现定义、每次结果、具体失败方法与通过方法：[实验JSON](https://github.com/DengNaichen/Stet/blob/f7992045ec803aac451a94a70ff0170b7a5ab3f2/docs/research/macos-test-mutation-audit-2026-11-06-evidence.json)。临时目录还保存`run_mutations.py`、`prune_tests.py`、所有xcresult与日志；JSON保存生产文件、替换锚点/函数体、测试范围，可在原始快照上复现。原始可执行产物未加入Git。
 
 ## 实际变异结果
 

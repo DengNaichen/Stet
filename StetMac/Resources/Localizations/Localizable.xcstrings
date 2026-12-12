@@ -437,22 +437,6 @@
         }
       }
     },
-    "A successful result is visible in the box.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "A successful result is visible in the box."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "文本框中已显示识别结果。"
-          }
-        }
-      }
-    },
     "API key": {
       "localizations": {
         "en": {
@@ -497,70 +481,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "加速未启用"
-          }
-        }
-      }
-    },
-    "Accessibility / Input Control": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Accessibility / Input Control"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "辅助功能 / 输入控制"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "輔助功能 / 輸入控制"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bedienungshilfen / Eingabesteuerung"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Accesibilidad / Control de entrada"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Accessibilité / Contrôle de saisie"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Accessibilità / Controllo dell'input"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "アクセシビリティ / 入力制御"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "손쉬운 사용 / 입력 제어"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Acessibilidade / Controle de Entrada"
           }
         }
       }
@@ -641,22 +561,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "添加密钥以连接此服务商"
-          }
-        }
-      }
-    },
-    "Add a second language if you often switch between them while speaking.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Add a second language if you often switch between them while speaking."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "如果你常在两种语言间切换表达，可添加第二语言。"
           }
         }
       }
@@ -1650,134 +1554,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "花影"
-          }
-        }
-      }
-    },
-    "Browse themes on the right, then apply and finish.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Browse themes on the right, then apply and finish."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在右侧浏览主题，随后应用并完成设置。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在右側瀏覽主題，然後應用並完成。"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Durchsuchen Sie die Designs auf der rechten Seite, wenden Sie sie an und schließen Sie ab."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Explora los temas a la derecha, luego aplícalo y termina."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Parcourez les thèmes à droite, puis appliquez et terminez."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Esplora i temi sulla destra, poi applica e termina."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "右側のテーマを閲覧し、適用して完了します。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "오른쪽의 테마를 둘러본 다음 적용하고 완료하세요."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Navegue pelos temas à direita, depois aplique e termine."
-          }
-        }
-      }
-    },
-    "Browse themes on the right. The capsule shows a live preview.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Browse themes on the right. The capsule shows a live preview."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在右侧浏览主题，悬浮胶囊会实时预览效果。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在右側瀏覽主題。膠囊顯示即時預覽。"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Durchsuchen Sie die Designs auf der rechten Seite. Die Kapsel zeigt eine Live-Vorschau."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Explora los temas a la derecha. La cápsula muestra una vista previa en vivo."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Parcourez les thèmes à droite. La capsule affiche un aperçu en direct."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Esplora i temi sulla destra. La capsula mostra un'anteprima dal vivo."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "右側のテーマを閲覧してください。カプセルにライブプレビューが表示されます。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "오른쪽의 테마를 둘러보세요. 캡슐에서 실시간 미리보기를 볼 수 있습니다."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Navegue pelos temas à direita. A cápsula mostra uma visualização ao vivo."
           }
         }
       }
@@ -2810,86 +2586,6 @@
         }
       }
     },
-    "Choose the shortcut you want to use for dictation.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Choose the shortcut you want to use for dictation."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "设置用于触发听写的快捷键。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "選擇您用於聽寫的快捷鍵。"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Wählen Sie den Kurzbefehl, den Sie für das Diktat verwenden möchten."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Elige el atajo que quieres usar para el dictado."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Choisissez le raccourci que vous souhaitez utiliser pour la dictée."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Scegli la scorciatoia che desideri utilizzare per la dettatura."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "音声入力に使用するショートカットを選択してください。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "받아쓰기에 사용할 단축키를 선택하세요."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Escolha o atalho que deseja usar para o ditado."
-          }
-        }
-      }
-    },
-    "Choose the shortcut you want to use.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Choose the shortcut you want to use."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "选择你习惯使用的快捷键。"
-          }
-        }
-      }
-    },
     "Choose which on-device model handles transcription.": {
       "localizations": {
         "en": {
@@ -2950,86 +2646,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Escolha qual modelo no dispositivo lida com a transcrição."
-          }
-        }
-      }
-    },
-    "Choose your languages to get started.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Choose your languages to get started."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "选择语言即可开始。"
-          }
-        }
-      }
-    },
-    "Choose your preferred theme": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Choose your preferred theme"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "选择你喜欢的主题"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "選擇您喜歡的主題"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Wählen Sie Ihr bevorzugtes Design"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Elige tu tema preferido"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Choisissez votre thème préféré"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Scegli il tuo tema preferito"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "お好みのテーマを選択してください"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "원하는 테마 선택"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Escolha seu tema preferido"
           }
         }
       }
@@ -3338,86 +2954,6 @@
         }
       }
     },
-    "Click into the text box on the right, then use your hotkey to test voice input.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Click into the text box on the right, then use your hotkey to test voice input."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "点击右侧文本框，然后按下快捷键试用语音输入。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "點擊右側文本框，然後使用您的快捷鍵測試語音輸入。"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Klicken Sie in das Textfeld auf der rechten Seite und verwenden Sie Ihren Kurzbefehl, um die Spracheingabe zu testen."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Haz clic en el cuadro de texto de la derecha y usa tu atajo para probar la entrada de voz."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cliquez dans la zone de texte à droite, puis utilisez votre raccourci pour tester la saisie vocale."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fai clic nella casella di testo a destra, poi usa la tua scorciatoia per testare l'input vocale."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "右側のテキストボックスをクリックし、ホットキーを使用して音声入力をテストしてください。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "오른쪽의 텍스트 상자를 클릭한 다음 단축키를 사용하여 음성 입력을 테스트하세요."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Clique na caixa de texto à direita e use seu atalho para testar a entrada de voz."
-          }
-        }
-      }
-    },
-    "Click the text box, then use your hotkey to speak a sentence.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Click the text box, then use your hotkey to speak a sentence."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "点击文本框并按下快捷键，说一句话试试。"
-          }
-        }
-      }
-    },
     "Clipboard write failed": {
       "extractionState": "manual",
       "localizations": {
@@ -3660,38 +3196,6 @@
         }
       }
     },
-    "Connected, but this server returned no models. Check model availability on your server and try again.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Connected, but this server returned no models. Check model availability on your server and try again."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已连接，但服务器未返回可用模型，请检查服务端模型配置后重试。"
-          }
-        }
-      }
-    },
-    "Connected. Choose a model above, then save.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Connected. Choose a model above, then save."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已连接。请在上方选择模型后保存。"
-          }
-        }
-      }
-    },
     "Connection Settings": {
       "localizations": {
         "en": {
@@ -3784,22 +3288,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Continuar"
-          }
-        }
-      }
-    },
-    "Continue to first run": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Continue to first run"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "进入首次体验"
           }
         }
       }
@@ -4127,54 +3615,6 @@
         }
       }
     },
-    "Could not load models. Check your server address, API key, and connection, then try again.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Could not load models. Check your server address, API key, and connection, then try again."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法加载模型列表，请检查服务器地址、API 密钥和网络连接后重试。"
-          }
-        }
-      }
-    },
-    "Could not save to Keychain. Please try again.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Could not save to Keychain. Please try again."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法保存到钥匙串，请重试。"
-          }
-        }
-      }
-    },
-    "Could not save. Check the server URL and Keychain access.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Could not save. Check the server URL and Keychain access."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法保存，请检查服务器地址及钥匙串访问权限。"
-          }
-        }
-      }
-    },
     "Could not update API key": {
       "localizations": {
         "en": {
@@ -4187,22 +3627,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "无法更新 API 密钥"
-          }
-        }
-      }
-    },
-    "Could not verify this key. Check the key, your connection, and provider access.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Could not verify this key. Check the key, your connection, and provider access."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法验证此密钥，请检查密钥内容、网络连接以及服务商权限。"
           }
         }
       }
@@ -5880,38 +5304,6 @@
         }
       }
     },
-    "Everything needed for the onboarding path is now in place.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Everything needed for the onboarding path is now in place."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "初始设置所需配置已全部就绪。"
-          }
-        }
-      }
-    },
-    "Everything required has been detected.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Everything required has been detected."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已检测到全部所需权限。"
-          }
-        }
-      }
-    },
     "Export JSON": {
       "localizations": {
         "en": {
@@ -6136,22 +5528,6 @@
         }
       }
     },
-    "Fast local transcription for Chinese, English, and Japanese.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fast local transcription for Chinese, English, and Japanese."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "支持中文、英语与日语的快速本地语音转写。"
-          }
-        }
-      }
-    },
     "Feedback": {
       "localizations": {
         "en": {
@@ -6229,22 +5605,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "完成听写"
-          }
-        }
-      }
-    },
-    "Finish the flow and begin using the app immediately.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Finish the flow and begin using the app immediately."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "完成引导后即可立即开始使用。"
           }
         }
       }
@@ -6717,70 +6077,6 @@
         }
       }
     },
-    "Grant microphone and input control permissions so Stet can record and type text back into your apps.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Grant microphone and input control permissions so Stet can record and type text back into your apps."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "请授予麦克风与输入控制权限，以便 Stet 录制语音并将文字输入到你的应用中。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "授予麥克風和輸入控制權限，以便 Stet 能夠錄音並將文字輸入您的應用。"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gewähren Sie Mikrofon- und Eingabesteuerungsberechtigungen, damit Stet Text aufzeichnen und in Ihre Apps eingeben kann."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Otorga permisos de micrófono y control de entrada para que Stet pueda grabar y escribir texto en tus aplicaciones."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Accordez les autorisations de microphone et de contrôle de saisie pour que Stet puisse enregistrer et insérer du texte dans vos applications."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Concedi le autorizzazioni al microfono e al controllo dell'input affinché Stet possa registrare e inserire il testo nelle tue app."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stetが録音し、アプリにテキストを入力できるように、マイクと入力制御の権限を付与してください。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stet이 녹음하고 앱에 텍스트를 입력할 수 있도록 마이크 및 입력 제어 권한을 부여하세요."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Conceda permissões de microfone e controle de entrada para que o Stet possa gravar e inserir texto em seus aplicativos."
-          }
-        }
-      }
-    },
     "Grant the basics": {
       "localizations": {
         "en": {
@@ -6945,86 +6241,6 @@
         }
       }
     },
-    "I am now using this app to dictate this sentence": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "I am now using this app to dictate this sentence"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "我现在正在使用 Stet 听写这句话"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "我現在正在使用這個應用程式來聽寫這句話"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ich verwende jetzt diese App, um diesen Satz zu diktieren"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ahora estoy usando esta aplicación para dictar esta oración"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "J'utilise maintenant cette application pour dicter cette phrase"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ora sto usando questa app per dettare questa frase"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "私は今、このアプリを使ってこの文を音声入力しています"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "나는 지금 이 앱을 사용하여 이 문장을 받아쓰고 있습니다"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Agora estou usando este aplicativo para ditar esta frase"
-          }
-        }
-      }
-    },
-    "I have permission to record and enroll this speaker.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "I have permission to record and enroll this speaker."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "我确认已获得授权录制并录入该说话人的声音。"
-          }
-        }
-      }
-    },
     "Import Dictionary": {
       "localizations": {
         "en": {
@@ -7053,22 +6269,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "导入模型…"
-          }
-        }
-      }
-    },
-    "Import words or phrases from a file": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Import words or phrases from a file"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "从文件导入词语或短语"
           }
         }
       }
@@ -7359,22 +6559,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "日语"
-          }
-        }
-      }
-    },
-    "Keep this window open while setup finishes.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Keep this window open while setup finishes."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "请保持此窗口开启直至准备完成。"
           }
         }
       }
@@ -8380,22 +7564,6 @@
         }
       }
     },
-    "Mic and input control remain the only permissions Stet needs.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mic and input control remain the only permissions Stet needs."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stet 仅需麦克风和输入控制两项权限即可正常运行。"
-          }
-        }
-      }
-    },
     "Microphone": {
       "localizations": {
         "en": {
@@ -9039,22 +8207,6 @@
         }
       }
     },
-    "No speaker profiles enrolled.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No speaker profiles enrolled."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "尚未录入任何说话人。"
-          }
-        }
-      }
-    },
     "No speech detected": {
       "extractionState": "manual",
       "localizations": {
@@ -9469,134 +8621,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ao adicionar palavras aqui, o Stet as reutilizará na transcrição e reescrita."
-          }
-        }
-      }
-    },
-    "One click gets you ready.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "One click gets you ready."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "一键即可完成准备。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "一鍵即可準備就緒。"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mit einem Klick sind Sie bereit."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Con un clic estarás listo."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Un clic et vous êtes prêt."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Basta un clic per essere pronti."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ワンクリックで準備が整います。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "클릭 한 번으로 준비됩니다."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Um clique o deixa pronto."
-          }
-        }
-      }
-    },
-    "One more step to get started": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "One more step to get started"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "还差一步即可开始"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "還有一步即可開始"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Noch ein Schritt zum Start"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Un paso más para empezar"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Encore une étape pour commencer"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ancora un passo per iniziare"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "始める前にもう一つ"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "시작하기 위한 마지막 단계"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mais um passo para começar"
           }
         }
       }
@@ -10085,22 +9109,6 @@
         }
       }
     },
-    "Permission checks remain exactly where the app expects them.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Permission checks remain exactly where the app expects them."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "所有权限均按应用需求保持最小授权。"
-          }
-        }
-      }
-    },
     "Permission ready state": {
       "localizations": {
         "en": {
@@ -10193,70 +9201,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Permissões necessárias"
-          }
-        }
-      }
-    },
-    "Permissions not yet detected. Please authorize in System Settings and return.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Permissions not yet detected. Please authorize in System Settings and return."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "尚未检测到权限。请在「系统设置」中完成授权后返回。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "尚未檢測到權限。請在系統設定中授權後返回。"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Berechtigungen noch nicht erkannt. Bitte in den Systemeinstellungen autorisieren und zurückkehren."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Aún no se han detectado los permisos. Por favor, autoriza en la Configuración del Sistema y vuelve."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Autorisations non détectées. Veuillez autoriser dans les Réglages Système et revenir."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Autorizzazioni non ancora rilevate. Autorizza in Impostazioni di Sistema e torna."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "権限がまだ検出されていません。システム設定で承認して戻ってください。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "권한이 아직 감지되지 않았습니다. 시스템 설정에서 권한을 부여하고 돌아오세요."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Permissões ainda não detectadas. Por favor, autorize nos Ajustes do Sistema e volte."
           }
         }
       }
@@ -10565,70 +9509,6 @@
         }
       }
     },
-    "Press the shortcut and speak naturally. We'll preserve your intent while performing necessary cleanup.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Press the shortcut and speak naturally. We'll preserve your intent while performing necessary cleanup."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "按下快捷键并自然说话，Stet 会在保留原意的同时智能整理文字。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "按下快捷鍵自然說話。我們會保留您的意圖並進行必要的整理。"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Drücken Sie den Kurzbefehl und sprechen Sie natürlich. Wir bewahren Ihre Absicht bei und führen die notwendige Bereinigung durch."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pulsa el atajo y habla con naturalidad. Conservaremos tu intención mientras realizamos la limpieza necesaria."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Appuyez sur le raccourci et parlez naturellement. Nous préserverons votre intention tout en effectuant les corrections nécessaires."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Premi la scorciatoia e parla in modo naturale. Conserveremo le tue intenzioni eseguendo la pulizia necessaria."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ショートカットを押して自然に話してください。意図を保ちつつ必要な整理を行います。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "단축키를 누르고 자연스럽게 말하세요. 필요한 정리를 수행하면서 당신의 의도를 보존합니다."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pressione o atalho e fale naturalmente. Preservaremos sua intenção ao realizar a limpeza necessária."
-          }
-        }
-      }
-    },
     "Press your hotkey": {
       "localizations": {
         "en": {
@@ -10689,70 +9569,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Pressione seu atalho"
-          }
-        }
-      }
-    },
-    "Press your shortcut and start speaking anywhere you can type text.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Press your shortcut and start speaking anywhere you can type text."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "现在可在任何可输入文字的地方按下快捷键并开始说话。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "按下快捷鍵，在任何可以輸入文字的地方開始說話。"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Drücken Sie Ihren Kurzbefehl und beginnen Sie überall dort zu sprechen, wo Sie Text eingeben können."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pulsa tu atajo y empieza a hablar en cualquier lugar donde puedas escribir texto."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Appuyez sur votre raccourci et commencez à parler partout où vous pouvez écrire du texte."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Premi la tua scorciatoia e inizia a parlare ovunque tu possa inserire del testo."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "テキストを入力できる場所ならどこでも、ショートカットを押して話し始めてください。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "텍스트를 입력할 수 있는 곳이라면 어디서든 단축키를 누르고 말을 시작하세요."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pressione o atalho e comece a falar onde puder digitar texto."
           }
         }
       }
@@ -11142,22 +9958,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "全部就绪"
-          }
-        }
-      }
-    },
-    "Ready to refine your transcriptions.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ready to refine your transcriptions."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已就绪，可用于本地优化转写结果。"
           }
         }
       }
@@ -12156,22 +10956,6 @@
         }
       }
     },
-    "Say something in the box": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Say something in the box"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在文本框中试着说一句话"
-          }
-        }
-      }
-    },
     "Search History": {
       "localizations": {
         "en": {
@@ -13037,22 +11821,6 @@
         }
       }
     },
-    "Skip for now and try later": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Skip for now and try later"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "暂时跳过，稍后再试"
-          }
-        }
-      }
-    },
     "Something went wrong": {
       "extractionState": "manual",
       "localizations": {
@@ -13098,22 +11866,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "西班牙语"
-          }
-        }
-      }
-    },
-    "Speak naturally and let the first pass finish.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Speak naturally and let the first pass finish."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "请自然说话，等待首次语音识别完成。"
           }
         }
       }
@@ -13876,70 +12628,6 @@
         }
       }
     },
-    "Stet can refine and improve the precision of your transcriptions using AI.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stet can refine and improve the precision of your transcriptions using AI."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stet 可使用 AI 润色并提升转写文本的准确度。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stet 可以使用 AI 最佳化並提高轉錄精度。"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stet kann Ihre Transkriptionen mithilfe von KI verfeinern und deren Präzision verbessern."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stet puede refinar y mejorar la precisión de tus transcripciones utilizando IA."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stet peut affiner et améliorer la précision de vos transcriptions grâce à l'IA."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stet può rifinire e migliorare la precisione delle tue trascrizioni utilizzando l'IA."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stetは、AIを使用して文字起こしの精度を最適化し、向上させることができます。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stet은 AI를 사용하여 전사 정확도를 조정하고 향상시킬 수 있습니다."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "O Stet pode refinar e melhorar a precisão das suas transcrições usando IA."
-          }
-        }
-      }
-    },
     "Stet can't start this action because microphone and input control permissions are required.": {
       "localizations": {
         "en": {
@@ -14080,22 +12768,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "O Stet fica na barra de menus para acesso rápido, mesmo quando o ícone do dock está oculto."
-          }
-        }
-      }
-    },
-    "Stet will automatically detect between these two languages.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stet will automatically detect between these two languages."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stet 将在这两种语言之间自动识别切换。"
           }
         }
       }
@@ -14646,38 +13318,6 @@
         }
       }
     },
-    "The app is getting ready.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The app is getting ready."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "应用正在准备中。"
-          }
-        }
-      }
-    },
-    "The key could not be removed from Keychain. Please try again.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The key could not be removed from Keychain. Please try again."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法从钥匙串移除此密钥，请重试。"
-          }
-        }
-      }
-    },
     "The model download was incomplete or invalid. Retry to download the missing files.": {
       "localizations": {
         "en": {
@@ -14690,86 +13330,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "模型下载不完整或已损坏，请重试下载缺失文件。"
-          }
-        }
-      }
-    },
-    "The onboarding flow still needs microphone and input control permissions.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The onboarding flow still needs microphone and input control permissions."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "完成引导还需授予麦克风和输入控制权限。"
-          }
-        }
-      }
-    },
-    "The onboarding path is complete and the app is ready to use.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The onboarding path is complete and the app is ready to use."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "引导设置已完成，应用现已准备就绪。"
-          }
-        }
-      }
-    },
-    "The recorder is all you need here.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The recorder is all you need here."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在这里按下组合键即可完成录制。"
-          }
-        }
-      }
-    },
-    "The setup will finish automatically.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The setup will finish automatically."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "准备完成后将自动继续。"
-          }
-        }
-      }
-    },
-    "The shortcut is ready to use.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The shortcut is ready to use."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "快捷键已配置，可直接试用。"
           }
         }
       }
@@ -14921,22 +13481,6 @@
         }
       }
     },
-    "This step now exercises a real text target.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This step now exercises a real text target."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "此步骤将在真实输入框中测试听写效果。"
-          }
-        }
-      }
-    },
     "Time saved": {
       "localizations": {
         "en": {
@@ -14965,22 +13509,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "节省时间按每分钟 40 词的打字速度估算。"
-          }
-        }
-      }
-    },
-    "Toggles recording. It is not hold-to-talk.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Toggles recording. It is not hold-to-talk."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "按下切换开始或结束录制（非按住说话）。"
           }
         }
       }
@@ -15482,22 +14010,6 @@
         }
       }
     },
-    "Unavailable on this version of macOS": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unavailable on this version of macOS"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "当前 macOS 版本暂不支持"
-          }
-        }
-      }
-    },
     "Unavailable: %@": {
       "localizations": {
         "en": {
@@ -15927,22 +14439,6 @@
         }
       }
     },
-    "Use only what is needed": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Use only what is needed"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "仅请求必要权限"
-          }
-        }
-      }
-    },
     "Use the spelling you want in your transcripts. Separate words or phrases with commas. Up to 200 characters.": {
       "localizations": {
         "en": {
@@ -15955,198 +14451,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "输入你希望在转写中保留的标准拼写；可用逗号分隔多个词条，最多 200 个字符。"
-          }
-        }
-      }
-    },
-    "Used to insert text into active apps": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Used to insert text into active apps"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "用于将识别文字插入当前应用"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "用於向當前應用插入文本"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Wird verwendet, um Text in aktive Apps einzufügen"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Se usa para insertar texto en las aplicaciones activas"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Utilisé pour insérer du texte dans les applications actives"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Utilizzato per inserire testo nelle app attive"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "アクティブなアプリにテキストを挿入するために使用されます"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "활성화된 앱에 텍스트를 삽입하는 데 사용됨"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Usado para inserir texto nos aplicativos ativos"
-          }
-        }
-      }
-    },
-    "Used to receive voice input": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Used to receive voice input"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "用于接收你的语音输入"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "用於接收語音輸入"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Wird für die Spracheingabe verwendet"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Se usa para recibir la entrada de voz"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Utilisé pour recevoir la saisie vocale"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Utilizzato per ricevere l'input vocale"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "音声入力を受信するために使用されます"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "음성 입력을 수신하는 데 사용됨"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Usado para receber entrada de voz"
-          }
-        }
-      }
-    },
-    "Uses the on-device Apple Intelligence model to refine transcripts locally. Availability depends on Apple Intelligence being enabled and ready on this Mac.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Uses the on-device Apple Intelligence model to refine transcripts locally. Availability depends on Apple Intelligence being enabled and ready on this Mac."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "使用设备端 Apple Intelligence 模型在本地优化转写结果；此功能需先在此 Mac 上启用并就绪 Apple Intelligence。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "使用設備端 Apple Intelligence 模型本地最佳化轉錄。可用性取決於此 Mac 上的 Apple Intelligence 是否已啟用並就緒。"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Verwendet das lokale Apple Intelligence-Modell, um Transkripte auf dem Gerät zu optimieren. Die Verfügbarkeit hängt davon ab, ob Apple Intelligence auf diesem Mac aktiviert und bereit ist."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Utiliza el modelo de Apple Intelligence en el dispositivo para refinar transcripciones localmente. Su disponibilidad depende de que Apple Intelligence esté habilitado y listo en este Mac."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Utilise le modèle Apple Intelligence sur l'appareil pour améliorer les transcriptions localement. La disponibilité dépend de l'activation et de la préparation d'Apple Intelligence sur ce Mac."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Utilizza il modello Apple Intelligence sul dispositivo per rifinire le trascrizioni localmente. La disponibilità dipende dall'attivazione di Apple Intelligence su questo Mac."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "デバイス上のApple Intelligenceモデルを使用してローカルで文字起こしを改善します。このMacでApple Intelligenceが有効になり、準備ができているかどうかに依存します。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "온디바이스 Apple Intelligence 모델을 사용하여 로컬에서 전사 텍스트를 개선합니다. 사용 가능 여부는 이 Mac에서 Apple Intelligence가 켜져 있고 준비되었는지에 따라 다릅니다."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Usa o modelo do Apple Intelligence no dispositivo para refinar transcrições localmente. A disponibilidade depende de o Apple Intelligence estar ativado e pronto neste Mac."
           }
         }
       }
@@ -16404,134 +14708,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "水彩蓝"
-          }
-        }
-      }
-    },
-    "We've set Command + . as your default shortcut. Try pressing it now to see it in action.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "We've set Command + . as your default shortcut. Try pressing it now to see it in action."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已为你设置默认快捷键 Command + .，现在按下即可试用。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "我們已將 Command + . 設置為預設快捷鍵。現在試試看效果。"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Wir haben Befehl + . als Standard-Kurzbefehl festgelegt. Drücken Sie ihn jetzt, um die Funktion zu testen."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hemos establecido Command + . como tu atajo predeterminado. Intenta presionarlo ahora para ver cómo funciona."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nous avons défini Commande + . comme raccourci par défaut. Essayez d'appuyer dessus maintenant pour voir le résultat."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Abbiamo impostato Command + . come scorciatoia predefinita. Prova a premerla ora per vederla in azione."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "デフォルトのショートカットとして Command + . を設定しました。今すぐ押して動作を確認してください。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "기본 단축키로 Command + .을 설정했습니다. 지금 눌러 작동하는지 확인하세요."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Configuramos Command + . como seu atalho padrão. Tente pressioná-lo agora para ver funcionando."
-          }
-        }
-      }
-    },
-    "When pressed, do you see the button turn black?": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "When pressed, do you see the button turn black?"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "按下时，按键是否显示为高亮状态？"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "按下後，您是否看到按鈕變黑？"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Wird die Schaltfläche beim Drücken schwarz?"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Al presionarlo, ¿ves que el botón se pone negro?"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lorsqu'il est enfoncé, voyez-vous le bouton devenir noir ?"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Quando viene premuto, vedi che il pulsante diventa nero?"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "押したときにボタンが黒くなるのが見えますか？"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "눌렀을 때 버튼이 검은색으로 변하나요?"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ao pressionar, você vê o botão ficar preto?"
           }
         }
       }

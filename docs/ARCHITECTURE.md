@@ -9,7 +9,6 @@
 ├── AGENTS.md / CLAUDE.md     # 根 agent 入口（统一 monorepo 路由）
 ├── Makefile                  # 跨端 build / test / lint / ios-build 编排
 ├── docs/                     # Harness：specs、research、rules、VALIDATION
-├── reference/                # Apple 平台参考库（按需读，非项目真相）
 ├── scripts/                  # 根级校验与编排脚本
 ├── .github/                  # CI workflows
 ├── Stet.xcodeproj            # macOS project
@@ -31,7 +30,6 @@
 | 根 macOS 文件夹 | macOS 应用、共享包、macOS release |
 | [StetMobile/](../StetMobile) | iOS 应用及扩展 |
 | [Packages/](../Packages) | 跨端共享 Swift 包（iOS 通过相对路径引用） |
-| [reference/](../reference) | Apple API 参考，按需打开 topic 文件 |
 
 ## 核心领域
 

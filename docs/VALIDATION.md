@@ -91,7 +91,6 @@ Run `python3 -m unittest discover -s scripts/tests -p 'test_worktree_*.py' -v` f
 依赖清单见 [requirements.txt](../linter/requirements.txt)，扫描配置见 [config.toml](../linter/config.toml)。
 
 检查当前工作树中 Git 跟踪和未忽略的 Markdown，含 skills、研究和旧 specs；跳过 symlink 文档副本。
-[reference/](../reference/) 正文不扫描，但链接到它的文件仍检查存在性，目标锚点明确计为跳过。
 使用 CommonMark 解析链接、图片、引用式链接及 HTML href/src，校验本地目标、精确大小写和 Markdown 标题锚点。
 非 Markdown 目标的 fragment 只计跳过；不执行命令、不请求外网、不检查内容正确性。
 

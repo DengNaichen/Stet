@@ -19,8 +19,6 @@ enum TranscriptionUploadAudioFormat {
 
     #endif
 
-    nonisolated static let iOSFileExtension = "m4a"
-
     nonisolated static var iOSRecorderSettings: [String: Any] {
         [
             AVFormatIDKey: kAudioFormatMPEG4AAC,

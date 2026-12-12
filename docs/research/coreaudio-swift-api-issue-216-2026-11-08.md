@@ -138,9 +138,9 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild \
 
 ## 变异验证与测试收敛
 
-此前的 37 个测试通过不能证明检错能力。按用户要求，使用[变异脚本](../../scripts/test-audio-device-mutations.py)对实际生产源码的隔离副本施加 20 个定向变异。每次只改一个变量，运行真实的查询契约与监听测试；编译错误、超时不计为捕获，只有构建成功后的测试断言失败才记为 killed。运行前和全部恢复后的基线均必须通过。
+此前的 37 个测试通过不能证明检错能力。按用户要求，使用[变异脚本](https://github.com/DengNaichen/Stet/blob/f7992045ec803aac451a94a70ff0170b7a5ab3f2/scripts/test-audio-device-mutations.py)对实际生产源码的隔离副本施加 20 个定向变异。每次只改一个变量，运行真实的查询契约与监听测试；编译错误、超时不计为捕获，只有构建成功后的测试断言失败才记为 killed。运行前和全部恢复后的基线均必须通过。
 
-[修正前证据](coreaudio-mutations-2026-11-08-before.json)为 **17/20**，发现三个存活变异：
+[修正前证据](https://github.com/DengNaichen/Stet/blob/f7992045ec803aac451a94a70ff0170b7a5ab3f2/docs/research/coreaudio-mutations-2026-11-08-before.json)为 **17/20**，发现三个存活变异：
 
 | 存活变异 | 原测试为什么漏掉 | 修正 |
 | --- | --- | --- |
@@ -150,11 +150,11 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild \
 
 删除查询文件中 6 个依赖宿主设备且允许 nil/空列表的 smoke 用例，以及监听文件中 2 个重复用例。这两个文件从 **16 个测试收敛为 8 个**，不是通过增加用例数量来追求更好看的统计。
 
-[修正后证据](coreaudio-mutations-2026-11-08-after.json)为 **20/20**，没有编译无效项或超时；恢复基线通过。范围包括默认设备、输入通道过滤、设备属性失败、transport 回退、列表部分失败、重复注册、过早注销、失败重试、通知投递、强引用泄漏、deinit 清理、订阅属性及队列。
+[修正后证据](https://github.com/DengNaichen/Stet/blob/f7992045ec803aac451a94a70ff0170b7a5ab3f2/docs/research/coreaudio-mutations-2026-11-08-after.json)为 **20/20**，没有编译无效项或超时；恢复基线通过。范围包括默认设备、输入通道过滤、设备属性失败、transport 回退、列表部分失败、重复注册、过早注销、失败重试、通知投递、强引用泄漏、deinit 清理、订阅属性及队列。
 
 这只是所选 20 个语义变异的结果，不是全量变异覆盖，也不证明真实 Core Audio 驱动或硬件行为。测试替换 SDK 属性/监听方法，执行真实 manager/monitor；真实硬件回调、热插拔、蓝牙及录音仍需另行验收。
 
-可复现命令：
+在历史版本 `f799204` 中复现：
 
 ```sh
 python3 scripts/test-audio-device-mutations.py --report /tmp/stet-audio-mutations.json

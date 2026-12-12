@@ -159,10 +159,6 @@ struct StetApp: App {
 
                 MacPreferencesCommand(settingsShellViewModel: settingsShellViewModel)
             }
-        #else
-            WindowGroup {
-                ContentView()
-            }
         #endif
     }
 }

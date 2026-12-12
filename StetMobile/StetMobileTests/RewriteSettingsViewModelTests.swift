@@ -7,14 +7,11 @@ import Testing
 struct RewriteSettingsViewModelTests {
     @MainActor
     @Test func dictationEngineSupportsAppleSpeechAndQwenRealtime() {
-        let suiteName = "MobileDictationSettingsStoreTests.\(UUID().uuidString)"
+        let suiteName = "MobileDictationEngineTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
-        defaults.set("senseVoice", forKey: "dictation.engine")
 
         #expect(MobileDictationEngine.allCases == [.appleSpeech, .qwenRealtime])
-        #expect(MobileDictationSettingsStore(defaults: defaults).selectedEngine == .appleSpeech)
-        #expect(defaults.string(forKey: "dictation.engine") == "appleSpeech")
 
         let speechStore = SpeechRecognitionSettingsStore(defaults: defaults)
         speechStore.selectedEngine = .qwenRealtime

@@ -41,7 +41,7 @@ def classify(paths):
             # iOS simulator builds remain a local stable Xcode check.
             selected["quality"] |= path.startswith(IOS_SWIFT_ROOTS) and path.endswith(".swift")
         elif path.startswith(
-            ("docs/", "prototype/", "reference/", "research/", ".agents/", ".claude/", ".codex/", ".cursor/")
+            ("docs/", "prototype/", "research/", ".agents/", ".claude/", ".codex/", ".cursor/")
         ):
             continue
         elif path.endswith(".md") or path in ("LICENSE", ".gitignore", "buildServer.json"):

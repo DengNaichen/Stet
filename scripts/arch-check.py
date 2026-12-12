@@ -49,7 +49,7 @@ BASELINE = ROOT / "scripts" / "arch-baseline.json"
 LAYERS = ["App", "Presentation", "Core", "Shared"]
 
 # Path prefix (under StetMac/) -> layer. Longest prefix wins. Files directly
-# under StetMac/ (StetApp.swift, ContentView.swift) are entry points -> App.
+# under StetMac/ (e.g. StetApp.swift) are entry points -> App.
 # Any other path is unknown and fails R0: new top-level directories must be
 # assigned a layer here, never default into the most permissive one.
 ROOT_FILES_LAYER = "App"

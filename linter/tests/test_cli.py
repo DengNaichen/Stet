@@ -15,16 +15,16 @@ class CLITest(unittest.TestCase):
         self.root = Path(self.temp.name)
         subprocess.run(['git', 'init', '-q', str(self.root)], check=True)
         (self.root / 'linter').mkdir()
-        (self.root / 'linter/config.toml').write_text('[markdown]\nexclude = ["reference/**"]\n')
+        (self.root / 'linter/config.toml').write_text('[markdown]\nexclude = ["archive/**"]\n')
 
     def run_lint(self, root=None):
         return subprocess.run([sys.executable, '-B', str(SCRIPT), '--root', str(root or self.root)],
                               text=True, capture_output=True)
 
-    def test_untracked_markdown_and_excluded_reference(self):
-        (self.root / 'reference').mkdir()
-        (self.root / 'reference/old.md').write_text('[broken](absent.md)')
-        (self.root / 'README.md').write_text('[ref](reference/old.md#historical)')
+    def test_untracked_markdown_and_excluded_archive(self):
+        (self.root / 'archive').mkdir()
+        (self.root / 'archive/old.md').write_text('[broken](absent.md)')
+        (self.root / 'README.md').write_text('[ref](archive/old.md#historical)')
         result = self.run_lint()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('fragments_skipped_excluded=1', result.stdout)

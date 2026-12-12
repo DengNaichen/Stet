@@ -17,7 +17,6 @@ are referenced by both platforms.
 - [`CLAUDE.md`](CLAUDE.md) symlinks to this file for Claude Code; it is not a separate guide.
 - Tool adapters (no agent knowledge): [`.cursor/`](.cursor/), [`.claude/`](.claude/), [`.codex/`](.codex/).
 - Project docs: [`docs/index.md`](docs/index.md), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/specs/`](docs/specs/index.md).
-- Apple platform reference (read on demand): [`reference/apple-platform/index.md`](reference/apple-platform/index.md).
 - For macOS or shared code, work from the repository root and read the relevant module docs under [docs/](docs).
 - For iOS code, read [`StetMobile/AGENTS.md`](StetMobile/AGENTS.md) and work from [StetMobile/](StetMobile).
 - UI and interaction prototypes live under [prototype/](prototype) (organized by feature such as `prototype/<feature>/`), never in the repository root or agent-local scratch directories, and should be evolved in place as designs iterate.
@@ -34,7 +33,7 @@ are referenced by both platforms.
   the selected Xcode’s simulator SDK. Override `IOS_DEVELOPER_DIR` when needed;
   it does not change the global Xcode selection.
 - Formatting and lint: `make lint` (first prepare documentation dependencies with `make docs-lint-setup`).
-- File references in prose use Markdown links; commands, templates and generated/local-only paths remain code. `make docs-lint` checks local links and headings, including legacy specs; imported `reference/` content is excluded.
+- File references in prose use Markdown links; commands, templates and generated/local-only paths remain code. `make docs-lint` checks local links and headings, including legacy specs.
 
 For shared rewrite model additions, removals, defaults, or availability changes, edit [Packages/StetEngine/Sources/StetAI/Resources/rewrite-models.json](Packages/StetEngine/Sources/StetAI/Resources/rewrite-models.json), increment its `revision`, and run `python3 scripts/validate-rewrite-models.py`.
 
@@ -61,7 +60,7 @@ created for the upload. Save the source commit, version, build number, and
 delivery result for traceability. Keep local Debug build caches for normal development.
 
 ## Active Technologies
-- Swift 5.10; C++17 only where the existing FunASR runtime already requires it; Python 3.10+ for the existing calibration probe + AVFoundation/AVCapture, FluidAudio pinned at `0346057d8245b5e7ace6965d499f85d93e803ef1`, existing SherpaOnnxPackage speaker-embedding API, existing FunASRRuntime, SwiftData, Security/Keychain (009-passive-speech-gate)
+- Swift 5.10; C++17 only where the existing FunASR runtime already requires it; AVFoundation/AVCapture, FluidAudio pinned at `0346057d8245b5e7ace6965d499f85d93e803ef1`, existing SherpaOnnxPackage speaker-embedding API, existing FunASRRuntime, SwiftData, Security/Keychain (009-passive-speech-gate)
 - SwiftData `HistoryEntry` for accepted transcript metadata and speaker regions; local non-synchronizing Keychain item for aggregate speaker profiles; raw pending audio only in RAM; accepted turn WAVs only in a dedicated temporary directory (009-passive-speech-gate)
 
 ## Recent Changes

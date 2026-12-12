@@ -55,13 +55,6 @@ public struct ProviderCredentialValidationService: ProviderCredentialValidating,
         try await performValidationRequest(request, provider: .openAI)
     }
 
-    private func validateGroqCredential(
-        endpoint: OpenAICompatibleProviderEndpointConfiguration
-    ) async throws {
-        let request = try makeGroqModelsRequest(endpoint: endpoint)
-        try await performValidationRequest(request, provider: .groq)
-    }
-
     private func performValidationRequest(
         _ request: URLRequest,
         provider: DictationProvider
@@ -95,12 +88,6 @@ public struct ProviderCredentialValidationService: ProviderCredentialValidating,
             request.setValue(projectID, forHTTPHeaderField: "OpenAI-Project")
         }
         return request
-    }
-
-    private func makeGroqModelsRequest(
-        endpoint: OpenAICompatibleProviderEndpointConfiguration
-    ) throws -> URLRequest {
-        try makeBaseModelsRequest(endpoint: endpoint)
     }
 
     private func makeBaseModelsRequest(

@@ -18,7 +18,6 @@
 		B20000032FA5000000000003 /* StetRewrite in Frameworks */ = {isa = PBXBuildFile; productRef = B20000062FA5000000000006 /* StetRewrite */; };
 		C10000012FA6000000000001 /* ASREngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20000012FA6000000000001 /* ASREngine.swift */; };
 		C10000012FA60000000000AA /* AppleSpeechAssets.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20000012FA60000000000AA /* AppleSpeechAssets.swift */; };
-		C10000012FA6000000000003 /* AudioBuffer+Samples.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20000012FA6000000000003 /* AudioBuffer+Samples.swift */; };
 		C10000012FA6000000000005 /* SherpaOnnx.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20000012FA6000000000005 /* SherpaOnnx.swift */; };
 		C10000012FA6000000000007 /* ASRAudioCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20000012FA6000000000007 /* ASRAudioCapture.swift */; };
 		C11000012FA6000000000001 /* ASREngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20000012FA6000000000001 /* ASREngine.swift */; };
@@ -83,7 +82,6 @@
 		A10000042FA4000000000004 /* onnxruntime.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = onnxruntime.xcframework; path = "Frameworks/ios-onnxruntime/onnxruntime.xcframework"; sourceTree = SOURCE_ROOT; };
 		C20000012FA6000000000001 /* ASREngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ASREngine.swift; sourceTree = "<group>"; };
 		C20000012FA60000000000AA /* AppleSpeechAssets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleSpeechAssets.swift; sourceTree = "<group>"; };
-		C20000012FA6000000000003 /* AudioBuffer+Samples.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AudioBuffer+Samples.swift"; sourceTree = "<group>"; };
 		C20000012FA6000000000005 /* SherpaOnnx.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SherpaOnnx.swift; sourceTree = "<group>"; };
 		C20000012FA6000000000007 /* ASRAudioCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ASRAudioCapture.swift; sourceTree = "<group>"; };
 		F20000012FD0000000000001 /* DictationLevelShaderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DictationLevelShaderView.swift; sourceTree = "<group>"; };
@@ -224,7 +222,6 @@
 			children = (
 				C20000012FA6000000000001 /* ASREngine.swift */,
 				C20000012FA60000000000AA /* AppleSpeechAssets.swift */,
-				C20000012FA6000000000003 /* AudioBuffer+Samples.swift */,
 				C20000012FA6000000000005 /* SherpaOnnx.swift */,
 				C20000012FA6000000000007 /* ASRAudioCapture.swift */,
 			);
@@ -436,7 +433,6 @@
 			files = (
 				C10000012FA6000000000001 /* ASREngine.swift in Sources */,
 				C10000012FA60000000000AA /* AppleSpeechAssets.swift in Sources */,
-				C10000012FA6000000000003 /* AudioBuffer+Samples.swift in Sources */,
 				C10000012FA6000000000005 /* SherpaOnnx.swift in Sources */,
 				C10000012FA6000000000007 /* ASRAudioCapture.swift in Sources */,
 				F10000012FD0000000000001 /* DictationLevelShaderView.swift in Sources */,
