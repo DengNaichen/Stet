@@ -52,7 +52,7 @@
             }
         }
 
-        fileprivate var finishSoundName: NSSound.Name {
+        fileprivate var systemSoundName: NSSound.Name {
             switch self {
             case .soft:
                 return NSSound.Name("Morse")
@@ -69,22 +69,6 @@
             }
         }
 
-        fileprivate var startSoundName: NSSound.Name {
-            switch self {
-            case .soft:
-                return NSSound.Name("Morse")
-            case .glass:
-                return NSSound.Name("Hero")
-            case .tink:
-                return NSSound.Name("Tink")
-            case .pop:
-                return NSSound.Name("Pop")
-            case .purr:
-                return NSSound.Name("Purr")
-            case .submarine:
-                return NSSound.Name("Submarine")
-            }
-        }
     }
 
     @MainActor
@@ -121,7 +105,7 @@
 
         func playStartPrompt(preset: InteractionSoundPreset) async {
             if preset.startPromptResourceName.isEmpty {
-                playSystemSound(named: preset.startSoundName)
+                playSystemSound(named: preset.systemSoundName)
                 return
             }
 
@@ -138,7 +122,7 @@
                 return
             }
 
-            playSystemSound(named: preset.finishSoundName)
+            playSystemSound(named: preset.systemSoundName)
         }
 
         func playPreview(preset: InteractionSoundPreset) {

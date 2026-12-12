@@ -15,7 +15,7 @@
     }
 
     @MainActor
-    enum TextInjectionOutcome: Equatable {
+    enum TextInjectionOutcome: String {
         case verifiedSuccess
         case eventPostedVerificationUnavailableInTextInput
         case eventPostedVerificationUnavailable
@@ -23,15 +23,7 @@
         case eventPostFailed
 
         var didSucceed: Bool {
-            switch self {
-            case .verifiedSuccess:
-                return true
-            case .eventPostedVerificationUnavailableInTextInput,
-                .eventPostedVerificationUnavailable,
-                .verificationFailed,
-                .eventPostFailed:
-                return false
-            }
+            self == .verifiedSuccess
         }
     }
 
@@ -77,15 +69,12 @@
             static let paste: CGKeyCode = 9
         }
 
-        struct SelectionRange: Equatable {
-            let location: Int
-            let length: Int
-        }
+        private let ax = CorrectionAX()
 
         struct FocusedElementSnapshot: Equatable {
             let value: String?
             let selectedText: String?
-            let selectionRange: SelectionRange?
+            let selectionRange: NSRange?
             let numberOfCharacters: Int?
             let role: String?
             let isEditable: Bool?
@@ -274,8 +263,8 @@
 
         func selectedText() async -> String? {
             if accessState.hasAccessibilityAccess, let field = focusedAXElement() {
-                guard CorrectionAX().permitsContent(field) else { return nil }
-                if let selected = selectedText(from: field),
+                guard ax.permitsContent(field) else { return nil }
+                if let selected = stringAttribute(kAXSelectedTextAttribute, from: field),
                     !selected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 {
                     return selected
@@ -329,32 +318,6 @@
             pasteboardRestoreCoordinator.scheduleRestoreIfNeeded(on: pasteboard)
 
             return .replaced
-        }
-
-        private func selectedText(from focusedElement: AXUIElement) -> String? {
-            var selectedTextRef: CFTypeRef?
-            let selectedStatus = AXUIElementCopyAttributeValue(
-                focusedElement,
-                kAXSelectedTextAttribute as CFString,
-                &selectedTextRef
-            )
-            guard selectedStatus == .success,
-                let selectedTextRef
-            else {
-                return nil
-            }
-
-            if let selectedText = selectedTextRef as? String, !selectedText.isEmpty {
-                return selectedText
-            }
-
-            if let selectedText = selectedTextRef as? NSAttributedString,
-                !selectedText.string.isEmpty
-            {
-                return selectedText.string
-            }
-
-            return nil
         }
 
         func selectedTextBySimulatedCopy(
@@ -449,7 +412,7 @@
                 emitTextInjectionTrace(
                     traceID,
                     stage: "outcome",
-                    details: "outcome=\(outcomeLabel(.eventPostFailed)) reason=no_input_access"
+                    details: "outcome=\(TextInjectionOutcome.eventPostFailed.rawValue) reason=no_input_access"
                 )
                 return .eventPostFailed
             }
@@ -505,7 +468,7 @@
                 emitTextInjectionTrace(
                     traceID,
                     stage: "outcome",
-                    details: "outcome=\(outcomeLabel(.eventPostFailed))"
+                    details: "outcome=\(TextInjectionOutcome.eventPostFailed.rawValue)"
                 )
                 return .eventPostFailed
             }
@@ -526,7 +489,7 @@
                     traceID,
                     stage: "outcome",
                     details:
-                        "outcome=\(outcomeLabel(.eventPostedVerificationUnavailableInTextInput)) reason=missing_verifiable_baseline_likely_text_input baseline=\(snapshot.traceSummary) frontmost=\(frontmostApplicationSummary())"
+                        "outcome=\(TextInjectionOutcome.eventPostedVerificationUnavailableInTextInput.rawValue) reason=missing_verifiable_baseline_likely_text_input baseline=\(snapshot.traceSummary) frontmost=\(frontmostApplicationSummary())"
                 )
                 return .eventPostedVerificationUnavailableInTextInput
 
@@ -535,7 +498,7 @@
                     traceID,
                     stage: "outcome",
                     details:
-                        "outcome=\(outcomeLabel(.eventPostedVerificationUnavailable)) reason=missing_verifiable_baseline frontmost=\(frontmostApplicationSummary())"
+                        "outcome=\(TextInjectionOutcome.eventPostedVerificationUnavailable.rawValue) reason=missing_verifiable_baseline frontmost=\(frontmostApplicationSummary())"
                 )
                 return .eventPostedVerificationUnavailable
             }
@@ -554,7 +517,7 @@
                     traceID,
                     stage: "outcome",
                     details:
-                        "outcome=\(outcomeLabel(.eventPostedVerificationUnavailable)) reason=baseline_not_verifiable"
+                        "outcome=\(TextInjectionOutcome.eventPostedVerificationUnavailable.rawValue) reason=baseline_not_verifiable"
                 )
                 return .eventPostedVerificationUnavailable
             }
@@ -597,7 +560,7 @@
                         traceID,
                         stage: "outcome",
                         details:
-                            "outcome=\(outcomeLabel(.verifiedSuccess)) attempt=\(attempt + 1)"
+                            "outcome=\(TextInjectionOutcome.verifiedSuccess.rawValue) attempt=\(attempt + 1)"
                     )
                     return .verifiedSuccess
                 }
@@ -611,7 +574,7 @@
                 traceID,
                 stage: "outcome",
                 details:
-                    "outcome=\(outcomeLabel(outcome)) observedVerifiableSnapshot=\(observedVerifiableSnapshot)"
+                    "outcome=\(outcome.rawValue) observedVerifiableSnapshot=\(observedVerifiableSnapshot)"
             )
             return outcome
         }
@@ -659,7 +622,7 @@
 
         private func focusedElementSnapshot() -> FocusedElementSnapshot? {
             guard accessState.hasAccessibilityAccess,
-                let focusedElement = focusedAXElement(), CorrectionAX().permitsContent(focusedElement)
+                let focusedElement = focusedAXElement(), ax.permitsContent(focusedElement)
             else {
                 return nil
             }
@@ -667,16 +630,16 @@
             let terminal = MacCorrectionReader.isTerminal(NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
             return FocusedElementSnapshot(
                 value: terminal
-                    ? CorrectionAX().text(focusedElement, terminal: true)
-                    : stringAttribute(kAXValueAttribute as CFString, from: focusedElement),
+                    ? ax.text(focusedElement, terminal: true)
+                    : stringAttribute(kAXValueAttribute, from: focusedElement),
                 selectedText: terminal
                     ? nil
                     : stringAttribute(
-                        kAXSelectedTextAttribute as CFString, from: focusedElement),
-                selectionRange: terminal ? nil : selectedRange(from: focusedElement),
-                numberOfCharacters: numberOfCharacters(from: focusedElement),
-                role: stringAttribute(kAXRoleAttribute as CFString, from: focusedElement),
-                isEditable: boolAttribute("AXEditable" as CFString, from: focusedElement)
+                        kAXSelectedTextAttribute, from: focusedElement),
+                selectionRange: terminal ? nil : ax.range(focusedElement, kAXSelectedTextRangeAttribute),
+                numberOfCharacters: (ax.value(focusedElement, kAXNumberOfCharactersAttribute) as? NSNumber)?.intValue,
+                role: stringAttribute(kAXRoleAttribute, from: focusedElement),
+                isEditable: (ax.value(focusedElement, "AXEditable") as? NSNumber)?.boolValue
             )
         }
 
@@ -684,85 +647,15 @@
             guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return nil }
             let app = AXUIElementCreateApplication(pid)
             AXUIElementSetMessagingTimeout(app, 0.08)
-            return CorrectionAX().focused(pid: pid, app: app, traverseWindow: false)
+            return ax.focused(pid: pid, app: app, traverseWindow: false)
         }
 
-        private func stringAttribute(_ attribute: CFString, from element: AXUIElement) -> String? {
-            var valueRef: CFTypeRef?
-            let status = AXUIElementCopyAttributeValue(element, attribute, &valueRef)
-
-            guard status == .success,
-                let valueRef
-            else {
+        private func stringAttribute(_ name: String, from element: AXUIElement) -> String? {
+            let value = ax.value(element, name)
+            guard let text = (value as? String) ?? (value as? NSAttributedString)?.string, !text.isEmpty else {
                 return nil
             }
-
-            if let value = valueRef as? String, !value.isEmpty {
-                return value
-            }
-
-            if let value = valueRef as? NSAttributedString, !value.string.isEmpty {
-                return value.string
-            }
-
-            return nil
-        }
-
-        private func selectedRange(from element: AXUIElement) -> SelectionRange? {
-            var rangeRef: CFTypeRef?
-            let status = AXUIElementCopyAttributeValue(
-                element,
-                kAXSelectedTextRangeAttribute as CFString,
-                &rangeRef
-            )
-
-            guard status == .success,
-                let rangeRef,
-                CFGetTypeID(rangeRef) == AXValueGetTypeID()
-            else {
-                return nil
-            }
-
-            let axValue = unsafeBitCast(rangeRef, to: AXValue.self)
-            guard AXValueGetType(axValue) == .cfRange else {
-                return nil
-            }
-
-            var range = CFRange()
-            guard AXValueGetValue(axValue, .cfRange, &range) else {
-                return nil
-            }
-
-            return SelectionRange(location: range.location, length: range.length)
-        }
-
-        private func numberOfCharacters(from element: AXUIElement) -> Int? {
-            var valueRef: CFTypeRef?
-            let status = AXUIElementCopyAttributeValue(
-                element,
-                kAXNumberOfCharactersAttribute as CFString,
-                &valueRef
-            )
-
-            guard status == .success,
-                let valueRef,
-                let number = valueRef as? NSNumber
-            else {
-                return nil
-            }
-
-            return number.intValue
-        }
-
-        private func boolAttribute(_ attribute: CFString, from element: AXUIElement) -> Bool? {
-            var valueRef: CFTypeRef?
-            let status = AXUIElementCopyAttributeValue(element, attribute, &valueRef)
-
-            guard status == .success, let number = valueRef as? NSNumber else {
-                return nil
-            }
-
-            return number.boolValue
+            return text
         }
 
         private func requestMissingAccesses(trigger: String) {
@@ -804,21 +697,6 @@
 
         private func frontmostApplicationSummary() -> String {
             applicationSummary(NSWorkspace.shared.frontmostApplication)
-        }
-
-        private func outcomeLabel(_ outcome: TextInjectionOutcome) -> String {
-            switch outcome {
-            case .verifiedSuccess:
-                return "verifiedSuccess"
-            case .eventPostedVerificationUnavailableInTextInput:
-                return "eventPostedVerificationUnavailableInTextInput"
-            case .eventPostedVerificationUnavailable:
-                return "eventPostedVerificationUnavailable"
-            case .verificationFailed:
-                return "verificationFailed"
-            case .eventPostFailed:
-                return "eventPostFailed"
-            }
         }
 
         private func verificationBaselineSummary(_ baseline: VerificationBaseline) -> String {

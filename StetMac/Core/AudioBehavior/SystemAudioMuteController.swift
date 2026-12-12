@@ -33,8 +33,8 @@
 
             guard let bundleID = Bundle.main.bundleIdentifier,
                 !bundleID.isEmpty,
-                let outputDeviceID = defaultOutputDeviceID(),
-                let outputUID = deviceUID(for: outputDeviceID)
+                let outputDeviceID = AudioInputDeviceManager.defaultOutputDeviceID(),
+                let outputUID = try? CoreAudio.AudioHardwareDevice(id: outputDeviceID).uid
             else {
                 Self.logger.warning(
                     "Skipping system audio mute because the default output device could not be resolved."
@@ -149,64 +149,5 @@
             Self.logger.info("Restored system audio output after dictation.")
         }
 
-        private func defaultOutputDeviceID() -> AudioDeviceID? {
-            var propertyAddress = AudioObjectPropertyAddress(
-                mSelector: kAudioHardwarePropertyDefaultOutputDevice,
-                mScope: kAudioObjectPropertyScopeGlobal,
-                mElement: kAudioObjectPropertyElementMain
-            )
-
-            var deviceID = AudioDeviceID(0)
-            var dataSize = UInt32(MemoryLayout<AudioDeviceID>.size)
-            let status = AudioObjectGetPropertyData(
-                AudioObjectID(kAudioObjectSystemObject),
-                &propertyAddress,
-                0,
-                nil,
-                &dataSize,
-                &deviceID
-            )
-            guard status == noErr, deviceID != 0 else {
-                return nil
-            }
-
-            return deviceID
-        }
-
-        private func deviceUID(for deviceID: AudioDeviceID) -> String? {
-            var propertyAddress = AudioObjectPropertyAddress(
-                mSelector: kAudioDevicePropertyDeviceUID,
-                mScope: kAudioObjectPropertyScopeGlobal,
-                mElement: kAudioObjectPropertyElementMain
-            )
-
-            let valuePointer = UnsafeMutableRawPointer.allocate(
-                byteCount: MemoryLayout<CFString?>.size,
-                alignment: MemoryLayout<CFString?>.alignment
-            )
-            defer { valuePointer.deallocate() }
-
-            valuePointer.initializeMemory(as: CFString?.self, repeating: nil, count: 1)
-            defer { valuePointer.assumingMemoryBound(to: CFString?.self).deinitialize(count: 1) }
-
-            var dataSize = UInt32(MemoryLayout<CFString?>.size)
-            let status = AudioObjectGetPropertyData(
-                deviceID,
-                &propertyAddress,
-                0,
-                nil,
-                &dataSize,
-                valuePointer
-            )
-            guard status == noErr else {
-                return nil
-            }
-
-            guard let value = valuePointer.assumingMemoryBound(to: CFString?.self).pointee else {
-                return nil
-            }
-
-            return value as String
-        }
     }
 #endif
