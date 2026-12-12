@@ -15,6 +15,7 @@
         @Published private(set) var canCheckForUpdates = false
         @Published private(set) var automaticallyChecksForUpdates = true
 
+        private var availabilityObservation: AnyCancellable?
         private var presentedUpdateWindowIDs: Set<ObjectIdentifier> = []
 
         private lazy var updaterController: SPUStandardUpdaterController? = {
@@ -41,9 +42,14 @@
 
             observeSparkleWindows()
 
-            if updaterController != nil {
+            if let updater = updaterController?.updater {
+                availabilityObservation = updater.publisher(for: \.canCheckForUpdates)
+                    .removeDuplicates()
+                    .sink { [weak self] available in
+                        self?.updateCheckAvailabilityChanged(available)
+                    }
                 configureUpdaterDefaults()
-                syncFromUpdater()
+                syncAutomaticChecksPreference()
             }
         }
 
@@ -90,13 +96,9 @@
                 return
             }
 
-            syncFromUpdater()
-            guard updater.canCheckForUpdates else {
-                state = .failed("Sparkle is currently unable to check for updates.")
-                return
-            }
+            guard updater.canCheckForUpdates else { return }
 
-            state = .checking
+            updateCheckRequested(sessionInProgress: updater.sessionInProgress)
             pruneHiddenUpdateWindowIDs()
             Self.activateAppForUpdatePresentation()
             updater.checkForUpdates()
@@ -108,7 +110,7 @@
         func setAutomaticallyChecksForUpdates(_ enabled: Bool) {
             guard let updater = updaterController?.updater else { return }
             updater.automaticallyChecksForUpdates = enabled
-            syncFromUpdater()
+            syncAutomaticChecksPreference()
         }
 
         func standardUserDriverWillShowModalAlert() {
@@ -165,9 +167,10 @@
         func updater(
             _ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: (any Error)?
         ) {
-            syncFromUpdater()
+            syncAutomaticChecksPreference()
 
             guard let error else {
+                finishPendingCheck()
                 return
             }
 
@@ -176,6 +179,26 @@
                 state = .upToDate(version: currentVersionString)
             } else {
                 state = .failed(nsError.localizedDescription)
+            }
+        }
+
+        func updateCheckRequested(sessionInProgress: Bool) {
+            // During an existing session Sparkle only brings its window forward.
+            if !sessionInProgress {
+                state = .checking
+            }
+        }
+
+        func updateCheckAvailabilityChanged(_ available: Bool) {
+            canCheckForUpdates = available
+            if available {
+                finishPendingCheck()
+            }
+        }
+
+        func finishPendingCheck() {
+            if state == .checking {
+                state = .idle
             }
         }
 
@@ -331,9 +354,8 @@
             )
         }
 
-        private func syncFromUpdater() {
+        private func syncAutomaticChecksPreference() {
             guard let updater = updaterController?.updater else { return }
-            canCheckForUpdates = updater.canCheckForUpdates
             automaticallyChecksForUpdates = updater.automaticallyChecksForUpdates
         }
 
