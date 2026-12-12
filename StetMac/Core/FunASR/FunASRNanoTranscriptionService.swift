@@ -474,7 +474,7 @@
                 }
                 residentEncoder = LoadedResidentEncoder(key: key, encoder: newEncoder)
                 failedResidentKey = nil
-                let elapsedMs = (ProcessInfo.processInfo.systemUptime - startedAt) * 1_000
+                let elapsedMs = SpeechTiming.elapsedMilliseconds(since: startedAt)
                 logger.notice(
                     "Fun-ASR Nano resident ANE encoder ready in \(elapsedMs, format: .fixed(precision: 1))ms"
                 )
@@ -636,37 +636,28 @@
             let requestedFiles = try modelManager.resolvedModelFiles()
             let startedAt = ProcessInfo.processInfo.systemUptime
             let reusedEngine = await contextManager.engineIfLoaded(matching: requestedFiles)
-            let engine: any FunASRNanoEngine
-            let isTransient: Bool
-            if let reusedEngine {
-                engine = reusedEngine
-                isTransient = false
-            } else {
-                let selection = await contextManager.prepareTransientSelection(for: requestedFiles)
-                engine = try residentEngineFactory(selection.files, selection.residentEncoder)
-                try await engine.prepare()
-                isTransient = true
-            }
-
             do {
-                let text = try await engine.transcribe(audioFileURL: fileURL, hotwords: prompt)
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                let backend = await engine.encoderBackend()
-                guard !text.isEmpty else {
-                    throw SpeechServiceError.emptyTranscription
+                let (text, backend) = try await withLocalASRContext(
+                    prewarmed: reusedEngine,
+                    makeTransient: {
+                        let selection = await contextManager.prepareTransientSelection(for: requestedFiles)
+                        let engine = try residentEngineFactory(selection.files, selection.residentEncoder)
+                        try await engine.prepare()
+                        return engine
+                    },
+                    release: { await $0.releaseResources() }
+                ) { engine in
+                    let text = try await engine.transcribe(audioFileURL: fileURL, hotwords: prompt)
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !text.isEmpty else { throw SpeechServiceError.emptyTranscription }
+                    return (text, await engine.encoderBackend())
                 }
-                if isTransient {
-                    await engine.releaseResources()
-                }
-                let elapsedMs = (ProcessInfo.processInfo.systemUptime - startedAt) * 1_000
+                let elapsedMs = SpeechTiming.elapsedMilliseconds(since: startedAt)
                 logger.info(
-                    "Fun-ASR Nano completed durationSeconds=\(audioDurationSeconds ?? -1, format: .fixed(precision: 3)) inferenceMs=\(elapsedMs, format: .fixed(precision: 1)) textChars=\(text.count) reusedLoadedContext=\(!isTransient) encoderBackend=\(backend, privacy: .public)"
+                    "Fun-ASR Nano completed durationSeconds=\(audioDurationSeconds ?? -1, format: .fixed(precision: 3)) inferenceMs=\(elapsedMs, format: .fixed(precision: 1)) textChars=\(text.count) reusedLoadedContext=\(reusedEngine != nil) encoderBackend=\(backend, privacy: .public)"
                 )
                 return TranscriptionResult(text: text, languageCode: nil)
             } catch {
-                if isTransient {
-                    await engine.releaseResources()
-                }
                 logger.error("Fun-ASR Nano failed: \(error.localizedDescription, privacy: .public)")
                 throw error
             }

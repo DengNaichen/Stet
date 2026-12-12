@@ -3,10 +3,7 @@ import UIKit
 
 struct RewriteSettingsView: View {
     @ObservedObject var viewModel: RewriteSettingsViewModel
-    @AppStorage(
-        MobileDictationVisualTheme.mobileStorageKey,
-        store: MobileDictationVisualTheme.mobileDefaults
-    ) private var themeRawValue = MobileDictationVisualTheme.egg.rawValue
+    @StoredMobileTheme private var selectedTheme
 
     var body: some View {
         NavigationStack {
@@ -48,7 +45,7 @@ struct RewriteSettingsView: View {
             }
 
             NavigationLink {
-                AppearanceSettingsDetailView(themeRawValue: $themeRawValue)
+                AppearanceSettingsDetailView()
             } label: {
                 settingsHubRow("Appearance", systemImage: "circle.lefthalf.filled") {
                     HStack(spacing: 7) {
@@ -116,10 +113,6 @@ struct RewriteSettingsView: View {
             Spacer(minLength: 8)
             trailing()
         }
-    }
-
-    private var selectedTheme: MobileDictationVisualTheme {
-        MobileDictationVisualTheme(rawValue: themeRawValue) ?? .egg
     }
 
     private var appVersionText: String {

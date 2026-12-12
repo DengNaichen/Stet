@@ -146,9 +146,9 @@
 - 目标应用和改写上下文来自两套独立的状态：目标应用由 [MacDictationWorkflowController](../../StetMac/App/Workflows/MacDictationWorkflowController.swift) 的 `refreshTargetApplication` 在开始听写时直接读取前台应用；改写上下文由 [ConfigurableSpeechService](../../StetMac/Core/Speech/ConfigurableSpeechService.swift) 在改写时读取 [AppBranchMonitor](../../StetMac/Core/AppBranch/AppBranchMonitor.swift) 的 `currentApp`。两者可能指向不同应用（待产品确认 2）。
 - `refreshTargetApplication` 只检查前台应用是否存在、是否为 Stet 自身，不检查 Bundle ID：前台应用没有 Bundle ID 时，目标应用会被更新为 Bundle ID 为空的应用，名称取其本地化名称、不回退到 Bundle ID（与 FR-005 不符）。
 - `refreshTargetApplication` 遇到前台是 Stet 时直接返回，保留上一次听写的目标；它不使用 AppBranchMonitor 记住的最近外部应用（待产品确认 1）。
-- 无外部应用时 [ConfigurableSpeechService](../../StetMac/Core/Speech/ConfigurableSpeechService.swift) 默认 audience 为 AI，而 [TextRewriteService](../../Packages/StetEngine/Sources/StetRewrite/TextRewriteService.swift) 的 `PreparedCloudRewritePayload` 在请求未带 audience 时默认 human（待产品确认 3）。
+- 无外部应用时 [ConfigurableSpeechService](../../StetMac/Core/Speech/ConfigurableSpeechService.swift) 默认 audience 为 AI，而 [TextRewriteService](../../Packages/StetEngine/Sources/StetAI/TextRewriteService.swift) 的 `PreparedCloudRewritePayload` 在请求未带 audience 时默认 human（待产品确认 3）。
 - Apple Intelligence 改写只使用应用名称，不读取 audience（[AppleIntelligenceRewriteService](../../StetMac/Core/Rewrite/AppleIntelligenceRewriteService.swift)）；audience 对该服务没有效果。
-- 两种 audience 的云端改写提示词差别很小，都写有“适合粘贴到 AI 或编程工具”，主要区别在换行规则（[TextRewriteService](../../Packages/StetEngine/Sources/StetRewrite/TextRewriteService.swift) 的 `baseSystemPrompt`）。提示词内容归[改写执行](rewrite-execution.md) spec。
+- 两种 audience 的云端改写提示词差别很小，都写有“适合粘贴到 AI 或编程工具”，主要区别在换行规则（[TextRewriteService](../../Packages/StetEngine/Sources/StetAI/TextRewriteService.swift) 的 `baseSystemPrompt`）。提示词内容归[改写执行](rewrite-execution.md) spec。
 - 听写面板的视图模型会发布当前检测到的目标应用（[MacDictationPanelViewModel](../../StetMac/Features/MacShell/DictationPanel/MacDictationPanelViewModel.swift)），但没有任何视图显示它。
 - audience 名单写死在 [AppAudienceResolver](../../StetMac/Core/AppBranch/AppAudience.swift)，与远程分发的应用兼容名单互不相关。
 - iOS 改写固定传 human、不传应用名称（[TranscriptPostProcessor](../../StetMobile/StetMobile/Core/Shared/TranscriptPostProcessor.swift)）。

@@ -126,40 +126,12 @@ final class DictationSession {
                 }
             } catch is CancellationError {
                 guard isCurrentCaptureSession(sessionID) else { return }
-                activationFallbackTask?.cancel()
-                activationFallbackTask = nil
-                isStartingRecording = false
-                isActivatingRecordingWindow = false
-                hasPreparedCapture = false
-                pendingStopAfterStart = false
-                pendingActivationAfterStart = false
-                pendingCaptureStoppedHandler = nil
-                resultTransformer = nil
-                finishLevelMonitoring()
-                #if os(macOS)
-                    finishAudioFeatureMonitoring()
-                #endif
-
-                state = .idle
+                resetCaptureState(to: .idle)
                 DictationRuntimeProbe.shared.markCaptureStartError("cancelled")
                 DictationStartupProbe.shared.record(.cancelled)
             } catch {
                 guard isCurrentCaptureSession(sessionID) else { return }
-                activationFallbackTask?.cancel()
-                activationFallbackTask = nil
-                isStartingRecording = false
-                isActivatingRecordingWindow = false
-                hasPreparedCapture = false
-                pendingStopAfterStart = false
-                pendingActivationAfterStart = false
-                pendingCaptureStoppedHandler = nil
-                resultTransformer = nil
-                finishLevelMonitoring()
-                #if os(macOS)
-                    finishAudioFeatureMonitoring()
-                #endif
-
-                state = .error(.from(error))
+                resetCaptureState(to: .error(.from(error)))
                 DictationRuntimeProbe.shared.markCaptureStartError(error.localizedDescription)
                 DictationStartupProbe.shared.record(.failed, note: error.localizedDescription)
             }
@@ -187,32 +159,10 @@ final class DictationSession {
                 try await activateCaptureWindowInline()
             } catch is CancellationError {
                 guard isCurrentCaptureSession(sessionID) else { return }
-                activationFallbackTask?.cancel()
-                activationFallbackTask = nil
-                isActivatingRecordingWindow = false
-                hasPreparedCapture = false
-                pendingActivationAfterStart = false
-                resultTransformer = nil
-                finishLevelMonitoring()
-                #if os(macOS)
-                    finishAudioFeatureMonitoring()
-                #endif
-
-                state = .idle
+                resetCaptureState(to: .idle)
             } catch {
                 guard isCurrentCaptureSession(sessionID) else { return }
-                activationFallbackTask?.cancel()
-                activationFallbackTask = nil
-                isActivatingRecordingWindow = false
-                hasPreparedCapture = false
-                pendingActivationAfterStart = false
-                resultTransformer = nil
-                finishLevelMonitoring()
-                #if os(macOS)
-                    finishAudioFeatureMonitoring()
-                #endif
-
-                state = .error(.from(error))
+                resetCaptureState(to: .error(.from(error)))
             }
         }
     }
@@ -314,47 +264,14 @@ final class DictationSession {
                 state = .result(finalText)
             } catch is CancellationError {
                 guard isCurrentCaptureSession(sessionID) else { return }
-                activationFallbackTask?.cancel()
-                activationFallbackTask = nil
-                resultTransformer = nil
-                hasPreparedCapture = false
-                isActivatingRecordingWindow = false
-                pendingCaptureStoppedHandler = nil
-                finishLevelMonitoring()
-                #if os(macOS)
-                    finishAudioFeatureMonitoring()
-                #endif
-
-                state = .idle
+                resetCaptureState(to: .idle)
             } catch let error as SpeechServiceError where error == .emptyTranscription {
                 guard isCurrentCaptureSession(sessionID) else { return }
-                activationFallbackTask?.cancel()
-                activationFallbackTask = nil
-                resultTransformer = nil
-                hasPreparedCapture = false
-                isActivatingRecordingWindow = false
-                pendingCaptureStoppedHandler = nil
-                finishLevelMonitoring()
-                #if os(macOS)
-                    finishAudioFeatureMonitoring()
-                #endif
-
-                state = .idle
+                resetCaptureState(to: .idle)
                 DictationRuntimeProbe.shared.markAction("stopCaptureEmptyTranscription")
             } catch {
                 guard isCurrentCaptureSession(sessionID) else { return }
-                activationFallbackTask?.cancel()
-                activationFallbackTask = nil
-                resultTransformer = nil
-                hasPreparedCapture = false
-                isActivatingRecordingWindow = false
-                pendingCaptureStoppedHandler = nil
-                finishLevelMonitoring()
-                #if os(macOS)
-                    finishAudioFeatureMonitoring()
-                #endif
-
-                state = .error(.from(error))
+                resetCaptureState(to: .error(.from(error)))
                 DictationRuntimeProbe.shared.markAction("stopCaptureFailed")
             }
         }
@@ -365,6 +282,16 @@ final class DictationSession {
 
         invalidateCaptureSession()
         activeTask?.cancel()
+        let pendingCancellation = cancellationTask
+        cancellationTask = Task {
+            await pendingCancellation?.value
+            await speechService.cancelRecording()
+        }
+        activeTask = nil
+        resetCaptureState(to: .idle)
+    }
+
+    private func resetCaptureState(to newState: DictationState) {
         activationFallbackTask?.cancel()
         activationFallbackTask = nil
         finishLevelMonitoring()
@@ -378,13 +305,7 @@ final class DictationSession {
         pendingActivationAfterStart = false
         pendingCaptureStoppedHandler = nil
         resultTransformer = nil
-        let pendingCancellation = cancellationTask
-        cancellationTask = Task {
-            await pendingCancellation?.value
-            await speechService.cancelRecording()
-        }
-        activeTask = nil
-        state = .idle
+        state = newState
     }
 
     private func beginCaptureSession() -> UInt64 {
@@ -443,7 +364,7 @@ final class DictationSession {
     #if os(macOS)
         private func startAudioFeatureMonitoring() {
             audioFeatureTask?.cancel()
-            guard let streamingService = speechService as? any AudioFeatureSource else { return }
+            guard let streamingService = speechService as? any AudioLevelSource else { return }
 
             audioFeatureTask = Task { @MainActor [weak self] in
                 let stream = await streamingService.makeAudioFeatureStream()

@@ -1,7 +1,6 @@
 import Foundation
 import OpenAI
 import StetCore
-import StetRewrite
 import Testing
 
 @testable import Stet

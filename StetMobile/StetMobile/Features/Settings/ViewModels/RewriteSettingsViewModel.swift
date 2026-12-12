@@ -5,13 +5,6 @@ import StetCore
 
 @MainActor
 final class RewriteSettingsViewModel: ObservableObject {
-    enum QwenKeyValidationState: Equatable {
-        case idle
-        case validating
-        case success
-        case failed(String)
-    }
-
     private let settingsStore: RewriteSettingsStore
     let speechSettingsStore: SpeechRecognitionSettingsStore
     private let qwenCredentialStore: QwenASRCredentialStore
@@ -28,7 +21,7 @@ final class RewriteSettingsViewModel: ObservableObject {
         }
     }
     @Published private(set) var hasConfiguredQwenAPIKey = false
-    @Published private(set) var qwenKeyValidationState: QwenKeyValidationState = .idle
+    @Published private(set) var qwenKeyValidationState: RewriteCredentialEditor.ValidationState = .idle
 
     var onSpeechAssetBecameReady: (() -> Void)?
 

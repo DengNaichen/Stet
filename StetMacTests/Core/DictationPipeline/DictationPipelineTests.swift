@@ -2,7 +2,6 @@ import Foundation
 import os
 @testable import StetAI
 import StetCore
-import StetRewrite
 import Testing
 
 @testable import Stet
@@ -50,36 +49,31 @@ private func makeSnapshot(
 
 @Suite("Dictation Pipeline Logic")
 struct LogicPrimitiveTests {
-    @Test func dictationExecutionRouteResolverUsesByokWithLocalAPIKey() async throws {
-        let snapshot = makeSnapshot()
-
-        let route = try await DictationExecutionRouteResolver.resolve(
-            snapshot: snapshot
-        )
-
-        switch route {
-        case .direct(let direct):
-            #expect(direct.rewriteEnabled == false)
-            #expect(direct.rewriteConfiguration == nil)
-        }
+    private func pipeline(for snapshot: DictationSettingsSnapshot) async throws -> DictationPipeline {
+        try await DictationPipelineFactory(
+            makeLocalTranscriptionService: { RecordingTranscriptionService(result: "text") },
+            makeRewriteService: { _, _ in RecordingRewriteService() }
+        ).makePipeline(from: snapshot)
     }
 
-    @Test func dictationExecutionRouteResolverAllowsByokWithoutRequiredProviderKeysByFallingBack() async throws {
+    @Test func pipelineUsesByokWithLocalAPIKey() async throws {
+        let snapshot = makeSnapshot()
+
+        let result = try await pipeline(for: snapshot)
+        #expect(result.rewriteConfiguration == nil)
+    }
+
+    @Test func pipelineAllowsByokWithoutRequiredProviderKeysByFallingBack() async throws {
         let snapshot = makeSnapshot(
             rewriteProviderConfiguration: nil,
             rewriteEnabled: true
         )
 
-        let route = try await DictationExecutionRouteResolver.resolve(snapshot: snapshot)
-
-        switch route {
-        case .direct(let direct):
-            #expect(direct.rewriteEnabled == false)
-            #expect(direct.rewriteConfiguration == nil)
-        }
+        let result = try await pipeline(for: snapshot)
+        #expect(result.rewriteConfiguration == nil)
     }
 
-    @Test func dictationExecutionRouteResolverIgnoresLegacyTranscriptionProviderWhenRewriteIsConfigured() async throws {
+    @Test func pipelineIgnoresLegacyTranscriptionProviderWhenRewriteIsConfigured() async throws {
         let snapshot = makeSnapshot(
             transcriptionProvider: .groq,
             rewriteProvider: .openAI,
@@ -90,18 +84,11 @@ struct LogicPrimitiveTests {
             rewriteEnabled: true
         )
 
-        let route = try await DictationExecutionRouteResolver.resolve(
-            snapshot: snapshot
-        )
-
-        switch route {
-        case .direct(let direct):
-            #expect(direct.rewriteEnabled)
-            #expect(direct.rewriteConfiguration?.provider == .openAI)
-        }
+        let result = try await pipeline(for: snapshot)
+        #expect(result.rewriteConfiguration?.provider == .openAI)
     }
 
-    @Test func dictationExecutionRouteResolverAllowsByokWhenOnlyRewriteKeyIsMissingByFallingBack() async throws {
+    @Test func pipelineAllowsByokWhenOnlyRewriteKeyIsMissingByFallingBack() async throws {
         let snapshot = makeSnapshot(
             transcriptionProvider: .groq,
             rewriteProvider: .openAI,
@@ -109,16 +96,11 @@ struct LogicPrimitiveTests {
             rewriteEnabled: true
         )
 
-        let route = try await DictationExecutionRouteResolver.resolve(snapshot: snapshot)
-
-        switch route {
-        case .direct(let direct):
-            #expect(direct.rewriteEnabled == false)
-            #expect(direct.rewriteConfiguration == nil)
-        }
+        let result = try await pipeline(for: snapshot)
+        #expect(result.rewriteConfiguration == nil)
     }
 
-    @Test func dictationExecutionRouteResolverAllowsPreviouslyUnsupportedProviderPair() async throws {
+    @Test func pipelineAllowsPreviouslyUnsupportedProviderPair() async throws {
         let snapshot = makeSnapshot(
             transcriptionProvider: .openAI,
             rewriteProvider: .groq,
@@ -129,15 +111,11 @@ struct LogicPrimitiveTests {
             rewriteEnabled: true
         )
 
-        let route = try await DictationExecutionRouteResolver.resolve(snapshot: snapshot)
-
-        switch route {
-        case .direct(let direct):
-            #expect(direct.rewriteConfiguration?.provider == .groq)
-        }
+        let result = try await pipeline(for: snapshot)
+        #expect(result.rewriteConfiguration?.provider == .groq)
     }
 
-    @Test func dictationExecutionRouteResolverAllowsAppleIntelligenceRewriteWithoutAPIKey() async throws {
+    @Test func pipelineAllowsAppleIntelligenceRewriteWithoutAPIKey() async throws {
         let snapshot = makeSnapshot(
             rewriteProvider: .appleIntelligence,
             rewriteProviderConfiguration: DictationProviderConfigurationResolver.transportConfiguration(
@@ -147,13 +125,8 @@ struct LogicPrimitiveTests {
             rewriteEnabled: true
         )
 
-        let route = try await DictationExecutionRouteResolver.resolve(snapshot: snapshot)
-
-        switch route {
-        case .direct(let direct):
-            #expect(direct.rewriteEnabled)
-            #expect(direct.rewriteConfiguration?.provider == .appleIntelligence)
-        }
+        let result = try await pipeline(for: snapshot)
+        #expect(result.rewriteConfiguration?.provider == .appleIntelligence)
     }
 
     @Test func repeatedPipelinesReuseTransportButResolveCurrentProvider() async throws {
@@ -220,7 +193,6 @@ struct LogicPrimitiveTests {
                     preferredSpellings: ["OpenAI", "Groq"]
                 ))
         #expect(pipeline.transcriptionLanguageCode == "en")
-        #expect(pipeline.usesAudienceAwareLocalPrompts == true)
         #expect(await local.callCount == 1)
         #expect(await local.capturedPrompt?.contains("OpenAI, Groq") == true)
         #expect(pipeline.rewriteConfiguration?.provider == .openAI)
@@ -269,7 +241,6 @@ struct LogicPrimitiveTests {
 
         #expect(transcript.text == "mixed transcript")
         #expect(pipeline.transcriptionLanguageCode == "en")
-        #expect(pipeline.usesAudienceAwareLocalPrompts == true)
         #expect(pipeline.rewriteConfiguration?.provider == .openAI)
     }
 

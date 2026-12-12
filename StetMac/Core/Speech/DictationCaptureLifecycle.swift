@@ -32,6 +32,9 @@ nonisolated final class DictationCaptureLifecycle {
         }
     }
 
+    // Subscribing must never create hardware or mark a recording as active.
+    var meters: (any AudioLevelSource)? { reusableRecorder as? any AudioLevelSource }
+
     var isIdle: Bool { activeSessionID == nil && cancellationTask == nil }
 
     func start(

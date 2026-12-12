@@ -6,7 +6,7 @@ import Testing
 @Suite("Audio Level Bridge")
 struct AudioLevelBridgeTests {
     @Test func emitsToMultipleStreams() async {
-        let bridge = AudioLevelBridge()
+        let bridge = LatestValueBroadcast<Double>()
         let streamA = bridge.makeStream()
         let streamB = bridge.makeStream()
 
@@ -23,7 +23,7 @@ struct AudioLevelBridgeTests {
     }
 
     @Test func streamKeepsDeliveringLatestBufferedValues() async {
-        let bridge = AudioLevelBridge()
+        let bridge = LatestValueBroadcast<Double>()
         let stream = bridge.makeStream()
         var iterator = stream.makeAsyncIterator()
 
@@ -41,7 +41,7 @@ struct AudioLevelBridgeTests {
     }
 
     @Test func eachStreamReceivesItsOwnLatestValue() async {
-        let bridge = AudioLevelBridge()
+        let bridge = LatestValueBroadcast<Double>()
         let streamA = bridge.makeStream()
         let streamB = bridge.makeStream()
 

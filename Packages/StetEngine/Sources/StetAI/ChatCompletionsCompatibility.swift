@@ -38,15 +38,10 @@ struct ChatCompletionsCompatibility: OpenAIMiddleware {
             throw OpenAIError.invalidResponse(provider: provider)
         }
         guard (200...299).contains(status) else {
-            let payload = context.responseData.flatMap {
-                try? JSONSerialization.jsonObject(with: $0) as? [String: Any]
-            }
-            let error = payload?["error"] as? [String: Any]
-            let message = (error?["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             throw OpenAIError.api(
                 provider: provider,
                 statusCode: status,
-                message: message.flatMap { $0.isEmpty ? nil : $0 }
+                message: CloudProviderTransport.errorMessage(context.responseData)
                     ?? HTTPURLResponse.localizedString(forStatusCode: status)
             )
         }

@@ -1,7 +1,7 @@
 import AppKit
 @preconcurrency import AVFoundation
 import Foundation
-import StetRewrite
+import StetAI
 
 @testable import Stet
 
@@ -236,7 +236,7 @@ actor ControllableSpeechService: SpeechService, AudioLevelSource {
         case fail(any Error & Sendable)
     }
 
-    private let audioLevelBridge = AudioLevelBridge()
+    private let audioLevelBridge = LatestValueBroadcast<Double>()
     private var startContinuation: CheckedContinuation<Void, Error>?
     private var activationContinuation: CheckedContinuation<Void, Error>?
     private var stopContinuation: CheckedContinuation<SpeechTranscriptionResult, Error>?

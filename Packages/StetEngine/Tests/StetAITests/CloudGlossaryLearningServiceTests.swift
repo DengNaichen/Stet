@@ -1,7 +1,6 @@
 import Foundation
 @testable import StetAI
 import StetCore
-import StetRewrite
 import Testing
 
 @Suite("Cloud Glossary Learning", .serialized)

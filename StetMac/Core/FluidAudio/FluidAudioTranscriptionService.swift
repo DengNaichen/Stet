@@ -88,12 +88,12 @@
             let samplePreparationStartedAt = startedAt
             let samples: [Float]
             do {
-                samples = try Self.readSamples(from: fileURL)
+                samples = try MacNormalizedAudioSamples.read(from: fileURL, allowConversion: true)
             } catch {
                 logger.error("Failed to prepare audio for Parakeet: \(error.localizedDescription, privacy: .public)")
                 throw FluidAudioTranscriptionError.audioPreparationFailed
             }
-            let samplePreparationMs = Self.elapsedMilliseconds(since: samplePreparationStartedAt)
+            let samplePreparationMs = SpeechTiming.elapsedMilliseconds(since: samplePreparationStartedAt)
 
             // Pad with 1s of silence so the decoder can emit final punctuation
             // (matches VoiceInk's FluidAudioTranscriptionService behaviour).
@@ -107,141 +107,41 @@
             let context = await contextManagerProvider()
             let reusedManager = await context.managerIfLoaded(matching: modelVersion)
 
-            let asrManager: AsrManager
-            let isTransient: Bool
-            if let reusedManager {
-                asrManager = reusedManager
-                isTransient = false
-            } else {
-                let models = try await modelLoader(modelVersion)
-                let transient = AsrManager(config: .default)
-                try await transient.loadModels(models)
-                asrManager = transient
-                isTransient = true
-            }
-
-            let inferenceStartedAt = ProcessInfo.processInfo.systemUptime
-            let resultText: String
-            do {
-                var decoderState = try TdtDecoderState()
-                let result = try await asrManager.transcribe(paddedSamples, decoderState: &decoderState)
-                resultText = result.text
-            } catch {
-                if isTransient {
-                    await asrManager.cleanup()
+            let (resultText, inferenceMs, totalMs) = try await withLocalASRContext(
+                prewarmed: reusedManager,
+                makeTransient: {
+                    let models = try await modelLoader(modelVersion)
+                    let manager = AsrManager(config: .default)
+                    try await manager.loadModels(models)
+                    return manager
+                },
+                release: { await $0.cleanup() }
+            ) { manager in
+                let inferenceStartedAt = ProcessInfo.processInfo.systemUptime
+                do {
+                    var decoderState = try TdtDecoderState()
+                    let result = try await manager.transcribe(paddedSamples, decoderState: &decoderState)
+                    return (
+                        result.text, SpeechTiming.elapsedMilliseconds(since: inferenceStartedAt),
+                        SpeechTiming.elapsedMilliseconds(since: startedAt)
+                    )
+                } catch {
+                    logger.error(
+                        "Parakeet failed audioDurationSeconds=\(SpeechTiming.formatDurationSeconds(audioDurationSeconds)) samplePreparationMs=\(SpeechTiming.formatMilliseconds(samplePreparationMs)) inferenceMs=\(SpeechTiming.formatMilliseconds(SpeechTiming.elapsedMilliseconds(since: inferenceStartedAt))) languageCode=\(languageCode ?? "auto") error=\(error.localizedDescription)"
+                    )
+                    throw FluidAudioTranscriptionError.transcriptionFailed(error.localizedDescription)
                 }
-                logger.error(
-                    "Parakeet failed audioDurationSeconds=\(Self.formatOptionalDurationSeconds(audioDurationSeconds)) samplePreparationMs=\(Self.formatMilliseconds(samplePreparationMs)) inferenceMs=\(Self.formatMilliseconds(Self.elapsedMilliseconds(since: inferenceStartedAt))) languageCode=\(languageCode ?? "auto") error=\(error.localizedDescription)"
-                )
-                throw FluidAudioTranscriptionError.transcriptionFailed(error.localizedDescription)
             }
-            let inferenceMs = Self.elapsedMilliseconds(since: inferenceStartedAt)
-            let totalMs = Self.elapsedMilliseconds(since: startedAt)
-
-            if isTransient {
-                await asrManager.cleanup()
-            }
-
             let transcript = resultText.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !transcript.isEmpty else {
                 throw SpeechServiceError.emptyTranscription
             }
 
             logger.info(
-                "Parakeet completed audioDurationSeconds=\(Self.formatOptionalDurationSeconds(audioDurationSeconds)) sampleCount=\(samples.count) samplePreparationMs=\(Self.formatMilliseconds(samplePreparationMs)) inferenceMs=\(Self.formatMilliseconds(inferenceMs)) totalMs=\(Self.formatMilliseconds(totalMs)) textChars=\(transcript.count) languageCode=\(languageCode ?? "auto") reusedLoadedContext=\(!isTransient)"
+                "Parakeet completed audioDurationSeconds=\(SpeechTiming.formatDurationSeconds(audioDurationSeconds)) sampleCount=\(samples.count) samplePreparationMs=\(SpeechTiming.formatMilliseconds(samplePreparationMs)) inferenceMs=\(SpeechTiming.formatMilliseconds(inferenceMs)) totalMs=\(SpeechTiming.formatMilliseconds(totalMs)) textChars=\(transcript.count) languageCode=\(languageCode ?? "auto") reusedLoadedContext=\(reusedManager != nil)"
             )
 
             return .init(text: transcript, languageCode: languageCode)
-        }
-
-        private nonisolated static func elapsedMilliseconds(since start: TimeInterval) -> Double {
-            (ProcessInfo.processInfo.systemUptime - start) * 1_000
-        }
-
-        private nonisolated static func formatMilliseconds(_ duration: Double) -> String {
-            String(format: "%.1f", duration)
-        }
-
-        private nonisolated static func formatOptionalDurationSeconds(_ duration: TimeInterval?) -> String {
-            guard let duration, duration.isFinite, duration >= 0 else {
-                return "unknown"
-            }
-            return String(format: "%.3f", duration)
-        }
-
-        /// Reads `fileURL` into 16 kHz mono Float32 samples — the format Parakeet
-        /// expects. AVFoundation handles whatever container Stet's recorder produced
-        /// (WAV/CAF), unlike VoiceInk's path which assumes a fixed 16-bit PCM WAV.
-        private static func readSamples(from fileURL: URL) throws -> [Float] {
-            let inputFile = try AVAudioFile(forReading: fileURL)
-            let inputFormat = inputFile.processingFormat
-            let inputFrameCount = AVAudioFrameCount(inputFile.length)
-
-            guard
-                let inputBuffer = AVAudioPCMBuffer(
-                    pcmFormat: inputFormat,
-                    frameCapacity: inputFrameCount
-                )
-            else {
-                throw FluidAudioTranscriptionError.audioPreparationFailed
-            }
-
-            try inputFile.read(into: inputBuffer)
-
-            let outputFormat = AVAudioFormat(
-                commonFormat: .pcmFormatFloat32,
-                sampleRate: 16000,
-                channels: 1,
-                interleaved: false
-            )
-
-            guard let outputFormat else {
-                throw FluidAudioTranscriptionError.audioPreparationFailed
-            }
-
-            if inputFormat.channelCount == 1,
-                inputFormat.commonFormat == .pcmFormatFloat32,
-                abs(inputFormat.sampleRate - 16000) < 1,
-                let channelData = inputBuffer.floatChannelData
-            {
-                let frames = Int(inputBuffer.frameLength)
-                return Array(UnsafeBufferPointer(start: channelData[0], count: frames))
-            }
-
-            guard let converter = AVAudioConverter(from: inputFormat, to: outputFormat) else {
-                throw FluidAudioTranscriptionError.audioPreparationFailed
-            }
-
-            // Output capacity must scale to the destination sample rate.
-            let ratio = outputFormat.sampleRate / inputFormat.sampleRate
-            let outputCapacity = AVAudioFrameCount(Double(inputBuffer.frameLength) * ratio + 1024)
-            guard
-                let outputBuffer = AVAudioPCMBuffer(
-                    pcmFormat: outputFormat,
-                    frameCapacity: outputCapacity
-                )
-            else {
-                throw FluidAudioTranscriptionError.audioPreparationFailed
-            }
-
-            var error: NSError?
-            var didProvideInput = false
-            let status = converter.convert(to: outputBuffer, error: &error) { _, outStatus in
-                guard !didProvideInput else {
-                    outStatus.pointee = .noDataNow
-                    return nil
-                }
-                didProvideInput = true
-                outStatus.pointee = .haveData
-                return inputBuffer
-            }
-
-            guard status != .error, error == nil, let channelData = outputBuffer.floatChannelData else {
-                throw FluidAudioTranscriptionError.audioPreparationFailed
-            }
-
-            let frames = Int(outputBuffer.frameLength)
-            return Array(UnsafeBufferPointer(start: channelData[0], count: frames))
         }
     }
 #endif

@@ -1,6 +1,5 @@
 import StetAI
 import Foundation
-import StetRewrite
 import StetCore
 import os
 #if os(macOS)
@@ -13,24 +12,17 @@ actor ConfigurableSpeechService: SpeechService, AudioLevelSource {
     private let pipelineFactory: DictationPipelineFactory
     private let audienceProvider: @Sendable () async -> AppAudience
     private let audioPostProcessor: any AudioPostProcessing
-    private let audioLevelBridge = AudioLevelBridge()
     private let logger = Logger(
         subsystem: Bundle.main.bundleIdentifier ?? "com.openwhispr.Stet", category: "SpeechService")
-    #if os(macOS)
-        private let audioFeatureBridge = AudioFeatureBridge()
-    #endif
-
     static let defaultTranscriptionPrewarmDelay: Duration = .milliseconds(120)
 
     private let capture: DictationCaptureLifecycle
     private let transcriptionPrewarmDelay: Duration
     private var activePipeline: DictationPipeline?
-    private var audioLevelTask: Task<Void, Never>?
     private var transcriptionPrewarmTask: Task<Void, Never>?
     private var transcriptionPrewarmDelayGate: TranscriptionPrewarmDelayGate?
     private var rewritePrewarmTask: Task<Void, Never>?
     #if os(macOS)
-        private var audioFeatureTask: Task<Void, Never>?
         private var memoryPressureMonitor: SystemMemoryPressureMonitor?
     #endif
     private let processing: DictationProcessingLifetime
@@ -100,12 +92,12 @@ actor ConfigurableSpeechService: SpeechService, AudioLevelSource {
     }
 
     func makeAudioLevelStream() async -> AsyncStream<Double> {
-        audioLevelBridge.makeStream()
+        await capture.meters?.makeAudioLevelStream() ?? AsyncStream { $0.finish() }
     }
 
     #if os(macOS)
         func makeAudioFeatureStream() async -> AsyncStream<MacDictationCapsuleVisualSignals> {
-            audioFeatureBridge.makeStream()
+            await capture.meters?.makeAudioFeatureStream() ?? AsyncStream { $0.finish() }
         }
     #endif
 
@@ -141,11 +133,11 @@ actor ConfigurableSpeechService: SpeechService, AudioLevelSource {
         let pipeline = try await pipelineFactory.makePipeline(from: snapshot)
         try ensureCaptureSessionIsActive(sessionID)
         activePipeline = pipeline
-        let pipelineFactoryMs = Self.elapsedMilliseconds(since: pipelineStartedAt)
-        Self.logStartupTiming("pipelineFactoryMs=\(Self.formatMilliseconds(pipelineFactoryMs))")
+        let pipelineFactoryMs = SpeechTiming.elapsedMilliseconds(since: pipelineStartedAt)
+        SpeechTiming.logStartupTiming("pipelineFactoryMs=\(SpeechTiming.formatMilliseconds(pipelineFactoryMs))")
         DictationStartupProbe.shared.record(
             .pipelineReady,
-            note: "pipelineFactoryMs=\(Self.formatMilliseconds(pipelineFactoryMs))"
+            note: "pipelineFactoryMs=\(SpeechTiming.formatMilliseconds(pipelineFactoryMs))"
         )
         let captureService = capture.recorderForSession()
 
@@ -153,23 +145,18 @@ actor ConfigurableSpeechService: SpeechService, AudioLevelSource {
         let captureServiceStartedAt = ProcessInfo.processInfo.systemUptime
         try await captureService.startRecording()
         try ensureCaptureSessionIsActive(sessionID)
-        let captureServiceStartMs = Self.elapsedMilliseconds(since: captureServiceStartedAt)
-        Self.logStartupTiming("captureServiceStartMs=\(Self.formatMilliseconds(captureServiceStartMs))")
+        let captureServiceStartMs = SpeechTiming.elapsedMilliseconds(since: captureServiceStartedAt)
+        SpeechTiming.logStartupTiming("captureServiceStartMs=\(SpeechTiming.formatMilliseconds(captureServiceStartMs))")
 
         if activateRecordingWindow {
             let captureWindowStartedAt = ProcessInfo.processInfo.systemUptime
             try await captureService.activateRecordingWindow()
             try ensureCaptureSessionIsActive(sessionID)
-            let captureWindowActivationMs = Self.elapsedMilliseconds(since: captureWindowStartedAt)
-            Self.logStartupTiming("captureWindowActivationMs=\(Self.formatMilliseconds(captureWindowActivationMs))")
+            let captureWindowActivationMs = SpeechTiming.elapsedMilliseconds(since: captureWindowStartedAt)
+            SpeechTiming.logStartupTiming(
+                "captureWindowActivationMs=\(SpeechTiming.formatMilliseconds(captureWindowActivationMs))")
         }
 
-        await startAudioLevelForwarding(using: captureService)
-        try ensureCaptureSessionIsActive(sessionID)
-        #if os(macOS)
-            await startAudioFeatureForwarding(using: captureService)
-            try ensureCaptureSessionIsActive(sessionID)
-        #endif
         startTranscriptionPrewarm(using: pipeline)
         startRewritePrewarm(using: pipeline)
     }
@@ -254,9 +241,9 @@ actor ConfigurableSpeechService: SpeechService, AudioLevelSource {
                 throw SpeechServiceError.emptyTranscription
             }
             intermediateTranscript = trimmedTranscript
-            let transcriptionStageMs = Self.elapsedMilliseconds(since: transcriptionStartedAt)
+            let transcriptionStageMs = SpeechTiming.elapsedMilliseconds(since: transcriptionStartedAt)
             logger.info(
-                "DictationStage transcriptionMs=\(Self.formatMilliseconds(transcriptionStageMs)) audioDurationSeconds=\(Self.formatDurationSeconds(processedCaptureResult.duration)) transcriptChars=\(trimmedTranscript.count) rewriteEnabled=\(pipeline.rewriteConfiguration != nil) detectedLanguage=\(transcriptionResult.languageCode ?? "unknown")"
+                "DictationStage transcriptionMs=\(SpeechTiming.formatMilliseconds(transcriptionStageMs)) audioDurationSeconds=\(SpeechTiming.formatDurationSeconds(processedCaptureResult.duration)) transcriptChars=\(trimmedTranscript.count) rewriteEnabled=\(pipeline.rewriteConfiguration != nil) detectedLanguage=\(transcriptionResult.languageCode ?? "unknown")"
             )
         } catch is CancellationError {
             throw CancellationError()
@@ -270,7 +257,7 @@ actor ConfigurableSpeechService: SpeechService, AudioLevelSource {
             let finalTranscript: String
             var wasRewritten = false
             if let configuration = pipeline.rewriteConfiguration {
-                let rewriteAudience = pipeline.usesAudienceAwareLocalPrompts ? await audienceProvider() : nil
+                let rewriteAudience = await audienceProvider()
                 let appName = await MainActor.run { AppBranchMonitor.shared.currentApp?.localizedName }
                 try ensureCaptureSessionIsActive(sessionID)
                 let request = TextRewriteRequest.cleanup(
@@ -307,9 +294,9 @@ actor ConfigurableSpeechService: SpeechService, AudioLevelSource {
                 throw SpeechServiceError.emptyTranscription
             }
 
-            let totalProcessingMs = Self.elapsedMilliseconds(since: processingStartedAt)
+            let totalProcessingMs = SpeechTiming.elapsedMilliseconds(since: processingStartedAt)
             logger.info(
-                "DictationSummary totalProcessingMs=\(Self.formatMilliseconds(totalProcessingMs)) audioDurationSeconds=\(Self.formatDurationSeconds(processedCaptureResult.duration)) finalTextChars=\(trimmedTranscript.count) rewriteEnabled=\(pipeline.rewriteConfiguration != nil)"
+                "DictationSummary totalProcessingMs=\(SpeechTiming.formatMilliseconds(totalProcessingMs)) audioDurationSeconds=\(SpeechTiming.formatDurationSeconds(processedCaptureResult.duration)) finalTextChars=\(trimmedTranscript.count) rewriteEnabled=\(pipeline.rewriteConfiguration != nil)"
             )
 
             if pipeline.recordsNoHotwordTranscript {
@@ -355,10 +342,6 @@ actor ConfigurableSpeechService: SpeechService, AudioLevelSource {
         activePipeline = nil
         stopTranscriptionPrewarm()
         stopRewritePrewarm()
-        stopAudioLevelForwarding()
-        #if os(macOS)
-            stopAudioFeatureForwarding()
-        #endif
     }
 
     private func scheduleContextCleanupIfIdle() {
@@ -401,9 +384,9 @@ actor ConfigurableSpeechService: SpeechService, AudioLevelSource {
             let prewarmStartedAt = ProcessInfo.processInfo.systemUptime
             do {
                 try await pipeline.transcriptionService.prewarm()
-                let prewarmMs = Self.elapsedMilliseconds(since: prewarmStartedAt)
+                let prewarmMs = SpeechTiming.elapsedMilliseconds(since: prewarmStartedAt)
                 logger.info(
-                    "DictationStage transcriptionPrewarmMs=\(Self.formatMilliseconds(prewarmMs)) warmContextHit=false"
+                    "DictationStage transcriptionPrewarmMs=\(SpeechTiming.formatMilliseconds(prewarmMs)) warmContextHit=false"
                 )
             } catch is CancellationError {
             } catch {
@@ -421,7 +404,7 @@ actor ConfigurableSpeechService: SpeechService, AudioLevelSource {
         }
 
         rewritePrewarmTask = Task(priority: .utility) {
-            let rewriteAudience = pipeline.usesAudienceAwareLocalPrompts ? await audienceProvider() : nil
+            let rewriteAudience = await audienceProvider()
             // Delay pre-warm by 1s to allow UI animations to settle after button press
             try? await Task.sleep(for: .seconds(1))
             guard !Task.isCancelled else { return }
@@ -445,9 +428,9 @@ actor ConfigurableSpeechService: SpeechService, AudioLevelSource {
         guard let transcriptionPrewarmTask else { return }
         let waitStartedAt = ProcessInfo.processInfo.systemUptime
         _ = await transcriptionPrewarmTask.result
-        let waitMs = Self.elapsedMilliseconds(since: waitStartedAt)
+        let waitMs = SpeechTiming.elapsedMilliseconds(since: waitStartedAt)
         logger.info(
-            "DictationStage transcriptionPrewarmWaitMs=\(Self.formatMilliseconds(waitMs))"
+            "DictationStage transcriptionPrewarmWaitMs=\(SpeechTiming.formatMilliseconds(waitMs))"
         )
         if self.transcriptionPrewarmTask == transcriptionPrewarmTask {
             self.transcriptionPrewarmTask = nil
@@ -465,85 +448,6 @@ actor ConfigurableSpeechService: SpeechService, AudioLevelSource {
         rewritePrewarmTask = nil
     }
 
-    private func startAudioLevelForwarding(using captureService: any AudioCaptureService) async {
-        audioLevelTask?.cancel()
-        audioLevelTask = nil
-
-        guard let streamingService = captureService as? any AudioLevelSource else { return }
-        let audioLevelBridge = self.audioLevelBridge
-        let stream = await streamingService.makeAudioLevelStream()
-
-        audioLevelTask = Task {
-            for await level in stream {
-                if Task.isCancelled {
-                    break
-                }
-
-                audioLevelBridge.emit(level)
-            }
-        }
-    }
-
-    private func stopAudioLevelForwarding() {
-        audioLevelTask?.cancel()
-        audioLevelTask = nil
-        // Do not finish the bridge here. The same speech service instance is
-        // reused for the next capture, and closing the stream makes later UI
-        // sessions look dead even when audio is flowing again.
-        audioLevelBridge.emit(0)
-    }
-
-    #if os(macOS)
-        private func startAudioFeatureForwarding(using captureService: any AudioCaptureService) async {
-            audioFeatureTask?.cancel()
-            audioFeatureTask = nil
-
-            guard let streamingService = captureService as? any AudioFeatureSource else { return }
-            let audioFeatureBridge = self.audioFeatureBridge
-            let stream = await streamingService.makeAudioFeatureStream()
-
-            audioFeatureTask = Task {
-                for await features in stream {
-                    if Task.isCancelled {
-                        break
-                    }
-
-                    audioFeatureBridge.emit(features)
-                }
-            }
-        }
-
-        private func stopAudioFeatureForwarding() {
-            audioFeatureTask?.cancel()
-            audioFeatureTask = nil
-            audioFeatureBridge.emit(.zero)
-        }
-    #endif
-
-    private nonisolated static func logStartupTiming(_ payload: String) {
-        guard UserDefaults.standard.bool(forKey: MacPreferences.dictationPerfTracingEnabled) else {
-            return
-        }
-
-        Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.openwhispr.Stet", category: "AudioStartup").info(
-            "AudioStartup \(payload)")
-    }
-
-    private nonisolated static func elapsedMilliseconds(since start: TimeInterval) -> Double {
-        (ProcessInfo.processInfo.systemUptime - start) * 1_000
-    }
-
-    private nonisolated static func formatMilliseconds(_ duration: Double) -> String {
-        String(format: "%.1f", duration)
-    }
-
-    private nonisolated static func formatDurationSeconds(_ duration: TimeInterval?) -> String {
-        guard let duration, duration.isFinite, duration >= 0 else {
-            return "unknown"
-        }
-
-        return String(format: "%.3f", duration)
-    }
 }
 
 extension ConfigurableSpeechService {
@@ -584,7 +488,3 @@ private actor TranscriptionPrewarmDelayGate {
         sleepTask = nil
     }
 }
-
-#if os(macOS)
-    extension ConfigurableSpeechService: AudioFeatureSource {}
-#endif

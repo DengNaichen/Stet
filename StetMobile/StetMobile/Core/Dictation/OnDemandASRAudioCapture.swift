@@ -14,7 +14,7 @@ nonisolated final class OnDemandASRAudioCapture: ASRAudioCapturing, @unchecked S
     private let strategy: ASRAudioInputStrategy
     private let hardware: any ASRAudioCaptureHardware
     private let lock = NSLock()
-    private var activeHandler: ASRAudioFrameHandler?
+    private var activeGeneration: UUID?
 
     init(
         strategy: ASRAudioInputStrategy = .builtInPreferred,
@@ -24,56 +24,45 @@ nonisolated final class OnDemandASRAudioCapture: ASRAudioCapturing, @unchecked S
         self.hardware = hardware ?? AVAudioEngineASRAudioCaptureHardware(strategy: strategy)
     }
 
-    func prepare() async throws {
+    nonisolated func prepare() async throws {
         // Intentionally do not grab the microphone until the user starts recording.
     }
 
-    func start(handler: @escaping ASRAudioFrameHandler) async throws {
+    nonisolated func start(generation: UUID, handler: @escaping ASRCaptureHandler) async throws {
         try lock.withLock {
-            guard activeHandler == nil else {
+            guard activeGeneration == nil else {
                 throw ASRAudioCaptureError.consumerAlreadyActive
             }
-            activeHandler = handler
+            activeGeneration = generation
         }
 
         do {
             let resolution = try await hardware.prepare { [weak self] result in
-                self?.deliver(result)
+                guard let self, self.lock.withLock({ self.activeGeneration == generation }) else { return }
+                handler(result.mapError { $0 as any Error })
             }
             Self.logger.info(
                 "event=on_demand_capture_started strategy=\(self.strategy.rawValue, privacy: .public) resolution=\(resolution.logValue, privacy: .public)"
             )
         } catch {
-            lock.withLock {
-                activeHandler = nil
-            }
-            hardware.teardown()
+            stop(generation: generation)
             throw error
         }
     }
 
-    func stop() {
-        let wasActive = lock.withLock { () -> Bool in
-            let hadHandler = activeHandler != nil
-            activeHandler = nil
-            return hadHandler
+    nonisolated func stop(generation: UUID) {
+        let wasActive = lock.withLock {
+            guard activeGeneration == generation else { return false }
+            activeGeneration = nil
+            return true
         }
-        if wasActive || hardware.isRunning {
-            hardware.teardown()
-            Self.logger.info("event=on_demand_capture_stopped strategy=\(self.strategy.rawValue, privacy: .public)")
-        }
+        if wasActive { hardware.teardown() }
     }
 
-    func reset() async throws {
-        stop()
-    }
+    nonisolated func reset() async throws { teardown() }
 
-    func teardown() {
-        stop()
-    }
-
-    private func deliver(_ result: Result<ASRAudioFrame, ASRAudioCaptureError>) {
-        let handler = lock.withLock { activeHandler }
-        handler?(result)
+    nonisolated func teardown() {
+        lock.withLock { activeGeneration = nil }
+        hardware.teardown()
     }
 }

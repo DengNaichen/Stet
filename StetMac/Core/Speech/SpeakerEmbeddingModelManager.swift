@@ -117,7 +117,11 @@
         }
 
         func extract(from recordingURL: URL) async throws -> SpeakerEnrollmentEmbedding {
-            let samples = try Self.readNormalizedSamples(from: recordingURL)
+            let samples: [Float]
+            do { samples = try MacNormalizedAudioSamples.read(from: recordingURL) } catch is LinearPCMConversion
+                .ConversionError
+            { throw SpeakerEmbeddingModelManagerError.invalidAudio }
+            guard !samples.isEmpty else { throw SpeakerEmbeddingModelManagerError.invalidAudio }
             let segmentation = try await AudioSignalAnalyzer.segmentSpeechForVad(
                 samples: samples,
                 sampleRate: 16_000
@@ -146,23 +150,6 @@
                 let end = max(start, min(segment.endSample(sampleRate: sampleRate), segmentation.samples.count))
                 return segmentation.samples[start..<end]
             }
-        }
-
-        private static func readNormalizedSamples(from url: URL) throws -> [Float] {
-            let file = try AVAudioFile(forReading: url)
-            guard file.processingFormat.channelCount == 1,
-                Int(file.processingFormat.sampleRate) == 16_000,
-                let buffer = AVAudioPCMBuffer(
-                    pcmFormat: file.processingFormat,
-                    frameCapacity: AVAudioFrameCount(file.length)
-                )
-            else {
-                throw SpeakerEmbeddingModelManagerError.invalidAudio
-            }
-            try file.read(into: buffer)
-            let samples = MacNormalizedAudioSamples.samples(from: buffer)
-            guard !samples.isEmpty else { throw SpeakerEmbeddingModelManagerError.invalidAudio }
-            return samples
         }
     }
 #endif

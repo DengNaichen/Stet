@@ -57,7 +57,8 @@ struct ASRAudioCaptureTests {
         #expect(hardware.isRunning)
         #expect(receivedFrames.isEmpty)
 
-        try await capture.start { result in
+        let generation = UUID()
+        try await capture.start(generation: generation) { result in
             if case .success = result {
                 receivedFrames.increment()
             }
@@ -66,13 +67,13 @@ struct ASRAudioCaptureTests {
         #expect(receivedFrames.count == 1)
 
         do {
-            try await capture.start { _ in }
+            try await capture.start(generation: UUID()) { _ in }
             Issue.record("Expected a second active consumer to be rejected")
         } catch let error as ASRAudioCaptureError {
             #expect(error == .consumerAlreadyActive)
         }
 
-        capture.stop()
+        capture.stop(generation: generation)
         hardware.emit(.success(ASRAudioFrame(samples: [0.3], level: 0.4)))
         #expect(hardware.isRunning)
         #expect(receivedFrames.count == 1)
@@ -101,7 +102,7 @@ struct ASRAudioCaptureTests {
         #expect(hardware.isRunning)
         #expect(hardware.prepareCount == 2)
 
-        try await capture.start { result in
+        try await capture.start(generation: UUID()) { result in
             if case .success = result {
                 receivedFrames.increment()
             }
@@ -124,7 +125,7 @@ struct ASRAudioCaptureTests {
         let receivedFrames = LockedFrameCounter()
 
         try await capture.prepare()
-        try await capture.start { result in
+        try await capture.start(generation: UUID()) { result in
             if case .success = result {
                 receivedFrames.increment()
             }
@@ -145,7 +146,7 @@ struct ASRAudioCaptureTests {
         let receivedFrames = LockedFrameCounter()
 
         try await capture.prepare()
-        try await capture.start { result in
+        try await capture.start(generation: UUID()) { result in
             if case .success = result {
                 receivedFrames.increment()
             }
@@ -171,7 +172,7 @@ struct ASRAudioCaptureTests {
         var rebuildFinishes = hardware.rebuildFinishes.makeAsyncIterator()
 
         try await capture.prepare()
-        try await capture.start { result in
+        try await capture.start(generation: UUID()) { result in
             if case .success = result {
                 receivedFrames.increment()
             }
@@ -195,136 +196,5 @@ struct ASRAudioCaptureTests {
         capture.receiveRouteChange(reason: .routeConfigurationChange)
         #expect(hardware.rebuildCount == 2)
         capture.teardown()
-    }
-}
-
-nonisolated private final class LockedFrameCounter: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value = 0
-
-    var count: Int {
-        lock.withLock { value }
-    }
-
-    var isEmpty: Bool {
-        lock.withLock { value == 0 }
-    }
-
-    func increment() {
-        lock.withLock { value += 1 }
-    }
-}
-
-nonisolated private final class TestASRAudioCaptureHardware:
-    ASRAudioCaptureHardware, @unchecked Sendable
-{
-    private struct State {
-        var isRunning = false
-        var prepareCount = 0
-        var rebuildCount = 0
-        var teardownCount = 0
-        var handler: ASRAudioFrameHandler?
-        var rebuildContinuations: [CheckedContinuation<Void, Never>] = []
-    }
-
-    let rebuildStarts: AsyncStream<Void>
-    let rebuildFinishes: AsyncStream<Void>
-
-    private let rebuildStartContinuation: AsyncStream<Void>.Continuation
-    private let rebuildFinishContinuation: AsyncStream<Void>.Continuation
-    private let suspendsRebuilds: Bool
-    private let routeResolution: ASRAudioRouteResolution
-    private let lock = NSLock()
-    private var state = State()
-
-    init(
-        suspendsRebuilds: Bool = false,
-        routeResolution: ASRAudioRouteResolution = .preferredInputActive
-    ) {
-        self.suspendsRebuilds = suspendsRebuilds
-        self.routeResolution = routeResolution
-        (rebuildStarts, rebuildStartContinuation) = AsyncStream.makeStream()
-        (rebuildFinishes, rebuildFinishContinuation) = AsyncStream.makeStream()
-    }
-
-    var prepareResolution: ASRAudioRouteResolution {
-        routeResolution
-    }
-
-    var isRunning: Bool {
-        lock.withLock { state.isRunning }
-    }
-
-    var prepareCount: Int {
-        lock.withLock { state.prepareCount }
-    }
-
-    var rebuildCount: Int {
-        lock.withLock { state.rebuildCount }
-    }
-
-    var teardownCount: Int {
-        lock.withLock { state.teardownCount }
-    }
-
-    func prepare(frameHandler: @escaping ASRAudioFrameHandler) async throws
-        -> ASRAudioRouteResolution
-    {
-        lock.withLock {
-            state.prepareCount += 1
-            state.isRunning = true
-            state.handler = frameHandler
-        }
-        return routeResolution
-    }
-
-    func rebuild(frameHandler: @escaping ASRAudioFrameHandler) async throws
-        -> ASRAudioRouteResolution
-    {
-        lock.withLock {
-            state.rebuildCount += 1
-            state.isRunning = true
-            state.handler = frameHandler
-        }
-        if suspendsRebuilds {
-            await withCheckedContinuation { continuation in
-                lock.withLock {
-                    state.rebuildContinuations.append(continuation)
-                }
-                rebuildStartContinuation.yield()
-            }
-        } else {
-            rebuildStartContinuation.yield()
-        }
-        rebuildFinishContinuation.yield()
-        return routeResolution
-    }
-
-    func teardown() {
-        let continuations = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
-            state.teardownCount += 1
-            state.isRunning = false
-            state.handler = nil
-            defer { state.rebuildContinuations.removeAll() }
-            return state.rebuildContinuations
-        }
-        for continuation in continuations {
-            continuation.resume()
-        }
-        rebuildStartContinuation.finish()
-        rebuildFinishContinuation.finish()
-    }
-
-    func emit(_ result: Result<ASRAudioFrame, ASRAudioCaptureError>) {
-        let handler = lock.withLock { state.handler }
-        handler?(result)
-    }
-
-    func resumeNextRebuild() {
-        let continuation = lock.withLock { () -> CheckedContinuation<Void, Never>? in
-            guard !state.rebuildContinuations.isEmpty else { return nil }
-            return state.rebuildContinuations.removeFirst()
-        }
-        continuation?.resume()
     }
 }

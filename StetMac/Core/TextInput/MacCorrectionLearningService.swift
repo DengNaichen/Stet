@@ -4,7 +4,6 @@
     import os
     import StetAI
     import StetCore
-    import StetRewrite
 
     /// Observes only the field captured immediately before our own dictation paste,
     /// settles at most once when editing ends, and evaluates candidate edits asynchronously.

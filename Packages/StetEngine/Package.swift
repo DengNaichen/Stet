@@ -11,7 +11,6 @@ let package = Package(
     products: [
         .library(name: "StetCore", targets: ["StetCore"]),
         .library(name: "StetAI", targets: ["StetAI"]),
-        .library(name: "StetRewrite", targets: ["StetRewrite"]),
         .library(name: "StetASR", targets: ["StetASR"]),
     ],
     dependencies: [
@@ -46,17 +45,9 @@ let package = Package(
             ]
         ),
         .target(
-            name: "StetRewrite",
-            dependencies: [
-                "StetCore"
-            ],
-            path: "Sources/StetRewrite"
-        ),
-        .target(
             name: "StetAI",
             dependencies: [
                 "StetCore",
-                "StetRewrite",
                 .product(name: "OpenAI", package: "OpenAI"),
             ],
             path: "Sources/StetAI",
@@ -77,18 +68,10 @@ let package = Package(
             path: "Tests/StetASRTests"
         ),
         .testTarget(
-            name: "StetRewriteTests",
-            dependencies: [
-                "StetRewrite"
-            ],
-            path: "Tests/StetRewriteTests"
-        ),
-        .testTarget(
             name: "StetAITests",
             dependencies: [
                 "StetAI",
                 "StetCore",
-                "StetRewrite",
             ],
             path: "Tests/StetAITests"
         ),

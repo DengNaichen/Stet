@@ -92,21 +92,10 @@ private enum StetMobileComposition {
         dictionaryModel: DictionaryModel,
         activityRecorder: SyncedDictationActivityRecorder
     ) -> Dependencies {
-        let audioCapture = OnDemandASRAudioCapture(strategy: .builtInPreferred)
-        let appleEngine = AppleSpeechDictationEngine(
+        let engine = SwitchingSpeechEngine(
             settingsStore: speechSettingsStore,
-            audioCapture: audioCapture,
-            allowsAssetDownload: true
-        )
-        let qwenEngine = QwenRealtimeDictationEngine(
-            audioCapture: audioCapture,
-            dictionary: dictionaryModel
-        )
-        let engine = MobileSwitchingSpeechEngine(
-            settingsStore: speechSettingsStore,
-            appleEngine: appleEngine,
-            qwenEngine: qwenEngine,
-            audioCapture: audioCapture
+            dictionary: dictionaryModel,
+            audioCapture: OnDemandASRAudioCapture(strategy: .builtInPreferred)
         )
         let coordinator = DictationSessionCoordinator(
             engine: engine,

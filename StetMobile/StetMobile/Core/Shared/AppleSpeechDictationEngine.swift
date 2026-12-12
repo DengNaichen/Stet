@@ -71,7 +71,7 @@ private final class LiveAppleSpeechSession: AppleSpeechRecognitionSession, @unch
         let modules = [transcriber]
 
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: modules) else {
-            throw AppleSpeechDictationEngine.EngineError.audioFormatUnavailable
+            throw ASRAudioCaptureError.audioFormatUnavailable
         }
         try Task.checkCancellation()
         let audioConversion = try AudioConversion(outputFormat: format)
@@ -184,95 +184,8 @@ private final class LiveAppleSpeechSession: AppleSpeechRecognitionSession, @unch
     }
 }
 
-// MARK: - Audio Conversion Helper
-
-private struct AudioConversion {
-    let sourceFormat: AVAudioFormat
-    let converter: AVAudioConverter?
-
-    init(outputFormat: AVAudioFormat) throws {
-        guard
-            let sourceFormat = AVAudioFormat(
-                commonFormat: .pcmFormatFloat32,
-                sampleRate: ASRAudioFrame.sampleRate,
-                channels: 1,
-                interleaved: false
-            )
-        else { throw AppleSpeechDictationEngine.EngineError.audioFormatUnavailable }
-        self.sourceFormat = sourceFormat
-        if sourceFormat == outputFormat {
-            converter = nil
-        } else {
-            guard let converter = AVAudioConverter(from: sourceFormat, to: outputFormat) else {
-                throw AppleSpeechDictationEngine.EngineError.audioFormatUnavailable
-            }
-            self.converter = converter
-        }
-    }
-
-    func convert(_ samples: [Float]) throws -> AVAudioPCMBuffer {
-        let frameCount = AVAudioFrameCount(samples.count)
-        guard let source = AVAudioPCMBuffer(pcmFormat: sourceFormat, frameCapacity: frameCount),
-            let channel = source.floatChannelData?[0]
-        else { throw AppleSpeechDictationEngine.EngineError.audioConversionFailed }
-        samples.withUnsafeBufferPointer { pointer in
-            if let address = pointer.baseAddress {
-                channel.update(from: address, count: pointer.count)
-            }
-        }
-        source.frameLength = frameCount
-
-        guard let converter else { return source }
-        let ratio = converter.outputFormat.sampleRate / sourceFormat.sampleRate
-        let capacity = AVAudioFrameCount(ceil(Double(frameCount) * ratio)) + 16
-        let output = try makeOutput(for: converter, capacity: capacity)
-        var suppliedInput = false
-        var error: NSError?
-        let status = converter.convert(to: output, error: &error) { _, inputStatus in
-            if suppliedInput {
-                inputStatus.pointee = .noDataNow
-                return nil
-            }
-            suppliedInput = true
-            inputStatus.pointee = .haveData
-            return source
-        }
-        guard status != .error else { throw error ?? AppleSpeechDictationEngine.EngineError.audioConversionFailed }
-        return output
-    }
-
-    func flush(_ consume: (AVAudioPCMBuffer) throws -> Void) throws {
-        guard let converter else { return }
-        while true {
-            let output = try makeOutput(for: converter, capacity: 4096)
-            var error: NSError?
-            let status = converter.convert(to: output, error: &error) { _, inputStatus in
-                inputStatus.pointee = .endOfStream
-                return nil
-            }
-            guard status != .error else { throw error ?? AppleSpeechDictationEngine.EngineError.audioConversionFailed }
-            try consume(output)
-            guard status == .haveData, output.frameLength > 0 else { return }
-        }
-    }
-
-    private func makeOutput(for converter: AVAudioConverter, capacity: AVAudioFrameCount) throws -> AVAudioPCMBuffer {
-        guard let buffer = AVAudioPCMBuffer(pcmFormat: converter.outputFormat, frameCapacity: capacity) else {
-            throw AppleSpeechDictationEngine.EngineError.audioConversionFailed
-        }
-        return buffer
-    }
-}
-
-// MARK: - Apple Speech Dictation Engine with Optional Core ML Auto-LID
-
 @MainActor
-final class AppleSpeechDictationEngine:
-    @MainActor ASREngine,
-    MobileASREngineFailureReporting,
-    MobileASREngineRoutingReporting,
-    MobileASREngineVolumeReporting
-{
+final class AppleSpeechDictationEngine: MobileASREngineFailureReporting, MobileASREngineRoutingReporting {
     nonisolated struct Configuration: Sendable {
         let routingPolicy: LanguageRoutingPolicy
         let maxUnconsumedSamples: Int
@@ -290,71 +203,42 @@ final class AppleSpeechDictationEngine:
             volumeThrottleInterval: .milliseconds(40)
         )
 
-        func makeAudioFIFO() -> AudioSessionFIFO {
-            AudioSessionFIFO(
+        func makeAudioFIFO(retainForFallback: Bool) -> AudioSessionFIFO {
+            let prefixSeconds = retainForFallback ? 30 : routingPolicy.maxLIDWindowSeconds + 1
+            return AudioSessionFIFO(
                 maxUnconsumedSamples: maxUnconsumedSamples,
-                maxPrefixRetainedSamples: Int(
-                    (routingPolicy.maxLIDWindowSeconds + 1.0) * ASRAudioFrame.sampleRate
-                )
+                maxPrefixRetainedSamples: Int(prefixSeconds * ASRAudioFrame.sampleRate)
             )
         }
     }
 
-    let name = "Apple Speech"
     let resultStream: AsyncStream<ASRResult>
     let failureStream: AsyncStream<MobileASREngineFailure>
-    var onVolumeUpdate: ((Float) -> Void)?
-
-    private let settingsStore: SpeechRecognitionSettingsStore
-    private let allowsAssetDownload: Bool
-    private let audioCapture: (any ASRAudioCapturing)?
     private let recognitionBackend: any AppleSpeechRecognitionBackend
     private let languageIdentifier: any SpokenLanguageIdentifying
     private let activityDetector: SpeechPrefixActivityDetector
     private let configuration: Configuration
-    private let routingTargetsResolver:
-        (@MainActor (Bool) async throws -> SpeechRecognitionSettingsStore.PreparedRoutingTargets)?
-
     private let resultContinuation: AsyncStream<ASRResult>.Continuation
     private let failureContinuation: AsyncStream<MobileASREngineFailure>.Continuation
-    private var volumeRelay: ThrottledVolumeRelay?
 
     private var recording: Recording?
     private var previousCleanupTask: Task<Void, Never>?
-    private var isStarting = false
-    private var startupCancelled = false
     private var isTornDown = false
     private var lastTelemetryBySession: [String: DictationRoutingTelemetry] = [:]
     private var memoryWarningObserver: NSObjectProtocol?
 
     init(
-        settingsStore: SpeechRecognitionSettingsStore,
-        audioCapture: (any ASRAudioCapturing)? = PersistentASRAudioCapture(strategy: .builtInPreferred),
-        allowsAssetDownload: Bool = true,
         recognitionBackend: (any AppleSpeechRecognitionBackend)? = nil,
         languageIdentifier: (any SpokenLanguageIdentifying)? = nil,
         activityDetector: SpeechPrefixActivityDetector = SpeechPrefixActivityDetector(),
-        configuration: Configuration = .default,
-        routingTargetsResolver: (
-            @MainActor (Bool) async throws -> SpeechRecognitionSettingsStore.PreparedRoutingTargets
-        )? = nil
+        configuration: Configuration = .default
     ) {
-        self.settingsStore = settingsStore
-        self.allowsAssetDownload = allowsAssetDownload
-        self.audioCapture = audioCapture
         self.recognitionBackend = recognitionBackend ?? LiveAppleSpeechBackend()
         self.languageIdentifier = languageIdentifier ?? CoreMLSpokenLanguageIdentifier()
         self.activityDetector = activityDetector
         self.configuration = configuration
-        self.routingTargetsResolver = routingTargetsResolver
         (resultStream, resultContinuation) = AsyncStream.makeStream()
         (failureStream, failureContinuation) = AsyncStream.makeStream()
-
-        self.volumeRelay = ThrottledVolumeRelay(interval: configuration.volumeThrottleInterval) { [weak self] level in
-            Task { @MainActor [weak self] in
-                self?.onVolumeUpdate?(level)
-            }
-        }
 
         #if canImport(UIKit)
             memoryWarningObserver = NotificationCenter.default.addObserver(
@@ -379,10 +263,7 @@ final class AppleSpeechDictationEngine:
         lastTelemetryBySession[sessionId]
     }
 
-    func prepare() async throws {
-        try checkOpen()
-        let targets = try await resolveTargets(allowSecondaryDownload: true)
-        try checkOpen()
+    func prepare(targets: SpeechRecognitionSettingsStore.PreparedRoutingTargets) {
         if targets.secondary != nil {
             // Single coalesced async preload on `.cpuOnly`; non-fatal if model is missing.
             Task.detached(priority: .utility) { [languageIdentifier] in
@@ -391,55 +272,8 @@ final class AppleSpeechDictationEngine:
         } else {
             languageIdentifier.unload()
         }
-        try await audioCapture?.prepare()
     }
 
-    func start(sessionId: String) async throws {
-        try checkOpen()
-        guard !isStarting, recording?.isStopping != false else {
-            throw ASRAudioCaptureError.consumerAlreadyActive
-        }
-        discardRecording()
-        isStarting = true
-        startupCancelled = false
-        defer { isStarting = false }
-
-        // Freeze primary/secondary targets for this session without blocking on secondary downloads.
-        let targets = try await resolveTargets(allowSecondaryDownload: false)
-        try checkStartup()
-
-        guard let audioCapture else { throw ASRAudioCaptureError.audioUnavailable }
-        let token = UUID()
-        let fifo = configuration.makeAudioFIFO()
-
-        let startedAt = ProcessInfo.processInfo.systemUptime
-        volumeRelay?.beginSession(generation: token)
-        do {
-            // Open the capture gate immediately so opening speech is captured into this session's
-            // FIFO while LID and/or SpeechAnalyzer prepare runs asynchronously.
-            try await audioCapture.start { [volumeRelay] result in
-                switch result {
-                case .success(let frame):
-                    guard !frame.samples.isEmpty else { return }
-                    volumeRelay?.publish(frame.level, generation: token)
-                    _ = fifo.append(frame.samples)
-                case .failure(let error):
-                    fifo.abort(with: error)
-                }
-            }
-            try checkStartup()
-        } catch {
-            volumeRelay?.endSession(generation: token)
-            audioCapture.stop()
-            fifo.abort(with: error)
-            throw error
-        }
-
-        beginPipeline(
-            sessionId: sessionId, token: token, startedAt: startedAt, targets: targets, fifo: fifo, buffered: nil)
-    }
-
-    /// The keyboard owns capture and keeps the FIFO's cursor at zero until the analyzer is ready.
     func startBuffered(
         sessionId: String,
         startedAt: TimeInterval,
@@ -450,24 +284,8 @@ final class AppleSpeechDictationEngine:
     ) throws {
         try checkOpen()
         guard recording == nil else { throw ASRAudioCaptureError.consumerAlreadyActive }
-        beginPipeline(
-            sessionId: sessionId,
-            token: UUID(),
-            startedAt: startedAt,
-            targets: targets,
-            fifo: fifo,
-            buffered: BufferedStartup(onReady: onReady, onFailure: onStartupFailure)
-        )
-    }
-
-    private func beginPipeline(
-        sessionId: String,
-        token: UUID,
-        startedAt: TimeInterval,
-        targets: SpeechRecognitionSettingsStore.PreparedRoutingTargets,
-        fifo: AudioSessionFIFO,
-        buffered: BufferedStartup?
-    ) {
+        let token = UUID()
+        let buffered = BufferedStartup(onReady: onReady, onFailure: onStartupFailure)
         let priorCleanup = previousCleanupTask
         let pipelineTask = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -485,48 +303,19 @@ final class AppleSpeechDictationEngine:
         recording = Recording(
             id: sessionId,
             token: token,
-            fifo: fifo,
             pipelineTask: pipelineTask,
             isStopping: fifo.currentPrefixSnapshot().isSealed
         )
     }
 
-    /// Normal user stop: closes capture gate, freezes FIFO terminal offset, and lets the pipeline
-    /// settle (including short-utterance LID if enough speech was captured) and emit one final result.
-    func stop() {
-        if isStarting { startupCancelled = true }
-        guard let recording, !recording.isStopping else { return }
-        self.recording?.isStopping = true
-        volumeRelay?.endSession(generation: recording.token)
-        if let audioCapture {
-            audioCapture.stop()
-            recording.fifo.sealEnd()
-        }
-    }
-
-    /// Immediate cancellation/abandon: invalidates session token, stops capture, aborts FIFO and
-    /// in-flight LID/analyzer work without emitting any final result.
-    func cancel() {
-        if isStarting { startupCancelled = true }
-        discardRecording()
-    }
-
-    func resetAudio() async throws {
-        try checkOpen()
-        if isStarting { startupCancelled = true }
-        if let recording {
-            failRecording(token: recording.token, error: EngineError.audioReset)
-        }
-        try await audioCapture?.reset()
-    }
+    func stop() { recording?.isStopping = true }
+    func cancel() { discardRecording() }
 
     func teardown() {
         guard !isTornDown else { return }
         isTornDown = true
         discardRecording()
-        volumeRelay?.stopAll()
         languageIdentifier.unload()
-        audioCapture?.teardown()
         resultContinuation.finish()
         failureContinuation.finish()
     }
@@ -540,13 +329,9 @@ final class AppleSpeechDictationEngine:
         targets: SpeechRecognitionSettingsStore.PreparedRoutingTargets,
         fifo: AudioSessionFIFO,
         previousCleanup: Task<Void, Never>?,
-        buffered: BufferedStartup?
+        buffered: BufferedStartup
     ) async {
         do {
-            // Keyboard capture watches for missing audio independently of analyzer startup.
-            if buffered == nil {
-                _ = try await waitForFirstFrame(fifo: fifo)
-            }
             try checkActive(token: token)
             if fifo.currentPrefixSnapshot().isSealed, fifo.totalReceivedSamples == 0 {
                 let telemetry = DictationRoutingTelemetry(
@@ -584,10 +369,6 @@ final class AppleSpeechDictationEngine:
                 prepareMs = try await prepareSpeechSession(speechSession)
             } catch {
                 try checkActive(token: token)
-                guard let buffered else {
-                    recording?.session = nil
-                    throw error
-                }
                 // Preparation cleaned up the analyzer. No PCM has been consumed from the shared FIFO.
                 recording = nil
                 buffered.onFailure(error)
@@ -600,7 +381,7 @@ final class AppleSpeechDictationEngine:
                 throw error
             }
             recording?.isPreparing = false
-            buffered?.onReady()
+            buffered.onReady()
 
             // Consume updates concurrently with the single FIFO reader.
             let resultsTask = Task<String, any Error> { [weak self] in
@@ -799,24 +580,6 @@ final class AppleSpeechDictationEngine:
         }
     }
 
-    private func waitForFirstFrame(fifo: AudioSessionFIFO) async throws -> AudioSessionFIFO.Snapshot {
-        let timeout = configuration.firstFrameTimeout
-        return try await withThrowingTaskGroup(of: AudioSessionFIFO.Snapshot.self) { group in
-            group.addTask {
-                try await fifo.waitForPrefix(minSamples: 1)
-            }
-            group.addTask {
-                try await Task.sleep(for: timeout)
-                throw EngineError.noAudioFrames
-            }
-            guard let first = try await group.next() else {
-                throw CancellationError()
-            }
-            group.cancelAll()
-            return first
-        }
-    }
-
     private func waitForPrefixOrTimeout(
         fifo: AudioSessionFIFO,
         minSamples: Int,
@@ -894,26 +657,9 @@ final class AppleSpeechDictationEngine:
 
     // MARK: - Helpers & Lifecycle
 
-    private func resolveTargets(
-        allowSecondaryDownload: Bool
-    ) async throws -> SpeechRecognitionSettingsStore.PreparedRoutingTargets {
-        if let routingTargetsResolver {
-            return try await routingTargetsResolver(allowSecondaryDownload)
-        }
-        return try await settingsStore.prepareRoutingTargets(
-            allowsDownload: allowsAssetDownload,
-            allowSecondaryDownload: allowsAssetDownload && allowSecondaryDownload
-        )
-    }
-
     private func checkOpen() throws {
         try Task.checkCancellation()
         guard !isTornDown else { throw CancellationError() }
-    }
-
-    private func checkStartup() throws {
-        try checkOpen()
-        guard !startupCancelled else { throw CancellationError() }
     }
 
     private func checkActive(token: UUID) throws {
@@ -934,7 +680,6 @@ final class AppleSpeechDictationEngine:
     ) {
         guard let recording, recording.token == token else { return }
         self.recording = nil
-        volumeRelay?.endSession(generation: token)
         lastTelemetryBySession[recording.id] = telemetry
         if lastTelemetryBySession.count > 16 {
             lastTelemetryBySession = [recording.id: telemetry]
@@ -962,11 +707,6 @@ final class AppleSpeechDictationEngine:
     private func discardRecording() {
         guard let recording else { return }
         self.recording = nil
-        volumeRelay?.endSession(generation: recording.token)
-        if let audioCapture {
-            audioCapture.stop()
-            recording.fifo.abort()
-        }
         recording.resultsTask?.cancel()
         recording.pipelineTask.cancel()
         if let session = recording.session {
@@ -1005,7 +745,6 @@ final class AppleSpeechDictationEngine:
     private struct Recording {
         let id: String
         let token: UUID
-        let fifo: AudioSessionFIFO
         let pipelineTask: Task<Void, Never>
         var session: (any AppleSpeechRecognitionSession)?
         var resultsTask: Task<String, any Error>?
@@ -1014,10 +753,6 @@ final class AppleSpeechDictationEngine:
     }
 
     enum EngineError: LocalizedError, Equatable {
-        case audioFormatUnavailable
-        case audioConversionFailed
-        case audioBacklog
-        case audioReset
         case analysisEnded
         case noAudioFrames
         case lidTimedOut
@@ -1025,10 +760,6 @@ final class AppleSpeechDictationEngine:
 
         var errorDescription: String? {
             switch self {
-            case .audioFormatUnavailable: "Apple Speech could not find a compatible audio format."
-            case .audioConversionFailed: "Microphone audio could not be converted for Apple Speech."
-            case .audioBacklog: "Apple Speech could not keep up with the microphone."
-            case .audioReset: "Audio services were reset. Please try again."
             case .analysisEnded: "Apple Speech ended before the recording was stopped."
             case .noAudioFrames: "No microphone audio arrived. Please try again."
             case .lidTimedOut: "Language detection timed out."

@@ -2,7 +2,7 @@ import Foundation
 import StetCore
 import Testing
 
-@testable import StetRewrite
+@testable import StetAI
 
 struct StructuredRewriteOutputTests {
     @Test func decoderExtractsAndTrimsText() throws {

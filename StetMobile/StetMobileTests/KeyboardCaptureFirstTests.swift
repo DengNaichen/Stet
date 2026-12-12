@@ -9,8 +9,8 @@ import Testing
 struct KeyboardCaptureFirstTests {
     @Test
     func recordsWhileTargetsAndAnalyzerArePendingAndReplaysInOrder() async throws {
-        let capture = ControlledKeyboardCapture()
-        let analyzer = ControlledKeyboardAnalyzer()
+        let capture = FakeAudioCapture(automatic: false)
+        let analyzer = FakeRecognitionSession()
         let targets = GatedKeyboardTargets()
         let engine = makeEngine(capture, analyzer: analyzer, resolveTargets: targets.resolve)
         defer { engine.teardown() }
@@ -48,8 +48,8 @@ struct KeyboardCaptureFirstTests {
 
     @Test(arguments: [false, true])
     func analyzerStartupFailureHandsOriginalPCMToLegacy(stopBeforeFallback: Bool) async throws {
-        let capture = ControlledKeyboardCapture()
-        let analyzer = ControlledKeyboardAnalyzer()
+        let capture = FakeAudioCapture(automatic: false)
+        let analyzer = FakeRecognitionSession()
         let legacy = RecordingLegacyRecognizer()
         let engine = makeEngine(capture, analyzer: analyzer, legacy: legacy)
         defer { engine.teardown() }
@@ -88,8 +88,8 @@ struct KeyboardCaptureFirstTests {
 
     @Test
     func stopDuringWebStartupSealsImmediatelyAndStillDrains() async throws {
-        let capture = ControlledKeyboardCapture()
-        let analyzer = ControlledKeyboardAnalyzer()
+        let capture = FakeAudioCapture(automatic: false)
+        let analyzer = FakeRecognitionSession()
         let targets = GatedKeyboardTargets()
         let engine = makeEngine(capture, analyzer: analyzer, resolveTargets: targets.resolve)
         defer { engine.teardown() }
@@ -114,7 +114,7 @@ struct KeyboardCaptureFirstTests {
 
     @Test
     func cancelledStartupCannotAcknowledgeFailOrFeedNextGeneration() async throws {
-        let capture = ControlledKeyboardCapture()
+        let capture = FakeAudioCapture(automatic: false)
         let legacy = RecordingLegacyRecognizer()
         let targets = GatedKeyboardTargets()
         let engine = makeEngine(
@@ -156,7 +156,7 @@ struct KeyboardCaptureFirstTests {
 
     @Test
     func staleLegacyResultCannotCompleteARepeatedSessionID() async throws {
-        let capture = ControlledKeyboardCapture()
+        let capture = FakeAudioCapture(automatic: false)
         let legacy = RecordingLegacyRecognizer()
         let engine = makeEngine(capture, legacy: legacy, resolveTargets: { throw TestAudioError.analyzer })
         defer { engine.teardown() }
@@ -186,11 +186,11 @@ struct KeyboardCaptureFirstTests {
 
     @Test
     func previousAnalyzerCleanupDoesNotDelayNewCapture() async throws {
-        let capture = ControlledKeyboardCapture()
+        let capture = FakeAudioCapture(automatic: false)
         let releaseCleanup = KeyboardTestSignal<Void>()
-        let previous = ControlledKeyboardAnalyzer(cancelGate: releaseCleanup)
-        let current = ControlledKeyboardAnalyzer()
-        let engine = makeEngine(capture, analyzer: SequencedKeyboardAnalyzers([previous, current]))
+        let previous = FakeRecognitionSession(cancelGate: releaseCleanup)
+        let current = FakeRecognitionSession()
+        let engine = makeEngine(capture, analyzer: FakeAppleSpeechBackend(sequence: [previous, current]))
         defer {
             releaseCleanup.send(())
             engine.teardown()
@@ -226,8 +226,8 @@ struct KeyboardCaptureFirstTests {
 
     @Test
     func analyzerInputFailureAfterStartupDoesNotReplayThroughLegacy() async throws {
-        let capture = ControlledKeyboardCapture()
-        let analyzer = ControlledKeyboardAnalyzer(acceptsInput: false)
+        let capture = FakeAudioCapture(automatic: false)
+        let analyzer = FakeRecognitionSession(acceptsInput: false)
         let legacy = RecordingLegacyRecognizer()
         let engine = makeEngine(capture, analyzer: analyzer, legacy: legacy)
         defer { engine.teardown() }
@@ -249,8 +249,8 @@ struct KeyboardCaptureFirstTests {
 
     @Test
     func captureStartupFailureDoesNotOpenLegacyOrRetryCapture() async throws {
-        let capture = ControlledKeyboardCapture()
-        let analyzer = ControlledKeyboardAnalyzer()
+        let capture = FakeAudioCapture(automatic: false)
+        let analyzer = FakeRecognitionSession()
         let legacy = RecordingLegacyRecognizer()
         let engine = makeEngine(capture, analyzer: analyzer, legacy: legacy)
         defer { engine.teardown() }
@@ -267,7 +267,7 @@ struct KeyboardCaptureFirstTests {
 
     @Test
     func missingPCMClosesCaptureWhileBackendIsStillPending() async throws {
-        let capture = ControlledKeyboardCapture()
+        let capture = FakeAudioCapture(automatic: false)
         let targets = GatedKeyboardTargets()
         let configuration = AppleSpeechDictationEngine.Configuration(
             routingPolicy: .default, maxUnconsumedSamples: 16_000,
@@ -291,7 +291,7 @@ struct KeyboardCaptureFirstTests {
 
     @Test
     func backendDeadlineReleasesActiveCapture() async throws {
-        let capture = ControlledKeyboardCapture()
+        let capture = FakeAudioCapture(automatic: false)
         let targets = GatedKeyboardTargets()
         let engine = makeEngine(
             capture, backendStartupTimeout: .milliseconds(150), resolveTargets: targets.resolve)
@@ -312,7 +312,7 @@ struct KeyboardCaptureFirstTests {
 
     @Test
     func overflowAbortsWhileBackendStillPending() async throws {
-        let capture = ControlledKeyboardCapture()
+        let capture = FakeAudioCapture(automatic: false)
         let targets = GatedKeyboardTargets()
         let configuration = AppleSpeechDictationEngine.Configuration(
             routingPolicy: .default, maxUnconsumedSamples: 4,
@@ -337,8 +337,8 @@ struct KeyboardCaptureFirstTests {
     }
 
     private func makeEngine(
-        _ capture: ControlledKeyboardCapture,
-        analyzer: any AppleSpeechRecognitionBackend = ControlledKeyboardAnalyzer(),
+        _ capture: FakeAudioCapture,
+        analyzer: any AppleSpeechRecognitionBackend = FakeRecognitionSession(),
         legacy: RecordingLegacyRecognizer? = nil,
         configuration: AppleSpeechDictationEngine.Configuration = .default,
         backendStartupTimeout: Duration = .seconds(15),
@@ -346,16 +346,17 @@ struct KeyboardCaptureFirstTests {
             {
                 keyboardTestTargets
             }
-    ) -> KeyboardHybridSpeechEngine {
+    ) -> SwitchingSpeechEngine {
         let legacy = legacy ?? RecordingLegacyRecognizer()
-        return KeyboardHybridSpeechEngine(
+        return SwitchingSpeechEngine(
             settingsStore: SpeechRecognitionSettingsStore(),
             audioCapture: capture,
             recognitionBackend: analyzer,
-            legacyRecognition: legacy.open,
+            legacyEngine: LegacySFSpeechDictationEngine(
+                dictionary: DictionaryModel.appGroupReader(), openRecognition: legacy.open),
             configuration: configuration,
             backendStartupTimeout: backendStartupTimeout,
-            resolveTargets: resolveTargets
+            resolveTargets: { _ in try await resolveTargets() }
         )
     }
 
@@ -369,11 +370,6 @@ struct KeyboardCaptureFirstTests {
 
 private let keyboardTestTargets = SpeechRecognitionSettingsStore.PreparedRoutingTargets(
     primary: .init(language: .englishUS, locale: Locale(identifier: "en-US")), secondary: nil)
-
-private nonisolated enum TestAudioError: Error {
-    case analyzer
-    case capture
-}
 
 @MainActor
 private final class GatedKeyboardTargets {
@@ -390,66 +386,6 @@ private final class GatedKeyboardTargets {
     }
 
     func release() { gate.send(()) }
-}
-
-@MainActor
-private final class ControlledKeyboardCapture: KeyboardAudioCapturing {
-    @MainActor
-    final class Attempt {
-        let generation: UUID
-        private let handler: KeyboardAudioHandler
-        private let outcome: AsyncThrowingStream<Void, any Error>
-        private let continuation: AsyncThrowingStream<Void, any Error>.Continuation
-
-        init(generation: UUID, handler: @escaping KeyboardAudioHandler) {
-            self.generation = generation
-            self.handler = handler
-            (outcome, continuation) = AsyncThrowingStream.makeStream()
-        }
-
-        func awaitAcknowledgement() async throws {
-            var iterator = outcome.makeAsyncIterator()
-            _ = try await iterator.next()
-            try Task.checkCancellation()
-        }
-
-        func acknowledge() { continuation.finish() }
-        func rejectStartup() { continuation.finish(throwing: TestAudioError.capture) }
-        func cancel() { continuation.finish(throwing: CancellationError()) }
-
-        func emit(_ samples: [Float]) {
-            handler(.success(ASRAudioFrame(samples: samples, level: 0.5)))
-        }
-
-        func interrupt() { handler(.failure(TestAudioError.capture)) }
-    }
-
-    private let attempts = KeyboardTestSignal<Attempt>()
-    private var current: Attempt?
-    private(set) var started: [UUID] = []
-    private(set) var stopped: [UUID] = []
-
-    func prepare() async throws {}
-
-    func start(generation: UUID, handler: @escaping KeyboardAudioHandler) async throws {
-        let attempt = Attempt(generation: generation, handler: handler)
-        current = attempt
-        started.append(generation)
-        attempts.send(attempt)
-        try await attempt.awaitAcknowledgement()
-    }
-
-    func stop(generation: UUID) {
-        guard current?.generation == generation else { return }
-        stopped.append(generation)
-        current?.cancel()
-        current = nil
-    }
-
-    func reset() async throws {}
-    func teardown() {}
-
-    func nextAttempt() async -> Attempt? { await attempts.next() }
 }
 
 @MainActor
@@ -473,83 +409,5 @@ private final class RecordingLegacyRecognizer {
             },
             cancel: {}
         )
-    }
-}
-
-private nonisolated final class SequencedKeyboardAnalyzers: AppleSpeechRecognitionBackend, @unchecked Sendable {
-    private let lock = NSLock()
-    private var sessions: [ControlledKeyboardAnalyzer]
-
-    init(_ sessions: [ControlledKeyboardAnalyzer]) { self.sessions = sessions }
-
-    func makeSession(locale: Locale) -> any AppleSpeechRecognitionSession {
-        lock.withLock { sessions.removeFirst() }
-    }
-}
-
-private nonisolated final class ControlledKeyboardAnalyzer:
-    AppleSpeechRecognitionBackend, AppleSpeechRecognitionSession, @unchecked Sendable
-{
-    let started = KeyboardTestSignal<Void>()
-    let fed = KeyboardTestSignal<Void>()
-    let cancelling = KeyboardTestSignal<Void>()
-    let updates: AsyncThrowingStream<AppleSpeechPartialUpdate, any Error>
-    private let results: AsyncThrowingStream<AppleSpeechPartialUpdate, any Error>.Continuation
-    private let startup: AsyncThrowingStream<Void, any Error>
-    private let startupContinuation: AsyncThrowingStream<Void, any Error>.Continuation
-    private let lock = NSLock()
-    private let cancelGate: KeyboardTestSignal<Void>?
-    private let acceptsInput: Bool
-    private var samples: [Float] = []
-
-    var fedSamples: [Float] { lock.withLock { samples } }
-
-    init(cancelGate: KeyboardTestSignal<Void>? = nil, acceptsInput: Bool = true) {
-        self.cancelGate = cancelGate
-        self.acceptsInput = acceptsInput
-        (updates, results) = AsyncThrowingStream.makeStream()
-        (startup, startupContinuation) = AsyncThrowingStream.makeStream()
-    }
-
-    func makeSession(locale: Locale) -> any AppleSpeechRecognitionSession { self }
-
-    func start() async throws {
-        started.send(())
-        var iterator = startup.makeAsyncIterator()
-        _ = try await iterator.next()
-        try Task.checkCancellation()
-    }
-
-    func finishStarting(throwing error: (any Error)? = nil) { startupContinuation.finish(throwing: error) }
-
-    func feed(samples: [Float]) throws {
-        guard acceptsInput else { throw TestAudioError.analyzer }
-        lock.withLock { self.samples.append(contentsOf: samples) }
-        fed.send(())
-    }
-
-    func finalizeAndFinish() async throws {
-        results.yield(.init(text: "analyzer transcript", isFinal: true))
-        results.finish()
-    }
-
-    func cancelAndFinishNow() async {
-        results.finish()
-        cancelling.send(())
-        _ = await cancelGate?.next()
-    }
-}
-
-private nonisolated struct KeyboardTestSignal<Value: Sendable>: Sendable {
-    private let stream: AsyncStream<Value>
-    private let continuation: AsyncStream<Value>.Continuation
-
-    init() { (stream, continuation) = AsyncStream.makeStream() }
-
-    func send(_ value: Value) { continuation.yield(value) }
-
-    func next() async -> Value? {
-        var iterator = stream.makeAsyncIterator()
-        return await iterator.next()
     }
 }

@@ -30,10 +30,3 @@ nonisolated struct SpeechEnhancementResult: Sendable {
     let outputURL: URL
     let didRewriteAudio: Bool
 }
-
-nonisolated protocol SpeechEnhancing: Sendable {
-    func enhanceAudioFile(
-        at sourceURL: URL,
-        analysis: AudioAnalysis
-    ) throws -> SpeechEnhancementResult
-}

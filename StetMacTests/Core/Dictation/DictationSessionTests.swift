@@ -376,7 +376,7 @@ struct DictationSessionTests {
         let speechService = ControllableSpeechService()
         await speechService.setStopBehavior(
             .fail(
-                ProviderConfigurationError.missingRequirements([
+                DictationFailure.missingProviderConfiguration(requirements: [
                     ProviderConfigurationRequirement(step: .transcription, provider: .groq),
                     ProviderConfigurationRequirement(step: .rewrite, provider: .openAI),
                 ])
@@ -401,38 +401,6 @@ struct DictationSessionTests {
                                 ProviderConfigurationRequirement(step: .transcription, provider: .groq),
                                 ProviderConfigurationRequirement(step: .rewrite, provider: .openAI),
                             ]
-                        )
-                    )
-            })
-    }
-
-    @Test func stopFailurePreservesUnsupportedProviderPairFailure() async {
-        let speechService = ControllableSpeechService()
-        await speechService.setStopBehavior(
-            .fail(
-                DictationFailure.unsupportedProviderCombination(
-                    transcriptionProvider: .openAI,
-                    rewriteProvider: .groq
-                )
-            )
-        )
-        let session = DictationSession(
-            speechService: speechService,
-            manualActivationFallbackDelay: fallbackDelay
-        )
-
-        session.startCapture()
-        #expect(await TestSupport.eventually { session.state == .listening })
-
-        session.stopCapture()
-
-        #expect(
-            await TestSupport.eventually {
-                session.state
-                    == .error(
-                        .unsupportedProviderCombination(
-                            transcriptionProvider: .openAI,
-                            rewriteProvider: .groq
                         )
                     )
             })

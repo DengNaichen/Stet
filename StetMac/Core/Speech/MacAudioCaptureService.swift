@@ -10,8 +10,8 @@ actor MacAudioCaptureService: AudioCaptureService, AudioLevelSource {
     )
     nonisolated var unownedExecutor: UnownedSerialExecutor { executor.asUnownedSerialExecutor() }
 
-    private let audioLevelBridge: AudioLevelBridge
-    private let audioFeatureBridge: AudioFeatureBridge
+    private let audioLevelBridge: LatestValueBroadcast<Double>
+    private let audioFeatureBridge: LatestValueBroadcast<MacDictationCapsuleVisualSignals>
     private let macAudioFileRecorder: MacCaptureAudioFileRecorder
 
     private let logger = Logger(
@@ -21,9 +21,9 @@ actor MacAudioCaptureService: AudioCaptureService, AudioLevelSource {
     private var isRecording = false
 
     init() {
-        let audioLevelBridge = AudioLevelBridge()
+        let audioLevelBridge = LatestValueBroadcast<Double>()
         self.audioLevelBridge = audioLevelBridge
-        let audioFeatureBridge = AudioFeatureBridge()
+        let audioFeatureBridge = LatestValueBroadcast<MacDictationCapsuleVisualSignals>()
         self.audioFeatureBridge = audioFeatureBridge
         self.macAudioFileRecorder = MacCaptureAudioFileRecorder(
             audioLevelHandler: { level in
@@ -60,14 +60,14 @@ actor MacAudioCaptureService: AudioCaptureService, AudioLevelSource {
         let startRecordingStartedAt = ProcessInfo.processInfo.systemUptime
         let permissionStartedAt = ProcessInfo.processInfo.systemUptime
         let microphoneGranted = await requestMicrophonePermission()
-        let microphonePermissionMs = Self.elapsedMilliseconds(since: permissionStartedAt)
-        Self.logStartupTiming(
-            "microphonePermissionMs=\(Self.formatMilliseconds(microphonePermissionMs)) granted=\(microphoneGranted)"
+        let microphonePermissionMs = SpeechTiming.elapsedMilliseconds(since: permissionStartedAt)
+        SpeechTiming.logStartupTiming(
+            "microphonePermissionMs=\(SpeechTiming.formatMilliseconds(microphonePermissionMs)) granted=\(microphoneGranted)"
         )
         DictationStartupProbe.shared.record(
             .microphonePermissionResolved,
             note:
-                "granted=\(microphoneGranted) microphonePermissionMs=\(Self.formatMilliseconds(microphonePermissionMs))"
+                "granted=\(microphoneGranted) microphonePermissionMs=\(SpeechTiming.formatMilliseconds(microphonePermissionMs))"
         )
         guard microphoneGranted else {
             logger.warning("Microphone permission denied before recording start")
@@ -80,10 +80,10 @@ actor MacAudioCaptureService: AudioCaptureService, AudioLevelSource {
 
         let macRecordingStartedAt = ProcessInfo.processInfo.systemUptime
         let selectedInputDevice = try await startMacRecording()
-        let startMacRecordingMs = Self.elapsedMilliseconds(since: macRecordingStartedAt)
-        Self.logStartupTiming(
+        let startMacRecordingMs = SpeechTiming.elapsedMilliseconds(since: macRecordingStartedAt)
+        SpeechTiming.logStartupTiming(
             """
-            startMacRecordingMs=\(Self.formatMilliseconds(startMacRecordingMs)) \
+            startMacRecordingMs=\(SpeechTiming.formatMilliseconds(startMacRecordingMs)) \
             selectedDevice=\(selectedInputDevice?.name ?? "none") \
             transportType=\(selectedInputDevice?.transportType ?? 0)
             """
@@ -91,10 +91,10 @@ actor MacAudioCaptureService: AudioCaptureService, AudioLevelSource {
         logger.info("Audio capture started successfully")
         DictationRuntimeProbe.shared.markCaptureStarted()
 
-        let startRecordingMs = Self.elapsedMilliseconds(since: startRecordingStartedAt)
+        let startRecordingMs = SpeechTiming.elapsedMilliseconds(since: startRecordingStartedAt)
         DictationStartupProbe.shared.record(
             .audioCaptureStarted,
-            note: "startRecordingMs=\(Self.formatMilliseconds(startRecordingMs))"
+            note: "startRecordingMs=\(SpeechTiming.formatMilliseconds(startRecordingMs))"
         )
     }
 
@@ -142,9 +142,9 @@ actor MacAudioCaptureService: AudioCaptureService, AudioLevelSource {
             throw SpeechServiceError.emptyTranscription
         }
 
-        let audioDurationSeconds = Self.recordingDurationSeconds(at: finalURL)
+        let audioDurationSeconds = MacRecordingFileStabilizer.recordingDurationSeconds(at: finalURL)
         let durationDescription = Self.durationDescription(audioDurationSeconds)
-        let recordingFileSizeBytes = Self.recordingFileSizeBytes(at: finalURL)
+        let recordingFileSizeBytes = MacRecordingFileStabilizer.recordingFileSizeBytes(at: finalURL)
 
         logger.info(
             """
@@ -260,39 +260,4 @@ actor MacAudioCaptureService: AudioCaptureService, AudioLevelSource {
         guard let durationSeconds else { return "unknown" }
         return String(format: "%.2f", durationSeconds)
     }
-
-    nonisolated private static func recordingDurationSeconds(at fileURL: URL) -> TimeInterval? {
-        guard let audioFile = try? AVAudioFile(forReading: fileURL) else { return nil }
-        let sampleRate = audioFile.fileFormat.sampleRate
-        guard sampleRate > 0 else { return nil }
-        return TimeInterval(audioFile.length) / sampleRate
-    }
-
-    nonisolated private static func recordingFileSizeBytes(at fileURL: URL) -> Int64? {
-        guard let resourceValues = try? fileURL.resourceValues(forKeys: [.fileSizeKey]),
-            let fileSize = resourceValues.fileSize
-        else {
-            return nil
-        }
-        return Int64(fileSize)
-    }
-
-    private nonisolated static func logStartupTiming(_ payload: String) {
-        guard UserDefaults.standard.bool(forKey: MacPreferences.dictationPerfTracingEnabled) else {
-            return
-        }
-
-        Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.openwhispr.Stet", category: "AudioStartup").info(
-            "AudioStartup \(payload)")
-    }
-
-    private nonisolated static func elapsedMilliseconds(since start: TimeInterval) -> Double {
-        (ProcessInfo.processInfo.systemUptime - start) * 1_000
-    }
-
-    private nonisolated static func formatMilliseconds(_ duration: Double) -> String {
-        String(format: "%.1f", duration)
-    }
 }
-
-extension MacAudioCaptureService: AudioFeatureSource {}

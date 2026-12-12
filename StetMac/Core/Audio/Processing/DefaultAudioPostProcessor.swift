@@ -4,16 +4,11 @@ import Foundation
 import os
 
 nonisolated final class DefaultAudioPostProcessor: AudioPostProcessing {
-    private let speechEnhancer: any SpeechEnhancing
+    private let speechEnhancer = SpeechAwareGainProcessor()
     private let logger = Logger(
         subsystem: Bundle.main.bundleIdentifier ?? "com.openwhispr.Stet", category: "AudioProcessing")
 
-    init(
-        settingsStore _: DictationSettingsStore = DictationSettingsStore(),
-        speechEnhancer: (any SpeechEnhancing)? = nil
-    ) {
-        self.speechEnhancer = speechEnhancer ?? SpeechAwareGainProcessor()
-    }
+    init(settingsStore _: DictationSettingsStore = DictationSettingsStore()) {}
 
     // File I/O and DSP must run off the caller's actor, even when invoked by the UI.
     @concurrent

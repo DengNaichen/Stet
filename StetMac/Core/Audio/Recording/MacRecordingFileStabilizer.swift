@@ -28,7 +28,7 @@
             }
         }
 
-        private static func recordingDurationSeconds(at fileURL: URL) -> TimeInterval? {
+        static func recordingDurationSeconds(at fileURL: URL) -> TimeInterval? {
             guard let audioFile = try? AVAudioFile(forReading: fileURL) else { return nil }
             let sampleRate = audioFile.fileFormat.sampleRate
             guard sampleRate > 0 else { return nil }
@@ -37,7 +37,7 @@
             return duration
         }
 
-        private static func recordingFileSizeBytes(at fileURL: URL) -> Int64? {
+        static func recordingFileSizeBytes(at fileURL: URL) -> Int64? {
             guard let resourceValues = try? fileURL.resourceValues(forKeys: [.fileSizeKey]),
                 let fileSize = resourceValues.fileSize
             else {

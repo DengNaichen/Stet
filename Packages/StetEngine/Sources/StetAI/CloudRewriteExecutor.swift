@@ -1,7 +1,6 @@
 import Foundation
 import os
 import StetCore
-import StetRewrite
 
 public enum CloudRewriteServiceFactory {
     public static func make(
