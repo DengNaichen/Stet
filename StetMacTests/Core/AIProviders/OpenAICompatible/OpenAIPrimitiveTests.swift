@@ -11,7 +11,7 @@ struct OpenAIPrimitiveTests {
     @Test func errorMapperPassesThroughExistingOpenAIError() {
         let error = StetAI.OpenAIError.missingAPIKey(provider: .groq)
 
-        let mapped = OpenAISDKErrorMapper.map(error, responseStatusCode: 401, provider: .openAI)
+        let mapped = OpenAISDKRequestContext.map(error, responseStatusCode: 401, provider: .openAI)
 
         #expect(mapped as? StetAI.OpenAIError == .missingAPIKey(provider: .groq))
     }
@@ -22,13 +22,13 @@ struct OpenAIPrimitiveTests {
             from: Data(#"{"error":{"message":"bad key","type":"invalid_request_error","param":null,"code":null}}"#.utf8)
         )
 
-        let mapped = OpenAISDKErrorMapper.map(response, responseStatusCode: 401, provider: .groq)
+        let mapped = OpenAISDKRequestContext.map(response, responseStatusCode: 401, provider: .groq)
 
         #expect(mapped as? StetAI.OpenAIError == .api(provider: .groq, statusCode: 401, message: "bad key"))
     }
 
     @Test func errorMapperUsesHTTPStatusMessageForDecodingFailuresOnErrorResponses() {
-        let mapped = OpenAISDKErrorMapper.map(
+        let mapped = OpenAISDKRequestContext.map(
             DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "bad payload")),
             responseStatusCode: 429,
             provider: .openAI
@@ -42,7 +42,7 @@ struct OpenAIPrimitiveTests {
     }
 
     @Test func errorMapperTreatsDecodingFailuresWithoutErrorStatusAsInvalidResponse() {
-        let mapped = OpenAISDKErrorMapper.map(
+        let mapped = OpenAISDKRequestContext.map(
             DecodingError.keyNotFound(
                 DynamicCodingKey("text"),
                 .init(codingPath: [], debugDescription: "missing")

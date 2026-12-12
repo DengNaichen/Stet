@@ -65,7 +65,7 @@ extension NSUbiquitousKeyValueStore: DictionaryCloudStore {}
 public final class SyncedDictionaryStore: @unchecked Sendable {
     private static let lock = NSRecursiveLock()
     private let defaults: UserDefaults
-    private let cloudStore: any DictionaryCloudStore
+    private let cloudStore: (any DictionaryCloudStore)?
     private let entriesKey: String
     private let provenanceKey: String
     private let notificationCenter: NotificationCenter
@@ -85,7 +85,7 @@ public final class SyncedDictionaryStore: @unchecked Sendable {
     }
 
     init(
-        defaults: UserDefaults, cloud cloudStore: any DictionaryCloudStore, entriesKey: String,
+        defaults: UserDefaults, cloud cloudStore: (any DictionaryCloudStore)?, entriesKey: String,
         notificationCenter: NotificationCenter = .default, changeNotification: Notification.Name = .dictionaryDidSync
     ) {
         self.defaults = defaults
@@ -95,6 +95,7 @@ public final class SyncedDictionaryStore: @unchecked Sendable {
         self.provenanceKey = provenanceKey
         self.notificationCenter = notificationCenter
         self.changeNotification = changeNotification
+        guard let cloudStore else { return }
         self.cloudObserver = notificationCenter.addObserver(
             forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification,
             object: cloudStore,
@@ -132,8 +133,8 @@ public final class SyncedDictionaryStore: @unchecked Sendable {
     }
 
     private func readRecords(externalChange: Bool = false) -> [GlossaryEntry] {
-        let cloudEntries = cloudStore.array(forKey: entriesKey)
-        let sources = cloudStore.dictionary(forKey: provenanceKey) as? [String: String] ?? [:]
+        let cloudEntries = cloudStore?.array(forKey: entriesKey)
+        let sources = cloudStore?.dictionary(forKey: provenanceKey) as? [String: String] ?? [:]
         let cloud = Self.decodeRecords(cloudEntries ?? [], sources: sources)
         let local = Self.decodeRecords(
             defaults.array(forKey: entriesKey) ?? [],
@@ -192,9 +193,9 @@ public final class SyncedDictionaryStore: @unchecked Sendable {
         let sources = Dictionary(uniqueKeysWithValues: records.map { ($0.term, $0.source.rawValue) })
         defaults.set(records.map(\.term), forKey: entriesKey)
         defaults.set(sources, forKey: provenanceKey)
-        cloudStore.set(sources, forKey: provenanceKey)
-        cloudStore.set(records.map(\.term), forKey: entriesKey)
-        cloudStore.synchronize()
+        cloudStore?.set(sources, forKey: provenanceKey)
+        cloudStore?.set(records.map(\.term), forKey: entriesKey)
+        cloudStore?.synchronize()
     }
 
     private static func decodeRecords(_ entries: [Any], sources: [String: String]) -> [GlossaryEntry] {
@@ -219,7 +220,8 @@ public struct DictionaryModel: Sendable {
         defaults: UserDefaults = .standard,
         syncedStore: SyncedDictionaryStore? = nil,
         entriesKey: String = "dictionary.entries",
-        enabledKey: String = "dictionary.enabled"
+        enabledKey: String = "dictionary.enabled",
+        observeCloudChanges: Bool = true
     ) {
         self.defaultsStore = DictionaryDefaultsStore(defaults: defaults)
         self.statsStore = DictionaryTermStatsStore(
@@ -231,6 +233,7 @@ public struct DictionaryModel: Sendable {
             syncedStore
             ?? SyncedDictionaryStore(
                 defaults: defaults,
+                cloud: observeCloudChanges ? NSUbiquitousKeyValueStore.default : nil,
                 entriesKey: entriesKey
             )
     }

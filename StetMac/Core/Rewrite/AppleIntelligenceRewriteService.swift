@@ -2,18 +2,15 @@ import Foundation
 import FoundationModels
 import os
 import StetCore
-import StetRewrite
+import StetAI
 
 enum AppleIntelligenceRewriteError: LocalizedError, Equatable, Sendable {
     case unavailable(String)
-    case emptyOutput
 
     nonisolated var errorDescription: String? {
         switch self {
         case .unavailable(let reason):
             return "Apple Intelligence refine is unavailable: \(reason)."
-        case .emptyOutput:
-            return "Apple Intelligence refine returned empty text."
         }
     }
 }
@@ -32,14 +29,7 @@ struct RewriteResult {
 
 @available(macOS 26.0, *)
 public struct AppleIntelligenceRewriteService: TextRewriteService {
-    private let sessionStore = AppleIntelligenceRewriteSessionStore()
-
     public init() {}
-
-    public func prewarm(_ request: TextRewriteRequest) async {
-        // Apple Intelligence instructions depend on the transcription language, which is not known
-        // during rewrite prewarm. Build the session only when rewriting with the final request.
-    }
 
     public func rewrite(_ request: TextRewriteRequest) async throws -> String {
         try await rewriteWithDiagnostic(request).text
@@ -50,11 +40,11 @@ public struct AppleIntelligenceRewriteService: TextRewriteService {
             throw AppleIntelligenceRewriteError.unavailable(Self.availabilityDescription)
         }
 
-        let result = try await sessionStore.respondDiagnostic(
-            instructions: Self.instructions(for: request),
-            prompt: Self.prompt(for: request)
+        let session = LanguageModelSession(
+            model: SystemLanguageModel(guardrails: .permissiveContentTransformations),
+            instructions: Self.instructions(for: request)
         )
-        return result
+        return try await session.respond(to: Prompt(Self.prompt(for: request)), generating: RewriteResult.self).content
     }
 
     public static var isAvailable: Bool {
@@ -112,23 +102,8 @@ public struct AppleIntelligenceRewriteService: TextRewriteService {
             11. If an edit would change the speaker's meaning, keep the original wording.
             """
 
-        if let languageCode = request.languageCode {
-            reminder += "\nThe speaker's primary language is \(languageCode)."
-        }
-
-        if let appName = request.appName {
-            reminder +=
-                "\nThe user is currently using the application: \"\(appName)\". Use this context to tailor your output style and technical terminology."
-        }
-
-        if !request.preferredSpellings.isEmpty {
-            reminder += """
-
-                Personal dictionary entries are canonical recovery targets: \(request.preferredSpellings.joined(separator: ", ")).
-                If the transcript contains a garbled, split, homophone, near-sound, differently capitalized, or partially translated version that clearly refers to a dictionary entry, replace it with the exact dictionary entry.
-                Preserve dictionary entries exactly as written, including capitalization, spacing, and punctuation. Do not add a dictionary entry when there is no nearby spoken cue for it.
-                """
-        }
+        reminder += CloudRewritePromptBuilder.context(for: request)
+        reminder += CloudRewritePromptBuilder.dictionaryInstructions(request.preferredSpellings)
 
         let examples = loadExamples(for: request.languageCode) ?? ""
 
@@ -171,43 +146,6 @@ public struct AppleIntelligenceRewriteService: TextRewriteService {
     nonisolated static func prompt(for request: TextRewriteRequest) -> String {
         let prefix = promptPrefix()
         return prefix + request.text.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-}
-
-@available(macOS 26.0, *)
-private actor AppleIntelligenceRewriteSessionStore {
-    private var activeSession: LanguageModelSession?
-
-    func prewarm(instructions: String) {
-        let session = Self.makeSession(instructions: instructions)
-        self.activeSession = session
-    }
-
-    func respond(instructions: String, prompt: String) async throws -> String {
-        try await respondDiagnostic(instructions: instructions, prompt: prompt).text
-    }
-
-    func respondDiagnostic(instructions: String, prompt: String) async throws -> RewriteResult {
-        // Use the prewarmed session if available, otherwise fall back to a fresh one
-        let session: LanguageModelSession
-        if let active = activeSession {
-            session = active
-            activeSession = nil  // Consume the session
-        } else {
-            session = Self.makeSession(instructions: instructions)
-        }
-
-        let response = try await session.respond(
-            to: Prompt(prompt),
-            generating: RewriteResult.self
-        )
-        print("  [AI Reason]: \(response.content.reason)")
-        return response.content
-    }
-
-    private static func makeSession(instructions: String) -> LanguageModelSession {
-        let model = SystemLanguageModel(guardrails: .permissiveContentTransformations)
-        return LanguageModelSession(model: model, instructions: instructions)
     }
 }
 

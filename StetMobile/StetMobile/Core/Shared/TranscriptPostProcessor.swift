@@ -1,6 +1,5 @@
 import StetAI
 import StetCore
-import StetRewrite
 
 struct TranscriptPostProcessOutcome: Equatable, Sendable {
     let text: String

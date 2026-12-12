@@ -6,7 +6,11 @@ public enum CloudRewritePromptBuilder {
         audience: AppAudience,
         preferredSpellings: [String] = []
     ) -> String {
-        var prompt = baseSystemPrompt(audience: audience)
+        baseSystemPrompt(audience: audience) + dictionaryInstructions(preferredSpellings)
+    }
+
+    public nonisolated static func dictionaryInstructions(_ preferredSpellings: [String]) -> String {
+        var prompt = ""
 
         if !preferredSpellings.isEmpty {
             prompt += """
@@ -19,6 +23,22 @@ public enum CloudRewritePromptBuilder {
         }
 
         return prompt
+    }
+
+    public nonisolated static func context(for request: TextRewriteRequest) -> String {
+        let languageCode = PreparedCloudRewritePayload.trimmed(request.languageCode)
+        var systemPrompt = ""
+        if let languageCode {
+            systemPrompt +=
+                "\n\nLanguage lock: preserve the detected transcript language (\(languageCode)) exactly. Do not translate, paraphrase into another language, or normalize mixed-language text into a single language."
+        }
+
+        if let appName = request.appName {
+            systemPrompt +=
+                "\n\nThe user is currently using the application: \"\(appName)\". Use this context to recognize likely technical terminology. The formatting rules above still apply."
+        }
+
+        return systemPrompt
     }
 
     // Both audiences currently share one prompt; `audience` stays in the API so
@@ -171,15 +191,7 @@ public struct PreparedCloudRewritePayload: Sendable, Equatable {
         systemPrompt +=
             "\n\nStructured output: return exactly one JSON object matching this shape: {\"text\":\"the final cleaned transcript\"}. Include no other fields and do not wrap the JSON in Markdown or code fences."
 
-        if let languageCode {
-            systemPrompt +=
-                "\n\nLanguage lock: preserve the detected transcript language (\(languageCode)) exactly. Do not translate, paraphrase into another language, or normalize mixed-language text into a single language."
-        }
-
-        if let appName = request.appName {
-            systemPrompt +=
-                "\n\nThe user is currently using the application: \"\(appName)\". Use this context to recognize likely technical terminology. The formatting rules above still apply."
-        }
+        systemPrompt += CloudRewritePromptBuilder.context(for: request)
 
         self.audience = audience
         self.systemPrompt = systemPrompt
@@ -210,7 +222,7 @@ public struct PreparedCloudRewritePayload: Sendable, Equatable {
         promptPrefix + text
     }
 
-    private static func trimmed(_ text: String?) -> String? {
+    fileprivate static func trimmed(_ text: String?) -> String? {
         guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines),
             !text.isEmpty
         else {

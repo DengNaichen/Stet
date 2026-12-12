@@ -1,7 +1,7 @@
 import AppKit
 @preconcurrency import AVFoundation
 import Foundation
-import StetRewrite
+import StetAI
 
 @testable import Stet
 

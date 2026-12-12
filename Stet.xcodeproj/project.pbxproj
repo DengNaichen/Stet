@@ -19,7 +19,6 @@
 		C80A4F64301851B7005C2101 /* OpenAI in Frameworks */ = {isa = PBXBuildFile; productRef = C80A4F66301851B7005C2101 /* OpenAI */; };
 		E5E0E5E0E5E0E5E0E5E00005 /* StetCore in Frameworks */ = {isa = PBXBuildFile; productRef = E5E0E5E0E5E0E5E0E5E00002 /* StetCore */; };
 		E5E0E5E0E5E0E5E0E5E00006 /* StetAI in Frameworks */ = {isa = PBXBuildFile; productRef = E5E0E5E0E5E0E5E0E5E00003 /* StetAI */; };
-		E5E0E5E0E5E0E5E0E5E00007 /* StetRewrite in Frameworks */ = {isa = PBXBuildFile; productRef = E5E0E5E0E5E0E5E0E5E00004 /* StetRewrite */; };
 		E5E0E5E0E5E0E5E0E5E00009 /* StetASR in Frameworks */ = {isa = PBXBuildFile; productRef = E5E0E5E0E5E0E5E0E5E00008 /* StetASR */; };
 		F1A0B0010000000000000001 /* StetVisuals.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F1A0B0010000000000000003 /* StetVisuals.framework */; };
 		F1A0B001000000000000000E /* StetVisuals.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = F1A0B0010000000000000003 /* StetVisuals.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
@@ -128,7 +127,6 @@
 				6DC0CD032F9DD8BE00696D0F /* TelemetryDeck in Frameworks */,
 				E5E0E5E0E5E0E5E0E5E00005 /* StetCore in Frameworks */,
 				E5E0E5E0E5E0E5E0E5E00006 /* StetAI in Frameworks */,
-				E5E0E5E0E5E0E5E0E5E00007 /* StetRewrite in Frameworks */,
 				E5E0E5E0E5E0E5E0E5E00009 /* StetASR in Frameworks */,
 				A2C0DE010000000000000001 /* HeatmapKit in Frameworks */,
 				A21500000000000000000001 /* HuggingFace in Frameworks */,
@@ -227,7 +225,6 @@
 				6DC0CD022F9DD8BE00696D0F /* TelemetryDeck */,
 				E5E0E5E0E5E0E5E0E5E00002 /* StetCore */,
 				E5E0E5E0E5E0E5E0E5E00003 /* StetAI */,
-				E5E0E5E0E5E0E5E0E5E00004 /* StetRewrite */,
 				E5E0E5E0E5E0E5E0E5E00008 /* StetASR */,
 				A2C0DE010000000000000002 /* HeatmapKit */,
 				A21500000000000000000002 /* HuggingFace */,
@@ -1084,11 +1081,6 @@
 			isa = XCSwiftPackageProductDependency;
 			package = E5E0E5E0E5E0E5E0E5E00001 /* XCLocalSwiftPackageReference "Packages/StetEngine" */;
 			productName = StetAI;
-		};
-		E5E0E5E0E5E0E5E0E5E00004 /* StetRewrite */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = E5E0E5E0E5E0E5E0E5E00001 /* XCLocalSwiftPackageReference "Packages/StetEngine" */;
-			productName = StetRewrite;
 		};
 		E5E0E5E0E5E0E5E0E5E00008 /* StetASR */ = {
 			isa = XCSwiftPackageProductDependency;

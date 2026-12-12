@@ -12,10 +12,8 @@
 		A10000022FA4000000000002 /* onnxruntime.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = A10000042FA4000000000004 /* onnxruntime.xcframework */; };
 		B10000012FA5000000000001 /* StetCore in Frameworks */ = {isa = PBXBuildFile; productRef = B10000042FA5000000000004 /* StetCore */; };
 		B10000022FA5000000000002 /* StetAI in Frameworks */ = {isa = PBXBuildFile; productRef = B10000052FA5000000000005 /* StetAI */; };
-		B10000032FA5000000000003 /* StetRewrite in Frameworks */ = {isa = PBXBuildFile; productRef = B10000062FA5000000000006 /* StetRewrite */; };
 		B20000012FA5000000000001 /* StetCore in Frameworks */ = {isa = PBXBuildFile; productRef = B20000042FA5000000000004 /* StetCore */; };
 		B20000022FA5000000000002 /* StetAI in Frameworks */ = {isa = PBXBuildFile; productRef = B20000052FA5000000000005 /* StetAI */; };
-		B20000032FA5000000000003 /* StetRewrite in Frameworks */ = {isa = PBXBuildFile; productRef = B20000062FA5000000000006 /* StetRewrite */; };
 		C10000012FA6000000000001 /* ASREngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20000012FA6000000000001 /* ASREngine.swift */; };
 		C10000012FA60000000000AA /* AppleSpeechAssets.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20000012FA60000000000AA /* AppleSpeechAssets.swift */; };
 		C10000012FA6000000000005 /* SherpaOnnx.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20000012FA6000000000005 /* SherpaOnnx.swift */; };
@@ -151,7 +149,6 @@
 				A10000012FA4000000000001 /* sherpa-onnx.xcframework in Frameworks */,
 				B10000012FA5000000000001 /* StetCore in Frameworks */,
 				B10000022FA5000000000002 /* StetAI in Frameworks */,
-				B10000032FA5000000000003 /* StetRewrite in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -175,7 +172,6 @@
 			files = (
 				B20000012FA5000000000001 /* StetCore in Frameworks */,
 				B20000022FA5000000000002 /* StetAI in Frameworks */,
-				B20000032FA5000000000003 /* StetRewrite in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -266,7 +262,6 @@
 			packageProductDependencies = (
 				B10000042FA5000000000004 /* StetCore */,
 				B10000052FA5000000000005 /* StetAI */,
-				B10000062FA5000000000006 /* StetRewrite */,
 			);
 			productName = StetMobile;
 			productReference = 6DD04D4C2FA3B64B004D9143 /* StetMobile.app */;
@@ -338,7 +333,6 @@
 			packageProductDependencies = (
 				B20000042FA5000000000004 /* StetCore */,
 				B20000052FA5000000000005 /* StetAI */,
-				B20000062FA5000000000006 /* StetRewrite */,
 			);
 			productName = StetKeyboard;
 			productReference = 6DD04DFF2FA3D494004D9143 /* StetKeyboard.appex */;
@@ -933,10 +927,6 @@
 			isa = XCSwiftPackageProductDependency;
 			productName = StetAI;
 		};
-		B10000062FA5000000000006 /* StetRewrite */ = {
-			isa = XCSwiftPackageProductDependency;
-			productName = StetRewrite;
-		};
 		B20000042FA5000000000004 /* StetCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = StetCore;
@@ -944,10 +934,6 @@
 		B20000052FA5000000000005 /* StetAI */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = StetAI;
-		};
-		B20000062FA5000000000006 /* StetRewrite */ = {
-			isa = XCSwiftPackageProductDependency;
-			productName = StetRewrite;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

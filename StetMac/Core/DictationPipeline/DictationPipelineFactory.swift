@@ -1,7 +1,6 @@
 import Foundation
 import StetAI
 import StetCore
-import StetRewrite
 
 struct DictationPipeline: Sendable {
     let transcriptionService: any AudioFileTranscriptionService

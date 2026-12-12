@@ -1,6 +1,6 @@
 import Foundation
 import StetCore
-import StetRewrite
+import StetAI
 import Testing
 
 struct GlossaryLearningDecisionTests {

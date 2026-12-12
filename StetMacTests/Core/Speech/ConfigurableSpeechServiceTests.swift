@@ -2,7 +2,6 @@ import AVFoundation
 import Foundation
 import StetAI
 import StetCore
-import StetRewrite
 import Testing
 
 @testable import Stet

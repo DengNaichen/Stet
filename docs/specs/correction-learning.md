@@ -81,7 +81,7 @@
 ## 实现入口
 
 - [观察状态与本地粗筛](../../Packages/StetEngine/Sources/StetCore/CorrectionObservation.swift)：插入确认、前后书签隔离、回车清空宽限与结束单次结算。
-- [守门提示词与硬校验](../../Packages/StetEngine/Sources/StetRewrite/GlossaryLearningDecision.swift)：双重门禁提示词、JSON Schema 与本地子串/频次/长度护栏。
+- [守门提示词与硬校验](../../Packages/StetEngine/Sources/StetAI/GlossaryLearningDecision.swift)：双重门禁提示词、JSON Schema 与本地子串/频次/长度护栏。
 - [云端最小推理调用](../../Packages/StetEngine/Sources/StetAI/CloudGlossaryLearningService.swift)：复用当前改写服务商与密钥、最低思考档位、单次 10 秒超时。
 - [本机模型调用](../../StetMac/Core/Rewrite/AppleIntelligenceRewriteService.swift)：macOS 26+ Apple Intelligence 本地提取适配。
 - [macOS 辅助功能与注入接入](../../StetMac/Core/TextInput/MacCorrectionLearningService.swift)、[输出接入](../../StetMac/Core/TextInput/TextInjectionService.swift)。
