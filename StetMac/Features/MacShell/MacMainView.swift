@@ -80,8 +80,8 @@
             }
             .background {
                 MacSettingsWindowChrome(
-                    trafficLightLeading: MacUI.SettingsViewMetrics.trafficLightLeading,
-                    trafficLightTop: MacUI.SettingsViewMetrics.trafficLightTop,
+                    trafficLightLeading: MacUI.LinearMetrics.trafficLightLeading,
+                    trafficLightTop: MacUI.LinearMetrics.trafficLightTop,
                     scrollerRevision: navigationState.showingSettings
                         ? "settings-\(navigationState.settingsNavState.activeTab.id)"
                         : navigationState.selectedTab.id

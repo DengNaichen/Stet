@@ -27,9 +27,7 @@
                                 set: { viewModel.setEnabled($0) }
                             )
                         )
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .tint(MacUI.LinearBrand.accent)
+                        .linearToggle()
                         .disabled(viewModel.isChanging)
                     }
 
@@ -61,9 +59,7 @@
                                             set: { selected in viewModel.update(calendar.id, selected: selected) }
                                         )
                                     )
-                                    .labelsHidden()
-                                    .toggleStyle(.switch)
-                                    .tint(MacUI.LinearBrand.accent)
+                                    .linearToggle()
                                 }
                             }
                         }

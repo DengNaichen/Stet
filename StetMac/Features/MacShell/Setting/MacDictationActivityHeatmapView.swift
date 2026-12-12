@@ -24,7 +24,7 @@
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(MacUI.Surfaces.selection)
+                    .fill(MacUI.LinearSurfaces.selection)
             )
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
@@ -88,15 +88,15 @@
         private func legendFill(for level: Int) -> Color {
             switch level {
             case 1:
-                return MacUI.Brand.orange.opacity(0.28)
+                return MacUI.LinearBrand.orange.opacity(0.28)
             case 2:
-                return MacUI.Brand.orange.opacity(0.48)
+                return MacUI.LinearBrand.orange.opacity(0.48)
             case 3:
-                return MacUI.Brand.orange.opacity(0.72)
+                return MacUI.LinearBrand.orange.opacity(0.72)
             case 4:
-                return MacUI.Brand.orange
+                return MacUI.LinearBrand.orange
             default:
-                return MacUI.Surfaces.ink.opacity(0.08)
+                return MacUI.LinearSurfaces.ink.opacity(0.08)
             }
         }
 

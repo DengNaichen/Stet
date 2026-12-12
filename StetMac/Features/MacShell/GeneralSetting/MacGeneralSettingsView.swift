@@ -52,16 +52,12 @@
             ) {
                 LinearSettingRow("Launch at Login") {
                     Toggle("", isOn: $viewModel.managedSettings.launchAtLogin)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .tint(MacUI.LinearBrand.accent)
+                        .linearToggle()
                 }
 
                 LinearSettingRow("Show in Dock") {
                     Toggle("", isOn: $viewModel.managedSettings.showInDock)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .tint(MacUI.LinearBrand.accent)
+                        .linearToggle()
                 }
             }
         }
@@ -76,9 +72,7 @@
                             set: { viewModel.setAutomaticallyChecksForUpdates($0) }
                         )
                     )
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .tint(MacUI.LinearBrand.accent)
+                    .linearToggle()
                     .disabled(!viewModel.updateSettings.isConfigured)
                 }
 
@@ -109,9 +103,7 @@
                 ) {
                     LinearSettingRow("Always show onboarding while debugging") {
                         Toggle("", isOn: $viewModel.debugForceOnboarding)
-                            .labelsHidden()
-                            .toggleStyle(.switch)
-                            .tint(MacUI.LinearBrand.accent)
+                            .linearToggle()
                     }
 
                     LinearSettingRow("Restart Onboarding Now") {

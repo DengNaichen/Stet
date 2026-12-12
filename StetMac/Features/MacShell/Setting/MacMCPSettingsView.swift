@@ -80,9 +80,7 @@
                                 set: { viewModel.setEnabled($0) }
                             )
                         )
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .tint(MacUI.LinearBrand.accent)
+                        .linearToggle()
                         .disabled(viewModel.isTransitioning)
                     }
 

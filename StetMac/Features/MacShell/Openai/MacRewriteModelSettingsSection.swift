@@ -14,9 +14,7 @@
                         "Optional cleanup for filler words, punctuation, and spelling after on-device transcription."
                 ) {
                     Toggle("", isOn: $viewModel.isRewriteEnabled)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .tint(MacUI.LinearBrand.accent)
+                        .linearToggle()
                 }
 
                 if viewModel.isRewriteEnabled {

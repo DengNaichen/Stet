@@ -78,53 +78,15 @@
                     onReveal: { viewModel.openParakeetFolder() }
                 )
 
-                AppleSpeechModelRow(
-                    state: viewModel.appleSpeechAssetState,
-                    onDownload: { viewModel.downloadAppleSpeechModel() }
+                let apple = viewModel.appleSpeechAssetState
+                TranscriptionModelRow(
+                    name: "Apple Speech (Experimental)",
+                    isDownloaded: apple.isInstalled,
+                    isDownloading: apple.isDownloading,
+                    errorMessage: apple.errorMessage,
+                    onDownload: viewModel.downloadAppleSpeechModel,
+                    appleSpeech: apple
                 )
-            }
-        }
-
-        private struct AppleSpeechModelRow: View {
-            let state: AppleSpeechAssetStatus
-            let onDownload: () -> Void
-
-            var body: some View {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Apple Speech (Experimental)")
-                                .font(MacUI.LinearTypography.rowTitle)
-                                .foregroundStyle(MacUI.Foreground.primary)
-                            Text("On-device SpeechAnalyzer / SpeechTranscriber · \(state.statusText)")
-                                .font(MacUI.LinearTypography.rowSubtitle)
-                                .foregroundStyle(MacUI.Foreground.secondary)
-                        }
-
-                        Spacer()
-
-                        if state.isDownloading {
-                            ProgressView()
-                                .controlSize(.small)
-                        }
-
-                        let appleSpeechButtonTitle: LocalizedStringKey =
-                            state.isInstalled ? "Installed" : state.errorMessage == nil ? "Download" : "Retry"
-                        Button(appleSpeechButtonTitle) {
-                            onDownload()
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(!state.canDownload)
-                    }
-
-                    if let message = state.errorMessage {
-                        Text(message)
-                            .font(MacUI.LinearTypography.rowSubtitle)
-                            .foregroundStyle(MacUI.Foreground.error)
-                    }
-                }
-                .padding(.horizontal, MacUI.LinearMetrics.rowHorizontalPadding)
-                .padding(.vertical, 10)
             }
         }
 
@@ -134,7 +96,8 @@
             let isDownloading: Bool
             let errorMessage: String?
             let onDownload: () -> Void
-            let onReveal: () -> Void
+            var onReveal: (() -> Void)?
+            var appleSpeech: AppleSpeechAssetStatus?
             var progress: FunASRNanoInstallationProgress?
             var isCancelling = false
             var onCancel: (() -> Void)?
@@ -147,7 +110,9 @@
                                 .font(MacUI.LinearTypography.rowTitle)
                                 .foregroundStyle(MacUI.Foreground.primary)
                             Group {
-                                if isCancelling {
+                                if let appleSpeech {
+                                    Text("On-device SpeechAnalyzer / SpeechTranscriber · \(appleSpeech.statusText)")
+                                } else if isCancelling {
                                     Text("Canceling preparation…")
                                 } else if let progress {
                                     Text(progress.title)
@@ -169,15 +134,23 @@
                         }
 
                         HStack(spacing: 8) {
-                            Button(action: onReveal) {
-                                Image(systemName: "folder")
-                                    .font(.system(size: 11, weight: .medium))
-                            }
-                            .buttonStyle(.bordered)
-                            .help("Reveal in Finder")
-                            .accessibilityLabel("Reveal in Finder")
+                            if let onReveal {
+                                Button(action: onReveal) {
+                                    Image(systemName: "folder")
+                                        .font(.system(size: 11, weight: .medium))
+                                }
+                                .buttonStyle(.bordered)
+                                .help("Reveal in Finder")
+                                .accessibilityLabel("Reveal in Finder")
 
-                            if isDownloading, let onCancel {
+                            }
+
+                            if let appleSpeech {
+                                let title: LocalizedStringKey =
+                                    isDownloaded ? "Installed" : errorMessage == nil ? "Download" : "Retry"
+                                Button(title, action: onDownload).buttonStyle(.bordered).disabled(
+                                    !appleSpeech.canDownload)
+                            } else if isDownloading, let onCancel {
                                 Button("Cancel", action: onCancel)
                                     .buttonStyle(.bordered)
                                     .disabled(isCancelling)

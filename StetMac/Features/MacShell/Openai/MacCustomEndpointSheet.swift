@@ -33,21 +33,21 @@
             MacSettingsEditor(
                 title: "Custom Connection", subtitle: "Connect your server, then choose a model for Stet to use."
             ) {
-                VStack(alignment: .leading, spacing: MacUI.SettingsViewMetrics.labelSpacing) {
-                    Text("Base URL").font(MacUI.Typography.fieldLabel)
+                VStack(alignment: .leading, spacing: MacUI.LinearMetrics.labelSpacing) {
+                    Text("Base URL").font(MacUI.LinearTypography.fieldLabel)
                     TextField("https://api.example.com/v1", text: baseURLBinding, axis: .horizontal)
                         .lineLimit(1)
                         .labelsHidden()
                     Text("Include the API version path if your provider requires one.")
-                        .font(MacUI.Typography.caption).foregroundStyle(MacUI.Foreground.secondary)
+                        .font(MacUI.LinearTypography.caption).foregroundStyle(MacUI.Foreground.secondary)
                 }
-                VStack(alignment: .leading, spacing: MacUI.SettingsViewMetrics.labelSpacing) {
-                    Text("API key (optional)").font(MacUI.Typography.fieldLabel)
+                VStack(alignment: .leading, spacing: MacUI.LinearMetrics.labelSpacing) {
+                    Text("API key (optional)").font(MacUI.LinearTypography.fieldLabel)
                     SecureField("Leave empty for a server without authentication", text: $editor.apiKeyInput)
                         .labelsHidden()
                 }
-                VStack(alignment: .leading, spacing: MacUI.SettingsViewMetrics.labelSpacing) {
-                    Text("Model").font(MacUI.Typography.fieldLabel)
+                VStack(alignment: .leading, spacing: MacUI.LinearMetrics.labelSpacing) {
+                    Text("Model").font(MacUI.LinearTypography.fieldLabel)
                     Picker("Model", selection: $editor.customEndpoint.modelID) {
                         if models.isEmpty {
                             Text("Verify connection to load models").tag("")
@@ -70,9 +70,9 @@
                         models.isEmpty
                             ? "Connected, but this server returned no models." : "Connected. Save to use this model."
                     )
-                    .font(MacUI.Typography.status).foregroundStyle(MacUI.Foreground.secondary)
+                    .font(MacUI.LinearTypography.status).foregroundStyle(MacUI.Foreground.secondary)
                 case .failed(let message):
-                    Text(message).font(MacUI.Typography.status).foregroundStyle(MacUI.Foreground.secondary)
+                    Text(message).font(MacUI.LinearTypography.status).foregroundStyle(MacUI.Foreground.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 case .idle, .validating:
                     EmptyView()

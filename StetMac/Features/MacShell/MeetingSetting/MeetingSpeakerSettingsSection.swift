@@ -18,9 +18,7 @@
                             set: { settings.requestEnabled($0) }
                         )
                     )
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .tint(MacUI.LinearBrand.accent)
+                    .linearToggle()
                     .disabled(settings.isWorking)
                 }
 

@@ -85,14 +85,7 @@
                 .padding(20)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(MacUI.LinearSurfaces.card)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(MacUI.LinearSurfaces.hairline, lineWidth: 1)
-            )
+            .linearCard(radius: 14)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
 

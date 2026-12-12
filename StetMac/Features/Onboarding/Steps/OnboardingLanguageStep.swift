@@ -116,14 +116,7 @@
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(MacUI.Foreground.secondary)
                         .frame(width: 28, height: 28)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(MacUI.LinearSurfaces.card)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(MacUI.LinearSurfaces.hairline, lineWidth: 1)
-                        )
+                        .linearCard(radius: 8)
                 }
                 .buttonStyle(.plain)
                 .disabled(secondaryOption == nil)
@@ -416,14 +409,7 @@
             }
             .padding(.horizontal, 13)
             .padding(.vertical, 11)
-            .background(
-                RoundedRectangle(cornerRadius: OnboardingMetrics.cardCornerRadius, style: .continuous)
-                    .fill(MacUI.LinearSurfaces.card)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: OnboardingMetrics.cardCornerRadius, style: .continuous)
-                    .strokeBorder(MacUI.LinearSurfaces.hairline, lineWidth: 1)
-            )
+            .linearCard(radius: OnboardingMetrics.cardCornerRadius)
         }
 
         private func selectLanguage(_ code: String) {

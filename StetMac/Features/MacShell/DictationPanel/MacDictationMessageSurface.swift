@@ -1,14 +1,16 @@
 #if os(macOS)
     import SwiftUI
     import StetVisuals
-    import AppKit
 
-    struct MacDictationErrorSurface: View {
+    struct MacDictationMessageSurface: View {
+        enum Kind { case clipboard, error }
+
+        let kind: Kind
         let text: String
-        let isInsufficientFunds: Bool
         let layout: MacDictationPanelLayout
         let onFinish: () -> Void
 
+        private var tint: Color { kind == .error ? .red : .white }
         @State private var contentVisible = false
 
         private var surfaceShape: RoundedRectangle {
@@ -24,28 +26,25 @@
                     .lineSpacing(2)
                     .padding(.horizontal, 24)
 
-                HStack(spacing: 12) {
-
-                    Button(action: onFinish) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .font(.system(size: 11, weight: .bold))
-                            Text("Dismiss")
-                                .font(.system(size: 11, weight: .heavy, design: .rounded))
-                        }
-                        .foregroundStyle(.red)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 6)
-                        .background {
-                            Capsule()
-                                .fill(Color.red.opacity(0.12))
-                                .overlay {
-                                    Capsule().stroke(Color.red.opacity(0.2), lineWidth: 0.5)
-                                }
-                        }
+                Button(action: onFinish) {
+                    HStack(spacing: 6) {
+                        Image(systemName: kind == .error ? "exclamationmark.triangle.fill" : "scissors")
+                            .font(.system(size: 11, weight: .bold))
+                        Text(kind == .error ? LocalizedStringKey("Dismiss") : "OK")
+                            .font(.system(size: 11, weight: .heavy, design: .rounded))
                     }
-                    .buttonStyle(.plain)
+                    .foregroundStyle(kind == .error ? Color.red : .primary)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 6)
+                    .background {
+                        Capsule()
+                            .fill(tint.opacity(0.12))
+                            .overlay {
+                                Capsule().stroke(tint.opacity(kind == .error ? 0.2 : 0.1), lineWidth: 0.5)
+                            }
+                    }
                 }
+                .buttonStyle(.plain)
             }
             .frame(width: layout.panelSize.width, height: layout.panelSize.height, alignment: .center)
             .stetGlassEffect(in: surfaceShape)

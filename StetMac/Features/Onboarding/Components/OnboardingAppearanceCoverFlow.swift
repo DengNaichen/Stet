@@ -8,7 +8,6 @@
             let badge: String
             let color: Color
             let imageName: String?
-            let swatches: [Color]?
         }
 
         private struct LayoutSpec {
@@ -49,50 +48,43 @@
                 theme: .watercolor,
                 badge: "07",
                 color: Color(red: 0.024, green: 0.631, blue: 0.969),
-                imageName: "watercolorBlue",
-                swatches: [Color(hex: "#D6F5FA"), Color(hex: "#FEFFFD"), Color(hex: "#06A1F7")]
+                imageName: "watercolorBlue"
             ),
             .init(
                 theme: .blossom,
                 badge: "01",
                 color: Color(red: 0.95, green: 0.78, blue: 0.84),
-                imageName: "flower",
-                swatches: [Color(hex: "#87b3e2"), Color(hex: "#b7cb5c"), Color(hex: "#e78e92")]
+                imageName: "flower"
             ),
             .init(
                 theme: .egg,
                 badge: "02",
                 color: Color(red: 0.20, green: 0.64, blue: 0.45),
-                imageName: "onboardingEgg",
-                swatches: [Color(hex: "#5e8da7"), Color(hex: "#dc9803"), Color(hex: "#cacabf")]
+                imageName: "onboardingEgg"
             ),
             .init(
                 theme: .harbor,
                 badge: "03",
                 color: Color(red: 0.93, green: 0.50, blue: 0.24),
-                imageName: "onboardingArch",
-                swatches: [Color(hex: "#014c69"), Color(hex: "#3a2520"), Color(hex: "#b05e5b")]
+                imageName: "onboardingArch"
             ),
             .init(
                 theme: .cat,
                 badge: "04",
                 color: Color(red: 0.70, green: 0.38, blue: 0.90),
-                imageName: "onboardingFloat",
-                swatches: [Color(hex: "#a22e2e"), Color(hex: "#191718"), Color(hex: "#eeeced")]
+                imageName: "onboardingFloat"
             ),
             .init(
                 theme: .beacon,
                 badge: "05",
                 color: Color(red: 0.95, green: 0.73, blue: 0.20),
-                imageName: "onboardingPanel5",
-                swatches: [Color(hex: "#053447"), Color(hex: "#0451ad"), Color(hex: "#efa50f")]
+                imageName: "onboardingPanel5"
             ),
             .init(
                 theme: .autumn,
                 badge: "06",
                 color: Color(red: 0.29, green: 0.78, blue: 0.76),
-                imageName: "autumn",
-                swatches: [Color(hex: "#fdc24e"), Color(hex: "#fe4c45"), Color(hex: "#187789")]
+                imageName: "autumn"
             ),
         ]
 
@@ -159,15 +151,14 @@
 
         private func swatchSpecs(for focusedIndex: Int) -> [SwatchSpec] {
             let card = cards[normalizedIndex(focusedIndex)]
-            if let swatches = card.swatches, swatches.count == 3 {
-                return swatches.map { SwatchSpec(color: $0) }
+            var colors = OnboardingPalette.themeSwatches(for: card.theme)
+            // The cover cards show these accents in a different order than the picker.
+            switch card.theme {
+            case .cat: colors.swapAt(1, 2)
+            case .beacon: colors.reverse()
+            default: break
             }
-
-            return [
-                SwatchSpec(color: card.color.opacity(0.96)),
-                SwatchSpec(color: card.color.opacity(0.72)),
-                SwatchSpec(color: card.color.opacity(0.54)),
-            ]
+            return colors.map { SwatchSpec(color: $0) }
         }
 
         private func relativeOffset(for index: Int) -> Int {

@@ -57,12 +57,7 @@
             unit: LocalizedStringKey?,
             caption: LocalizedStringKey
         ) -> some View {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(caption)
-                    .font(MacUI.LinearTypography.statLabel)
-                    .foregroundStyle(MacUI.Foreground.secondary)
-                    .lineLimit(1)
-
+            LinearKPICell(label: Text(caption)) {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text(verbatim: value)
                         .font(MacUI.LinearTypography.statValue)
@@ -78,9 +73,6 @@
                     }
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 #endif

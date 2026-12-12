@@ -26,14 +26,13 @@
         func show(appModel: any MacDictationPanelCoordinating, mode: PresentationMode) {
             let screen = targetScreen()
             let layout = MacDictationPanelLayout.fixed
-            let panelSize = layout.panelSize
-            let panelFrame = frame(for: screen, panelSize: panelSize, bottomInset: layout.bottomInset)
+            let origin = screen.map { layout.origin(in: $0.visibleFrame) }
             let isNewAppModel = observedAppModel !== appModel
 
             observedAppModel = appModel
 
             if panel == nil {
-                panel = makePanel(panelSize: panelSize)
+                panel = makePanel(panelSize: layout.panelSize)
             }
 
             guard let panel else { return }
@@ -46,7 +45,14 @@
                 )
             }
 
-            positionPanel(panel, panelFrame: panelFrame, shouldCenter: screen == nil)
+            if panel.frame.size != layout.panelSize {
+                panel.setContentSize(layout.panelSize)
+            }
+            if let origin {
+                if panel.frame.origin != origin { panel.setFrameOrigin(origin) }
+            } else {
+                panel.center()
+            }
             panel.orderFrontRegardless()
 
             if mode == .manual {
@@ -91,46 +97,6 @@
             panel.standardWindowButton(.zoomButton)?.isHidden = true
 
             return panel
-        }
-
-        private func frame(
-            for screen: NSScreen?,
-            panelSize: CGSize,
-            bottomInset: CGFloat
-        ) -> NSRect {
-            guard let screen else {
-                return NSRect(origin: .zero, size: panelSize)
-            }
-
-            let visibleFrame = screen.visibleFrame
-            return NSRect(
-                x: visibleFrame.midX - (panelSize.width / 2),
-                y: visibleFrame.minY + bottomInset,
-                width: panelSize.width,
-                height: panelSize.height
-            )
-        }
-
-        private func positionPanel(
-            _ panel: NSPanel,
-            panelFrame: NSRect,
-            shouldCenter: Bool
-        ) {
-            if shouldCenter {
-                if panel.frame.size != panelFrame.size {
-                    panel.setContentSize(panelFrame.size)
-                }
-                panel.center()
-                return
-            }
-
-            if panel.frame.size != panelFrame.size {
-                panel.setContentSize(panelFrame.size)
-            }
-
-            if panel.frame.origin != panelFrame.origin {
-                panel.setFrameOrigin(panelFrame.origin)
-            }
         }
 
         private func targetScreen() -> NSScreen? {

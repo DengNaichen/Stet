@@ -5,10 +5,10 @@ struct MicrophoneTestView: View {
     @ObservedObject var viewModel: MicrophoneTestViewModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: MacUI.SettingsViewMetrics.cardContentSpacing) {
+        VStack(alignment: .leading, spacing: MacUI.LinearMetrics.cardContentSpacing) {
             HStack {
                 Label("Test your microphone", systemImage: "mic")
-                    .font(MacUI.Typography.emphasizedFieldLabel)
+                    .font(MacUI.LinearTypography.emphasizedFieldLabel)
                 Spacer()
                 Group {
                     if viewModel.isRecording {
@@ -19,13 +19,13 @@ struct MicrophoneTestView: View {
                         Text("Ready")
                     }
                 }
-                .font(MacUI.Typography.caption).foregroundStyle(MacUI.Foreground.secondary)
+                .font(MacUI.LinearTypography.caption).foregroundStyle(MacUI.Foreground.secondary)
             }
             // Audio level indicator
             MicrophoneAudioLevelMeter(level: viewModel.audioLevel)
 
             // Recording controls
-            HStack(spacing: MacUI.SettingsViewMetrics.rowContentSpacing) {
+            HStack(spacing: MacUI.LinearMetrics.rowContentSpacing) {
                 Button {
                     Task {
                         if viewModel.isRecording {
@@ -70,22 +70,22 @@ struct MicrophoneTestView: View {
                     Image(systemName: "checkmark.circle.fill")
                         .foregroundStyle(MacUI.Foreground.secondary)
                     Text("Play back your test to check the sound.")
-                        .font(MacUI.Typography.caption)
+                        .font(MacUI.LinearTypography.caption)
                         .foregroundStyle(MacUI.Foreground.secondary)
                 }
             } else if viewModel.isRecording {
                 HStack {
                     ProgressView()
-                        .scaleEffect(MacUI.SettingsViewMetrics.compactProgressScale)
+                        .scaleEffect(MacUI.LinearMetrics.compactProgressScale)
                     Text("Recording...")
-                        .font(MacUI.Typography.caption)
+                        .font(MacUI.LinearTypography.caption)
                         .foregroundStyle(MacUI.Foreground.secondary)
                 }
             } else {
                 Text("Record a short phrase, then play it back to check your input.")
-                    .font(MacUI.Typography.caption).foregroundStyle(MacUI.Foreground.secondary)
+                    .font(MacUI.LinearTypography.caption).foregroundStyle(MacUI.Foreground.secondary)
             }
         }
-        .padding(.vertical, MacUI.SettingsViewMetrics.microphoneTestVerticalPadding)
+        .padding(.vertical, MacUI.LinearMetrics.microphoneTestVerticalPadding)
     }
 }

@@ -9,14 +9,14 @@ struct MicrophoneAudioLevelMeter: View {
     var body: some View {
         GeometryReader { geometry in
             Capsule()
-                .fill(MacUI.Surfaces.selection)
+                .fill(MacUI.LinearSurfaces.selection)
                 .overlay(alignment: .leading) {
                     Capsule()
-                        .fill(MacUI.Surfaces.ink.opacity(MacUI.SettingsViewMetrics.audioMeterFillOpacity))
+                        .fill(MacUI.LinearSurfaces.ink.opacity(MacUI.LinearMetrics.audioMeterFillOpacity))
                         .frame(width: geometry.size.width * normalizedLevel)
                 }
         }
-        .frame(height: MacUI.SettingsViewMetrics.audioMeterHeight)
+        .frame(height: MacUI.LinearMetrics.audioMeterHeight)
         .animation(MacUI.Motion.audioMeter, value: normalizedLevel)
         .accessibilityLabel("Microphone input level")
         .accessibilityValue("\(Int(normalizedLevel * 100)) percent")
