@@ -311,24 +311,20 @@
             #expect(showPanelCount == 0)
         }
 
-        @Test func resetWorkflowIfNeededNoopWhenSourceIsActive() {
+        @Test func startCaptureKeepsHotkeySource() {
             let defaults = TestSupport.makeUserDefaults()
             defaults.set(true, forKey: MacPreferences.pauseMediaDuringDictation)
             let subject = makeController(defaults: defaults)
 
             subject.controller.startDictationCapture(source: .hotkey) {}
 
-            subject.controller.resetWorkflowIfNeeded()
-
             #expect(subject.controller.activeRecordingSource == .hotkey)
         }
 
-        @Test func resetWorkflowIfNeededResetsWhenNoSource() {
+        @Test func stopCaptureClearsHotkeySource() {
             let subject = makeController()
             subject.controller.startDictationCapture(source: .hotkey) {}
             subject.controller.stopActiveCapture()
-
-            subject.controller.resetWorkflowIfNeeded()
 
             #expect(subject.controller.activeRecordingSource == nil)
         }

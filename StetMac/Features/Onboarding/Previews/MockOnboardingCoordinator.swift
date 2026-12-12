@@ -16,10 +16,6 @@
             didSet { notifyChange() }
         }
 
-        var mockMode: MacOnboardingMode? {
-            didSet { notifyChange() }
-        }
-
         var autoPasteStatusText: String {
             didSet { notifyChange() }
         }
@@ -40,22 +36,6 @@
             didSet { notifyChange() }
         }
 
-        var shortcutTestDetectedPress: Bool {
-            didSet { notifyChange() }
-        }
-
-        var shortcutTestCompletedRoundTrip: Bool {
-            didSet { notifyChange() }
-        }
-
-        var shortcutTestPreviewText: String? {
-            didSet { notifyChange() }
-        }
-
-        var canContinueShortcutOnboarding: Bool {
-            didSet { notifyChange() }
-        }
-
         var firstSuccessPreviewText: String? {
             didSet { notifyChange() }
         }
@@ -72,35 +52,24 @@
             didSet { notifyChange() }
         }
 
-        var canFinishAppearanceOnboarding: Bool {
-            didSet { notifyChange() }
-        }
-
         var shortcutSummaryText: String = "Shortcut configured" {
             didSet { notifyChange() }
         }
 
         var onboardingStep: MacOnboardingStep { mockStep }
-        var onboardingMode: MacOnboardingMode? { mockMode }
 
-        init(step: MacOnboardingStep = .language, mode: MacOnboardingMode? = nil) {
+        init(step: MacOnboardingStep = .language) {
             self.mockStep = step
-            self.mockMode = mode
             self.autoPasteStatusText = "Granted"
             self.microphoneAccessStatusText = "Granted"
             self.microphoneAccessNeedsAttention = false
             self.microphonePermissionActionTitle = "Grant"
             self.autoPasteAccessNeedsAttention = false
             self.autoPasteAccessNeedsAttention = false
-            self.shortcutTestDetectedPress = true
-            self.shortcutTestCompletedRoundTrip = true
-            self.shortcutTestPreviewText = "Preview transcription looks good."
-            self.canContinueShortcutOnboarding = true
             self.firstSuccessPreviewText = "Tomorrow at 3 PM, help me book it."
             self.firstSuccessFailureMessage = nil
             self.canContinueFirstSuccessOnboarding = true
             self.canSkipFirstSuccessOnboarding = true
-            self.canFinishAppearanceOnboarding = false
             configurePreviewState(for: step)
         }
 
@@ -114,18 +83,11 @@
 
         func openAccessibilitySettings() {}
 
-        func chooseOnboardingMode(_ mode: MacOnboardingMode) {
-            mockMode = mode
-            mockStep = .permissions
-        }
-
         func selectOnboardingAppearanceTheme(_ theme: MacDictationVisualTheme) {
-            canFinishAppearanceOnboarding = false
             _ = theme
         }
 
         func applyOnboardingAppearanceTheme() {
-            canFinishAppearanceOnboarding = true
         }
 
         func advanceOnboarding() {

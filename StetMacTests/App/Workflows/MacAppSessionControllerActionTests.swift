@@ -208,9 +208,7 @@
                 workflowController: workflow,
                 shellPresentationController: shell,
                 permissionGateController: permissionGate,
-                onboardingWindowController: MacOnboardingWindowController(),
                 permissionManager: permissionManager,
-                pipelineFactory: .live(),
                 appBranchMonitor: appBranchMonitor,
                 defaults: defaults,
                 hotkeyRegistrar: hotkeyRegistrar
@@ -645,9 +643,7 @@
                 workflowController: workflow,
                 shellPresentationController: shell,
                 permissionGateController: permissionGate,
-                onboardingWindowController: MacOnboardingWindowController(),
                 permissionManager: permissionManager,
-                pipelineFactory: .live(),
                 appBranchMonitor: appBranchMonitor,
                 defaults: defaults,
                 hotkeyRegistrar: hotkeyRegistrar
@@ -709,9 +705,7 @@
                 workflowController: workflow,
                 shellPresentationController: shell,
                 permissionGateController: permissionGate,
-                onboardingWindowController: MacOnboardingWindowController(),
                 permissionManager: permissionManager,
-                pipelineFactory: .live(),
                 appBranchMonitor: appBranchMonitor,
                 defaults: defaults,
                 hotkeyRegistrar: hotkeyRegistrar
@@ -773,9 +767,7 @@
                 workflowController: workflow,
                 shellPresentationController: shell,
                 permissionGateController: permissionGate,
-                onboardingWindowController: MacOnboardingWindowController(),
                 permissionManager: permissionManager,
-                pipelineFactory: .live(),
                 appBranchMonitor: appBranchMonitor,
                 defaults: defaults,
                 hotkeyRegistrar: hotkeyRegistrar
@@ -837,9 +829,7 @@
                 workflowController: workflow,
                 shellPresentationController: shell,
                 permissionGateController: permissionGate,
-                onboardingWindowController: MacOnboardingWindowController(),
                 permissionManager: permissionManager,
-                pipelineFactory: .live(),
                 appBranchMonitor: appBranchMonitor,
                 defaults: defaults,
                 hotkeyRegistrar: hotkeyRegistrar

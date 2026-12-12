@@ -1,33 +1,7 @@
 #if os(macOS)
     import Foundation
-    import StetVisuals
 
     extension MacAppSessionController {
-        func chooseOnboardingMode(_ mode: MacOnboardingMode) {
-            guard requiresOnboarding else {
-                onboardingModeState = mode
-                onboardingStepState = .done
-                notifyChange()
-                return
-            }
-
-            onboardingModeState = mode
-            onboardingStepState = .permissions
-            notifyChange()
-        }
-
-        func selectOnboardingAppearanceTheme(_ theme: MacDictationVisualTheme) {
-            onboardingAppearanceThemeState = theme
-            hasAppliedOnboardingAppearanceTheme = false
-            notifyChange()
-        }
-
-        func applyOnboardingAppearanceTheme() {
-            defaults.set(onboardingAppearanceThemeState.rawValue, forKey: MacPreferences.shaderTheme)
-            hasAppliedOnboardingAppearanceTheme = true
-            notifyChange()
-        }
-
         func advanceOnboarding() {
             guard requiresOnboarding else {
                 onboardingStepState = .done
@@ -79,21 +53,9 @@
             notifyChange()
         }
 
-        func completeLanguageOnboarding() {
-            guard requiresOnboarding else {
-                onboardingStepState = .done
-                notifyChange()
-                return
-            }
-
-            onboardingStepState = .permissions
-            notifyChange()
-        }
-
         func finishOnboarding() {
             defaults.set(true, forKey: MacPreferences.onboardingCompleted)
             onboardingStepState = .done
-            onboardingModeState = nil
             permissionGateController.hide()
             notifyChange()
         }
@@ -113,41 +75,32 @@
 
         func resetOnboardingForDebug() {
             defaults.set(false, forKey: MacPreferences.onboardingCompleted)
-            onboardingModeState = nil
             resetOnboardingProgressIfNeeded(forceRestart: true)
             notifyChange()
         }
     }
 
     extension MacAppSessionController {
-        func updateOnboardingProgress(previousState: DictationState, state: DictationState) {
+        func updateOnboardingProgress(state: DictationState) {
             if onboardingStepState == .firstSuccess {
-                if case .result(let text) = state {
+                switch state {
+                case .result(let text), .clipboardPending(let text):
                     let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    firstSuccessPreviewTextState = trimmedText.isEmpty ? nil : trimmedText
-                    firstSuccessFailureMessageState = nil
-                } else if case .clipboardPending(let text) = state {
-                    let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    firstSuccessPreviewTextState = trimmedText.isEmpty ? nil : trimmedText
-                    firstSuccessFailureMessageState = nil
-                } else if case .error(let failure) = state {
+                    firstSuccessPreviewText = trimmedText.isEmpty ? nil : trimmedText
+                    firstSuccessFailureMessage = nil
+                case .error(let failure):
                     firstSuccessFailureCount += 1
-                    firstSuccessFailureMessageState = inferredFirstSuccessFailureMessage(for: failure)
+                    firstSuccessFailureMessage = inferredFirstSuccessFailureMessage(for: failure)
+                default: break
                 }
             }
 
             notifyChange()
         }
 
-        func resetShortcutOnboardingState() {
-            shortcutTestDetectedPressState = false
-            shortcutTestCompletedRoundTripState = false
-            shortcutTestPreviewTextState = nil
-        }
-
         func prepareFirstSuccessStep() {
-            firstSuccessPreviewTextState = nil
-            firstSuccessFailureMessageState = nil
+            firstSuccessPreviewText = nil
+            firstSuccessFailureMessage = nil
             firstSuccessFailureCount = 0
 
             switch dictationState {
@@ -186,9 +139,6 @@
         func resetOnboardingProgressIfNeeded(forceRestart: Bool = false) {
             guard requiresOnboarding else {
                 onboardingStepState = .done
-                if !isDebugForceOnboardingEnabled {
-                    onboardingModeState = nil
-                }
                 return
             }
 

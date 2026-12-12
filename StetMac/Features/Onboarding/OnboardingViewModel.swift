@@ -100,26 +100,6 @@
             coordinator.onboardingStep
         }
 
-        var onboardingMode: MacOnboardingMode? {
-            coordinator.onboardingMode
-        }
-
-        var shortcutTestDetectedPress: Bool {
-            coordinator.shortcutTestDetectedPress
-        }
-
-        var shortcutTestCompletedRoundTrip: Bool {
-            coordinator.shortcutTestCompletedRoundTrip
-        }
-
-        var shortcutTestPreviewText: String? {
-            coordinator.shortcutTestPreviewText
-        }
-
-        var canContinueShortcutOnboarding: Bool {
-            coordinator.canContinueShortcutOnboarding
-        }
-
         var firstSuccessPreviewText: String? {
             coordinator.firstSuccessPreviewText
         }
@@ -134,10 +114,6 @@
 
         var canSkipFirstSuccessOnboarding: Bool {
             coordinator.canSkipFirstSuccessOnboarding
-        }
-
-        var canFinishAppearanceOnboarding: Bool {
-            coordinator.canFinishAppearanceOnboarding
         }
 
         var engineDownloadPrimaryButtonTitle: String {
@@ -187,11 +163,6 @@
 
         func openAccessibilitySettings() {
             coordinator.openAccessibilitySettings()
-        }
-
-        func chooseOnboardingMode(_ mode: MacOnboardingMode) {
-            clearFlowMessages()
-            coordinator.chooseOnboardingMode(mode)
         }
 
         private func updateEngineRouting() {

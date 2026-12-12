@@ -5,10 +5,6 @@
 
     @MainActor
     final class MacShellPresentationController: MacShellPresenting {
-        private enum PanelPresentationMode {
-            case manual
-            case transient
-        }
 
         private let panelController: MacPanelController
         var onVisibilityChange: (() -> Void)?
@@ -21,9 +17,8 @@
         }
 
         private var panelHideTask: Task<Void, Never>?
-        private var panelPresentationMode: PanelPresentationMode = .manual
+        private var panelPresentationMode: MacPanelController.PresentationMode = .manual
         private var isSettingsVisible = false
-        private var shouldRestoreAccessoryModeAfterSettings = false
 
         init() {
             self.panelController = MacPanelController()
@@ -78,33 +73,20 @@
         }
 
         func applyDockVisibility(showInDock: Bool) {
-            if showInDock {
-                shouldRestoreAccessoryModeAfterSettings = false
-                MacAppBehaviorController.applyDockVisibility(showInDock: true)
-                return
-            }
-
-            if isSettingsVisible {
-                shouldRestoreAccessoryModeAfterSettings = true
-                MacAppBehaviorController.applyDockVisibility(showInDock: true)
-                return
-            }
-
-            shouldRestoreAccessoryModeAfterSettings = false
-            MacAppBehaviorController.applyDockVisibility(showInDock: false)
+            MacAppBehaviorController.applyDockVisibility(showInDock: showInDock || isSettingsVisible)
         }
 
         func openSettings(
             currentShowInDockPreference: Bool,
             using action: () -> Void
         ) {
-            prepareForSettingsPresentation(currentShowInDockPreference: currentShowInDockPreference)
+            prepareForSettingsPresentation()
             action()
         }
 
         func settingsDidAppear(currentShowInDockPreference: Bool) {
             isSettingsVisible = true
-            prepareForSettingsPresentation(currentShowInDockPreference: currentShowInDockPreference)
+            prepareForSettingsPresentation()
         }
 
         func settingsDidDisappear(currentShowInDockPreference: Bool) {
@@ -114,22 +96,18 @@
 
         private func showPanel(
             appModel: any MacDictationPanelCoordinating,
-            mode: PanelPresentationMode
+            mode: MacPanelController.PresentationMode
         ) {
             cancelScheduledPanelHide()
             panelPresentationMode = mode
             panelController.show(
                 appModel: appModel,
-                mode: mode == .manual ? .manual : .transient
+                mode: mode
             )
             isPanelVisible = true
         }
 
-        private func prepareForSettingsPresentation(currentShowInDockPreference: Bool) {
-            if !currentShowInDockPreference {
-                shouldRestoreAccessoryModeAfterSettings = true
-            }
-
+        private func prepareForSettingsPresentation() {
             MacAppBehaviorController.applyDockVisibility(showInDock: true)
             NSApp.activate(ignoringOtherApps: true)
         }

@@ -229,10 +229,9 @@
         @MainActor
         private func makeOnboardingPreview(
             step: MacOnboardingStep,
-            showWelcome: Bool = false,
-            mode: MacOnboardingMode? = nil
+            showWelcome: Bool = false
         ) -> OnboardingView {
-            let coordinator = MockOnboardingCoordinator(step: step, mode: mode)
+            let coordinator = MockOnboardingCoordinator(step: step)
             let viewModel = OnboardingViewModel(
                 coordinator: coordinator,
                 credentialValidationService: PreviewOnboardingAPIKeyValidationService()

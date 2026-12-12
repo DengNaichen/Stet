@@ -9,15 +9,11 @@
 
         private enum DefaultPreference {
             case bool(String, Bool)
-            case integer(String, Int)
             case string(String, String)
 
             func applyIfMissing(to defaults: UserDefaults) {
                 switch self {
                 case .bool(let key, let value):
-                    guard defaults.object(forKey: key) == nil else { return }
-                    defaults.set(value, forKey: key)
-                case .integer(let key, let value):
                     guard defaults.object(forKey: key) == nil else { return }
                     defaults.set(value, forKey: key)
                 case .string(let key, let value):
@@ -42,20 +38,17 @@
 
         private let defaults: UserDefaults
         private let settingsStore: DictationSettingsStore
-        private let launchAtLoginStatusProvider: () -> Bool
         private let setLaunchAtLogin: @MainActor (Bool) throws -> Void
 
         init(
             defaults: UserDefaults = .standard,
             settingsStore: DictationSettingsStore,
-            launchAtLoginStatusProvider: @escaping () -> Bool = { MacAppBehaviorController.launchAtLoginIsEnabled() },
             setLaunchAtLogin: @escaping @MainActor (Bool) throws -> Void = {
                 try MacAppBehaviorController.setLaunchAtLogin($0)
             }
         ) {
             self.defaults = defaults
             self.settingsStore = settingsStore
-            self.launchAtLoginStatusProvider = launchAtLoginStatusProvider
             self.setLaunchAtLogin = setLaunchAtLogin
         }
 

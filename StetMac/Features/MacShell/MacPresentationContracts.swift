@@ -45,20 +45,13 @@
         var microphonePermissionActionTitle: String { get }
         var autoPasteAccessNeedsAttention: Bool { get }
         var onboardingStep: MacOnboardingStep { get }
-        var onboardingMode: MacOnboardingMode? { get }
-        var shortcutTestDetectedPress: Bool { get }
-        var shortcutTestCompletedRoundTrip: Bool { get }
-        var shortcutTestPreviewText: String? { get }
-        var canContinueShortcutOnboarding: Bool { get }
         var firstSuccessPreviewText: String? { get }
         var firstSuccessFailureMessage: String? { get }
         var canContinueFirstSuccessOnboarding: Bool { get }
         var canSkipFirstSuccessOnboarding: Bool { get }
-        var canFinishAppearanceOnboarding: Bool { get }
         func requestAutoPasteAccess()
         func resolveMicrophoneAccess()
         func openAccessibilitySettings()
-        func chooseOnboardingMode(_ mode: MacOnboardingMode)
         func selectOnboardingAppearanceTheme(_ theme: MacDictationVisualTheme)
         func applyOnboardingAppearanceTheme()
         func advanceOnboarding()
@@ -68,18 +61,11 @@
 
     extension MacPermissionsCoordinating {
         var onboardingStep: MacOnboardingStep { .done }
-        var onboardingMode: MacOnboardingMode? { nil }
-        var shortcutTestDetectedPress: Bool { false }
-        var shortcutTestCompletedRoundTrip: Bool { false }
-        var shortcutTestPreviewText: String? { nil }
-        var canContinueShortcutOnboarding: Bool { false }
         var firstSuccessPreviewText: String? { nil }
         var firstSuccessFailureMessage: String? { nil }
         var canContinueFirstSuccessOnboarding: Bool { false }
         var canSkipFirstSuccessOnboarding: Bool { false }
-        var canFinishAppearanceOnboarding: Bool { false }
 
-        func chooseOnboardingMode(_ mode: MacOnboardingMode) {}
         func selectOnboardingAppearanceTheme(_ theme: MacDictationVisualTheme) {}
         func applyOnboardingAppearanceTheme() {}
         func advanceOnboarding() {}

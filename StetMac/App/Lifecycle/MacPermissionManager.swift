@@ -111,10 +111,6 @@
             }
         }
 
-        var speechRecognitionStatusText: String {
-            String(localized: "Not Required")
-        }
-
         func requestAutoPasteAccess() {
             textInjectionService.requestAccess()
         }

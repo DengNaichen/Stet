@@ -166,9 +166,7 @@
                 workflowController: workflowController,
                 shellPresentationController: shellPresenter,
                 permissionGateController: permissionGatePresenter,
-                onboardingWindowController: MacOnboardingWindowController(),
                 permissionManager: permissionManager,
-                pipelineFactory: .live(),
                 appBranchMonitor: appBranchMonitor,
                 defaults: defaults,
                 notificationCenter: NotificationCenter(),
@@ -272,14 +270,15 @@
                 textInjectionService: textInjectionService
             )
 
-            sut.selectOnboardingAppearanceTheme(.autumn)
-            sut.applyOnboardingAppearanceTheme()
+            let appearance = MacAppearanceSettingsViewModel(defaults: defaults)
+            appearance.updateShaderTheme(.autumn, persist: false)
+            appearance.applySelectedTheme()
 
             #expect(
                 defaults.string(forKey: MacPreferences.shaderTheme)
                     == MacDictationVisualTheme.autumn.rawValue
             )
-            #expect(sut.canFinishAppearanceOnboarding)
+            #expect(appearance.hasAppliedSelectedTheme)
 
             sut.finishOnboarding()
 
@@ -299,7 +298,8 @@
                 textInjectionService: textInjectionService
             )
 
-            sut.selectOnboardingAppearanceTheme(.autumn)
+            let appearance = MacAppearanceSettingsViewModel(defaults: defaults)
+            appearance.updateShaderTheme(.autumn, persist: false)
             sut.finishOnboarding()
 
             #expect(defaults.bool(forKey: MacPreferences.onboardingCompleted))

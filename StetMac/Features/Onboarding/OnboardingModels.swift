@@ -1,10 +1,6 @@
 #if os(macOS)
     import Foundation
 
-    enum MacOnboardingMode: String, Sendable {
-        case fluidAudio
-    }
-
     enum MacOnboardingStep: Int, CaseIterable, Sendable {
         case language = 1
         case permissions
