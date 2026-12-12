@@ -1,0 +1,50 @@
+description: Stet cloud rewrite v3 + per-utterance dynamic dictionary (4-model comparison)
+prompts:
+  - id: file://prompts/current.mjs
+    label: current+dynDict
+providers:
+  - id: file://provider.mjs
+    label: DeepSeek Flash (off)
+    config:
+      backend: deepseek
+      thinking: off
+  - id: file://provider.mjs
+    label: DeepSeek Flash (low)
+    config:
+      backend: deepseek
+      thinking: low
+  - id: file://provider.mjs
+    label: Gemini 3.8 Flash (low)
+    config:
+      backend: google
+      model: gemini-3.8-flash
+      thinking: low
+  - id: file://provider.mjs
+    label: Gemini 3.5 Flash-Lite (off)
+    config:
+      backend: google
+      model: gemini-3.5-flash-lite
+      thinking: off
+tests: file://datasets/cases.yaml
+defaultTest:
+  assert:
+    - type: javascript
+      value: file://assertions.mjs:checkValidJson
+      metric: Valid JSON
+    - type: javascript
+      value: file://assertions.mjs:checkNoCjkLatinSpace
+      metric: CJK spacing
+    - type: javascript
+      value: file://assertions.mjs:checkNoHalfwidthPunctInZh
+      metric: Chinese punctuation
+    - type: javascript
+      value: file://assertions.mjs:checkNoNoiseOrMeta
+      metric: Noise and metadata
+    - type: javascript
+      value: file://assertions.mjs:checkNoLeftoverCorrectionMarkers
+      metric: Correction markers
+    - type: javascript
+      value: file://assertions.mjs:checkNaturalnessAndFidelity
+      metric: Naturalness and fidelity
+evaluateOptions:
+  maxConcurrency: 6

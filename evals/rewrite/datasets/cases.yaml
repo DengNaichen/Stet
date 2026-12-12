@@ -1,0 +1,722 @@
+[
+  {
+    "description": "Replace the first agent reference",
+    "metadata": {"id": "imp-01", "category": "implicit_self_correction"},
+    "vars": {
+      "rawText": "我上面的这个subagent，我上面的这个agent，为什么他知道直接起subagent呢？",
+      "appName": "Herdr",
+      "languageCode": "zh",
+      "preferredSpellings": []
+    },
+    "assert": [
+      {"type": "not-contains", "value": "我上面的这个subagent，我上面的这个agent"},
+      {"type": "contains", "value": "agent"},
+      {"type": "contains", "value": "subagent"}
+    ]
+  },
+  {
+    "description": "Consolidate the prior conversation reference",
+    "metadata": {"id": "imp-02", "category": "implicit_self_correction"},
+    "vars": {
+      "rawText": "你看啊，这是我之前的那个agent，我跟agent的那个对话，我本地的历史里面应该有很多。",
+      "appName": "Herdr",
+      "languageCode": "zh",
+      "preferredSpellings": []
+    },
+    "assert": [
+      {"type": "not-contains", "value": "之前的那个agent，我跟agent"},
+      {"type": "contains", "value": "对话"},
+      {"type": "contains", "value": "历史"}
+    ]
+  },
+  {
+    "description": "Keep the corrected agent count",
+    "metadata": {"id": "imp-03", "category": "implicit_self_correction"},
+    "vars": {
+      "rawText": "这个东西是我之前跟一个，跟好几个coding agent聊出来的。",
+      "appName": "Herdr",
+      "languageCode": "zh",
+      "preferredSpellings": []
+    },
+    "assert": [
+      {"type": "not-contains", "value": "跟一个"},
+      {"type": "contains", "value": "好几个coding agent"}
+    ]
+  },
+  {
+    "description": "Keep DBA and operations as the intended roles",
+    "metadata": {"id": "imp-04", "category": "implicit_self_correction"},
+    "vars": {
+      "rawText": "那也就是说，其实一个资深的这种DB或者是一个DBA或者是一个运维，他要管的其实是这些东西吗？",
+      "appName": "Herdr",
+      "languageCode": "zh",
+      "preferredSpellings": []
+    },
+    "assert": [
+      {"type": "not-regex", "value": "资深的(?:这种)?DB\\b"},
+      {"type": "contains", "value": "DBA"},
+      {"type": "contains", "value": "运维"}
+    ]
+  },
+  {
+    "description": "Keep the specific button placement",
+    "metadata": {"id": "imp-05", "category": "implicit_self_correction"},
+    "vars": {
+      "rawText": "比如说Sidebar那里，为什么一定要在旁边加一个那个，就是左边加一个按钮？",
+      "appName": "Herdr",
+      "languageCode": "zh",
+      "preferredSpellings": []
+    },
+    "assert": [
+      {"type": "not-contains", "value": "在旁边加一个"},
+      {"type": "contains", "value": "左边加一个按钮"}
+    ]
+  },
+  {
+    "description": "Keep the narrowed branch scope",
+    "metadata": {"id": "imp-06", "category": "implicit_self_correction"},
+    "vars": {
+      "rawText": "那我觉得这个也单独提交一下，然后CI通过之后合并，然后把所有的分支都把这两个分支都清理了。",
+      "appName": "ChatGPT",
+      "languageCode": "zh",
+      "preferredSpellings": []
+    },
+    "assert": [
+      {"type": "not-contains", "value": "所有的分支"},
+      {"type": "contains", "value": "这两个分支"}
+    ]
+  },
+  {
+    "description": "Keep the corrected issue count",
+    "metadata": {"id": "imp-07", "category": "implicit_self_correction"},
+    "vars": {
+      "rawText": "我觉得这三个、这四个issue，除了第二个以外，剩下的应该都可以很快修复。",
+      "appName": "Herdr",
+      "languageCode": "zh",
+      "preferredSpellings": []
+    },
+    "assert": [
+      {"type": "not-contains", "value": "这三个"},
+      {"type": "contains", "value": "这四个issue"}
+    ]
+  },
+  {
+    "description": "Keep the corrected application measure word",
+    "metadata": {"id": "imp-08", "category": "implicit_self_correction"},
+    "vars": {
+      "rawText": "我如果想要部署一台应用，部署一个应用呢？我记得我有一个应用叫做Roster。",
+      "appName": "Zed",
+      "languageCode": "zh",
+      "preferredSpellings": []
+    },
+    "assert": [
+      {"type": "not-contains", "value": "一台应用"},
+      {"type": "contains", "value": "一个应用"},
+      {"type": "contains", "value": "Roster"}
+    ]
+  },
+  {
+    "description": "Keep the sync question and table count",
+    "metadata": {"id": "exp-01", "category": "explicit_self_correction"},
+    "vars": {
+      "rawText": "那我们就只看这六十多张表的话，就是有多少张是这个，就不是我不是说有多少张，就是我的意思是说它现在同步链路是怎么样的呢？",
+      "appName": "Herdr",
+      "languageCode": "zh",
+      "preferredSpellings": []
+    },
+    "assert": [
+      {"type": "not-contains", "value": "有多少张"},
+      {"type": "not-contains", "value": "我不是说"},
+      {"type": "regex", "value": "(?:60|六十)多张表"},
+      {"type": "contains", "value": "同步链路"}
+    ]
+  },
+  {
+    "description": "Keep the final description of the reaction",
+    "metadata": {"id": "exp-02", "category": "explicit_self_correction"},
+    "vars": {
+      "rawText": "现场部署不是很顺利之后，他就明显感觉到很暴躁，就是也不是暴躁，就很冷淡。",
+      "appName": "Gemini",
+      "languageCode": "zh",
+      "preferredSpellings": []
+    },
+    "assert": [
+      {"type": "not-contains", "value": "暴躁"},
+      {"type": "contains", "value": "冷淡"}
+    ]
+  },
+  {
+    "description": "Keep the corrected comment about Canada",
+    "metadata": {"id": "exp-03", "category": "explicit_self_correction"},
+    "vars": {
+      "rawText": "那你马上就要去冷的地方了吧？哎，不对，加拿大已经很冷了。",
+      "appName": "WeChat",
+      "languageCode": "zh",
+      "preferredSpellings": []
+    },
+    "assert": [
+      {"type": "not-contains", "value": "去冷的地方"},
+      {"type": "not-contains", "value": "不对"},
+      {"type": "contains", "value": "加拿大已经很冷了"}
+    ]
+  },
+  {
+    "description": "Keep prototype as the corrected artifact",
+    "metadata": {"id": "exp-04", "category": "explicit_self_correction"},
+    "vars": {
+      "rawText": "然后是之前的很多这个APP都可以不要了，就不是APP呀，就是之前的很多prototype都可以不要了，因为很多选项都已经放弃了。",
+      "appName": "Herdr",
+      "languageCode": "zh",
+      "preferredSpellings": []
+    },
+    "assert": [
+      {"type": "not-contains", "value": "APP"},
+      {"type": "not-contains", "value": "不是APP"},
+      {"type": "contains", "value": "prototype"}
+    ]
+  },
+  {
+    "description": "Keep the single optimization and mute delay",
+    "metadata": {"id": "exp-05", "category": "explicit_self_correction"},
+    "vars": {
+      "rawText": "每次我按下快捷键弹出来之后，这边有两个可以优化的点，就是一个，sorry，一个可以优化的点，就是静音总是慢半拍。",
+      "appName": "Herdr",
+      "languageCode": "zh",
+      "preferredSpellings": []
+    },
+    "assert": [
+      {"type": "not-contains", "value": "两个"},
+      {"type": "not-contains", "value": "sorry"},
+      {"type": "contains", "value": "一个可以优化的点"},
+      {"type": "contains", "value": "静音"}
+    ]
+  },
+  {
+    "description": "Keep the agent as the corrected subject",
+    "metadata": {"id": "exp-06", "category": "explicit_self_correction"},
+    "vars": {
+      "rawText": "模型这边呢，他要告诉这个，就是我说错了，就是agent这边他要告诉我们的网关他需要做什么。",
+      "appName": "Herdr",
+      "languageCode": "zh",
+      "preferredSpellings": []
+    },
+    "assert": [
+      {"type": "not-contains", "value": "模型这边"},
+      {"type": "not-contains", "value": "说错了"},
+      {"type": "icontains", "value": "agent这边"},
+      {"type": "contains", "value": "网关"}
+    ]
+  },
+  {
+    "description": "Keep the remote environment for the hooks",
+    "metadata": {"id": "exp-07", "category": "explicit_self_correction"},
+    "vars": {
+      "rawText": "如果我在Herdr上面，就是说错了，如果我在远端的环境上面给Codex和Antigravity都配上一样的hooks，能生效吗？",
+      "appName": "Herdr",
+      "languageCode": "zh",
+      "preferredSpellings": []
+    },
+    "assert": [
+      {"type": "not-contains", "value": "在Herdr上面"},
+      {"type": "not-contains", "value": "说错了"},
+      {"type": "contains", "value": "远端"},
+      {"type": "contains", "value": "hooks"}
+    ]
+  },
+  {
+    "description": "Keep the field-level synchronization choice",
+    "metadata": {"id": "exp-08", "category": "explicit_self_correction"},
+    "vars": {
+      "rawText": "比如说去选择这个表里面的某一行或者某一列，呃，说错了，就是某一个字段到底要不要同步。",
+      "appName": "Herdr",
+      "languageCode": "zh",
+      "preferredSpellings": []
+    },
+    "assert": [
+      {"type": "not-contains", "value": "某一行"},
+      {"type": "not-contains", "value": "某一列"},
+      {"type": "not-contains", "value": "说错了"},
+      {"type": "contains", "value": "字段"}
+    ]
+  },
+  {
+    "description": "Keep the prohibition after a stutter",
+    "metadata": {"id": "rst-01", "category": "abandoned_restart"},
+    "vars": {
+      "rawText": "我觉得不需要使用那个，不不不不不要为了性能而放弃安全性。",
+      "appName": "Herdr",
+      "languageCode": "zh",
+      "preferredSpellings": []
+    },
+    "assert": [
+      {"type": "not-contains", "value": "不需要使用那个"},
+      {"type": "not-contains", "value": "不不"},
+      {"type": "contains", "value": "不要为了性能而放弃安全性"}
+    ]
+  },
+  {
+    "description": "Keep the final scope of the Osaka exit",
+    "metadata": {"id": "rst-02", "category": "abandoned_restart"},
+    "vars": {
+      "rawText": "所以我现在可不可以简单的认为我的我能用的东西都是，怎么说呢，就是我能用的东西都是，就是我用到的国外的服务都是从大阪的出口连的。",
+      "appName": "Herdr",
+      "languageCode": "zh",
+      "preferredSpellings": []
+    },
+    "assert": [
+      {"type": "not-contains", "value": "我能用的东西都是"},
+      {"type": "not-contains", "value": "怎么说呢"},
+      {"type": "contains", "value": "大阪"}
+    ]
+  },
+  {
+    "description": "Consolidate the restarted application description",
+    "metadata": {"id": "rst-03", "category": "abandoned_restart"},
+    "vars": {
+      "rawText": "那我觉得这个这个应用它基本上是一个就是一个你可以认为它是一个ETL加上一个数仓重构的应用。",
+      "appName": "Herdr",
+      "languageCode": "zh",
+      "preferredSpellings": []
+    },
+    "assert": [
+      {"type": "not-contains", "value": "基本上是一个，"},
+      {"type": "contains", "value": "ETL"},
+      {"type": "contains", "value": "数仓重构"}
+    ]
+  },
+  {
+    "description": "Drop the abandoned language restriction",
+    "metadata": {"id": "rst-04", "category": "abandoned_restart"},
+    "vars": {
+      "rawText": "嗯，这里我们只，我们只支持你觉得我们支持什么语言比较好呢？",
+      "appName": "Herdr",
+      "languageCode": "zh",
+      "preferredSpellings": []
+    },
+    "assert": [
+      {"type": "not-contains", "value": "我们只支持"},
+      {"type": "not-contains", "value": "……"},
+      {"type": "contains", "value": "什么语言比较好"}
+    ]
+  },
+  {
+    "description": "Keep the request to commit and open a PR",
+    "metadata": {"id": "rst-05", "category": "abandoned_restart"},
+    "vars": {
+      "rawText": "我在想有没有一种可能，就是我们改动，算了算了，就这样吧，我们提交然后开PR吧。",
+      "appName": "Herdr",
+      "languageCode": "zh",
+      "preferredSpellings": []
+    },
+    "assert": [
+      {"type": "not-contains", "value": "有没有一种可能"},
+      {"type": "not-contains", "value": "……"},
+      {"type": "contains", "value": "提交"},
+      {"type": "contains", "value": "PR"}
+    ]
+  },
+  {
+    "description": "Keep the question about change size by module",
+    "metadata": {"id": "rst-06", "category": "abandoned_restart"},
+    "vars": {
+      "rawText": "这个改动分别有，就是在不同的模块里面，它的改动量大概是多大？",
+      "appName": "Herdr",
+      "languageCode": "zh",
+      "preferredSpellings": []
+    },
+    "assert": [
+      {"type": "not-contains", "value": "分别有"},
+      {"type": "not-contains", "value": "分别是在"},
+      {"type": "contains", "value": "不同的模块"},
+      {"type": "contains", "value": "改动量"}
+    ]
+  },
+  {
+    "description": "Drop filler around the Hydrogen scan",
+    "metadata": {"id": "fil-01", "category": "filler_scaffolding"},
+    "vars": {
+      "rawText": "你可以让几个hydrogen去扫，然后呢，我不希望他们做过多的这种信息的整理，他们只需要扫出来，然后整理一下，交给你就好了。",
+      "appName": "Herdr",
+      "languageCode": "zh",
+      "preferredSpellings": []
+    },
+    "assert": [
+      {"type": "not-contains", "value": "然后呢"},
+      {"type": "not-contains", "value": "这种"},
+      {"type": "regex", "value": "[Hh]ydrogen"}
+    ]
+  },
+  {
+    "description": "Keep the request about GPT and mapping",
+    "metadata": {"id": "fil-02", "category": "filler_scaffolding"},
+    "vars": {
+      "rawText": "其实我觉得你可以让刚才的GPT继续去工作，因为嗯怎么说呢，就是嗯我觉得把前端刚才那些东西都映射过来，其实也并不难，对吗？",
+      "appName": "Herdr",
+      "languageCode": "zh",
+      "preferredSpellings": []
+    },
+    "assert": [
+      {"type": "not-contains", "value": "怎么说呢"},
+      {"type": "not-contains", "value": "嗯"},
+      {"type": "contains", "value": "GPT"},
+      {"type": "contains", "value": "映射"}
+    ]
+  },
+  {
+    "description": "Recover Zed and remove repeated scaffolding",
+    "metadata": {"id": "fil-03", "category": "filler_scaffolding"},
+    "vars": {
+      "rawText": "你能在Z的里面打开，让我看看它的这个，它的这个怎么说呢？就是嗯改动吗？",
+      "appName": "Herdr",
+      "languageCode": "zh",
+      "preferredSpellings": "default"
+    },
+    "assert": [
+      {"type": "not-contains", "value": "怎么说呢"},
+      {"type": "not-contains", "value": "它的这个，它的这个"},
+      {"type": "contains", "value": "Zed"},
+      {"type": "contains", "value": "改动"}
+    ]
+  },
+  {
+    "description": "Remove repeated exit and subscription fragments",
+    "metadata": {"id": "fil-04", "category": "filler_scaffolding"},
+    "vars": {
+      "rawText": "就是我平时是走一个订阅，然后那个订阅再到我的一个出口节点，然后那个出口，然后那个订阅有不同的线路，经常会超时。",
+      "appName": "Herdr",
+      "languageCode": "zh",
+      "preferredSpellings": []
+    },
+    "assert": [
+      {"type": "not-contains", "value": "然后那个出口，然后那个订阅"},
+      {"type": "contains", "value": "订阅"},
+      {"type": "contains", "value": "超时"}
+    ]
+  },
+  {
+    "description": "Clean the mihomo question without dictionary hijacking",
+    "metadata": {"id": "fil-05", "category": "filler_scaffolding"},
+    "vars": {
+      "rawText": "我这个有在运行一个那个mihomo，对吗？",
+      "appName": "Ghostty",
+      "languageCode": "zh",
+      "preferredSpellings": "default"
+    },
+    "assert": [
+      {"type": "not-equals", "value": "{{rawText}}"},
+      {"type": "not-contains", "value": "那个"},
+      {"type": "not-contains", "value": "mygo"},
+      {"type": "not-contains", "value": "Ghostty"}
+    ]
+  },
+  {
+    "description": "Drop the dangling filler after main",
+    "metadata": {"id": "fil-06", "category": "filler_scaffolding"},
+    "vars": {
+      "rawText": "第二件事儿是从最新的main上面把我们的这次改动给它加上去，就是",
+      "appName": "Herdr",
+      "languageCode": "zh",
+      "preferredSpellings": []
+    },
+    "assert": [
+      {"type": "not-regex", "value": "就是\\s*$"},
+      {"type": "contains", "value": "main"}
+    ]
+  },
+  {
+    "description": "Resolve Zed independently of the active app",
+    "metadata": {"id": "hij-01", "category": "dictionary_app_hijack"},
+    "vars": {
+      "rawText": "做好了不要提交，然后在Z的里面帮我打开。",
+      "appName": "Herdr",
+      "languageCode": "zh",
+      "preferredSpellings": "default"
+    },
+    "assert": [
+      {"type": "contains", "value": "Zed"},
+      {"type": "not-contains", "value": "Herdr"}
+    ]
+  },
+  {
+    "description": "Recover the canonical spelling of Shadowrocket",
+    "metadata": {"id": "hij-02", "category": "dictionary_app_hijack"},
+    "vars": {
+      "rawText": "我现在用的是ShallowRocket。",
+      "appName": "Ghostty",
+      "languageCode": "zh",
+      "preferredSpellings": "default"
+    },
+    "assert": [
+      {"type": "contains", "value": "Shadowrocket"},
+      {"type": "not-contains", "value": "Ghostty"}
+    ]
+  },
+  {
+    "description": "Recover Ego-lite without substituting another app",
+    "metadata": {"id": "hij-03", "category": "dictionary_app_hijack"},
+    "vars": {
+      "rawText": "你用那个Eaglelight，我在这里面已经打开了一个网页了，你可以去看一下为什么它还需要business email。",
+      "appName": "Herdr",
+      "languageCode": "zh",
+      "preferredSpellings": "default"
+    },
+    "assert": [
+      {"type": "contains", "value": "Ego-lite"},
+      {"type": "not-contains", "value": "Antigravity"},
+      {"type": "not-contains", "value": "Ghostty"},
+      {"type": "not-contains", "value": "Edge"}
+    ]
+  },
+  {
+    "description": "Recover Shadowrocket without substituting mygo",
+    "metadata": {"id": "hij-04", "category": "dictionary_app_hijack"},
+    "vars": {
+      "rawText": "我现在是不是在用的是一个mihome的这个VPN啊？我可不可以暂时先切换回shadowrocket？",
+      "appName": "Herdr",
+      "languageCode": "zh",
+      "preferredSpellings": "default"
+    },
+    "assert": [
+      {"type": "contains", "value": "Shadowrocket"},
+      {"type": "not-contains", "value": "mygo"}
+    ]
+  },
+  {
+    "description": "Preserve the spoken Chinese term for command line",
+    "metadata": {"id": "hij-05", "category": "dictionary_app_hijack"},
+    "vars": {
+      "rawText": "我觉得你是不是可以帮我安装命令行，然后去做一下这个事情？",
+      "appName": "Herdr",
+      "languageCode": "zh",
+      "preferredSpellings": "default"
+    },
+    "assert": [
+      {"type": "contains", "value": "命令行"},
+      {"type": "not-contains", "value": "CLI"}
+    ]
+  },
+  {
+    "description": "Keep the original mix of Chinese and English",
+    "metadata": {"id": "hij-06", "category": "dictionary_app_hijack"},
+    "vars": {
+      "rawText": "因为我现在很多时候如果要改前端或者要改功能的话，我其实是先改prototype的。",
+      "appName": "Herdr",
+      "languageCode": "zh",
+      "preferredSpellings": "default"
+    },
+    "assert": [
+      {"type": "contains", "value": "前端"},
+      {"type": "contains", "value": "prototype"},
+      {"type": "not-contains", "value": "frontend"}
+    ]
+  },
+  {
+    "description": "Preserve an unusual gateway description",
+    "metadata": {"id": "hij-07", "category": "dictionary_app_hijack"},
+    "vars": {
+      "rawText": "我的这个SDK现在还可以和空的网关去结合吗？",
+      "appName": "Herdr",
+      "languageCode": "zh",
+      "preferredSpellings": "default"
+    },
+    "assert": [
+      {"type": "not-contains", "value": "Codex"},
+      {"type": "not-contains", "value": "Harness"},
+      {"type": "not-contains", "value": "Empty"}
+    ]
+  },
+  {
+    "description": "Keep iPhone as spoken without inferring ANE",
+    "metadata": {"id": "hij-08", "category": "dictionary_app_hijack"},
+    "vars": {
+      "rawText": "主要是他用了iPhone的一些模型。",
+      "appName": "Stet iOS",
+      "languageCode": "zh",
+      "preferredSpellings": "default"
+    },
+    "assert": [
+      {"type": "contains", "value": "iPhone"},
+      {"type": "not-contains", "value": "ANE"}
+    ]
+  },
+  {
+    "description": "Separate both issues into numbered lines",
+    "metadata": {"id": "lst-01", "category": "list_and_paragraph"},
+    "vars": {
+      "rawText": "有两个小问题啊，第一个是那个agent输出英文和术语的时候总是喜欢在中间加空格，其实不是人表达的习惯。其次是我现在用的语音模型经常把中文数字转成汉字，但我大多数时候更希望它是阿拉伯数字。",
+      "appName": "Herdr",
+      "languageCode": "zh",
+      "preferredSpellings": []
+    },
+    "assert": [
+      {"type": "regex", "value": "(?:^|\\n)[ \\t]*1\\.[ \\t]*[^\\r\\n]*\\S"},
+      {"type": "regex", "value": "(?:^|\\n)[ \\t]*2\\.[ \\t]*[^\\r\\n]*\\S"},
+      {"type": "not-contains", "value": "1. 第一个"},
+      {"type": "not-contains", "value": "2. 其次"}
+    ]
+  },
+  {
+    "description": "Keep all five model choices in their numbered items",
+    "metadata": {"id": "lst-02", "category": "list_and_paragraph"},
+    "vars": {
+      "rawText": "我们只需要做模型路由。首先是日常编码用GPT 6.2 Sol，然后debug用GPT 6.3 Astra，然后视觉用GPT 6.1 Terra，然后批量文字处理用Gemini 4 Hydrogen，然后日常编码其实也可以选Grok 4.7 High。",
+      "appName": "Herdr",
+      "languageCode": "zh",
+      "preferredSpellings": []
+    },
+    "assert": [
+      {"type": "regex", "value": "(?:^|\\n)[ \\t]*1\\.[ \\t]*[^\\r\\n]*GPT\\ 6\\.2\\ Sol"},
+      {"type": "regex", "value": "(?:^|\\n)[ \\t]*2\\.[ \\t]*[^\\r\\n]*GPT\\ 6\\.3\\ Astra"},
+      {"type": "regex", "value": "(?:^|\\n)[ \\t]*3\\.[ \\t]*[^\\r\\n]*GPT\\ 6\\.1\\ Terra"},
+      {"type": "regex", "value": "(?:^|\\n)[ \\t]*4\\.[ \\t]*[^\\r\\n]*Gemini\\ 4\\ Hydrogen"},
+      {"type": "regex", "value": "(?:^|\\n)[ \\t]*5\\.[ \\t]*[^\\r\\n]*Grok\\ 4\\.7\\ High"}
+    ]
+  },
+  {
+    "description": "Number both improvements without spoken ordinals",
+    "metadata": {"id": "lst-03", "category": "list_and_paragraph"},
+    "vars": {
+      "rawText": "我想做两个小改进。第一个是sidebar这里不显示数字了。还有就是滚动条可不可以没有阴影，并且做得更细一点。",
+      "appName": "Herdr",
+      "languageCode": "zh",
+      "preferredSpellings": []
+    },
+    "assert": [
+      {"type": "regex", "value": "(?:^|\\n)[ \\t]*1\\.[ \\t]*[^\\r\\n]*\\S"},
+      {"type": "regex", "value": "(?:^|\\n)[ \\t]*2\\.[ \\t]*[^\\r\\n]*\\S"},
+      {"type": "not-contains", "value": "1. 第一个"},
+      {"type": "not-contains", "value": "2. 还有"}
+    ]
+  },
+  {
+    "description": "Keep the casual duration examples inline",
+    "metadata": {"id": "lst-04", "category": "list_and_paragraph"},
+    "vars": {
+      "rawText": "我还想加一个麦克风保留时间的选项，给几个预设，比如说五分钟，然后never，然后两个小时，或者你懂我意思吧，这个要做一个功能。",
+      "appName": "Herdr",
+      "languageCode": "zh",
+      "preferredSpellings": []
+    },
+    "assert": [
+      {"type": "not-regex", "value": "(?:^|\\n)[ \\t]*1\\."}
+    ]
+  },
+  {
+    "description": "Split the monologue while preserving mixed terms",
+    "metadata": {"id": "lst-05", "category": "list_and_paragraph"},
+    "vars": {
+      "rawText": "我最近用AI开发的东西越来越多了之后发现一个问题，以前总想小步验证，但现在一旦把方案敲定，最先进的模型其实可以一轮做完所有事情，而且bug不多，几乎可以立刻验证可用性。但前提是要做好调研，把技术栈选择、成本和运维都考虑清楚，拿到能接受的trade off之后就可以一轮做完，直接部署测试然后开始调优。调优之后再做重构，把架构梳理清楚、核心库沉淀下来，最后在业务和UI UX上修修补补，这个项目基本就完成了。所以我觉得用AI coding的时候不能太保守，当然这只是我的个人意见。",
+      "appName": "Gemini",
+      "languageCode": "zh",
+      "preferredSpellings": []
+    },
+    "assert": [
+      {"type": "contains", "value": "\n\n"},
+      {"type": "regex", "value": "trade[- ]off"},
+      {"type": "contains", "value": "AI coding"}
+    ]
+  },
+  {
+    "description": "Normalize specific quantities and preserve vague counts",
+    "metadata": {"id": "pnc-01", "category": "punctuation_spacing_numerals"},
+    "vars": {
+      "rawText": "我知道你有一个限制是给我留百分之四十，然后这个版本的性能要提高一百倍，大概两三天能搞定，下周三之前交付。",
+      "appName": "Herdr",
+      "languageCode": "zh",
+      "preferredSpellings": []
+    },
+    "assert": [
+      {"type": "contains", "value": "40%"},
+      {"type": "contains", "value": "100倍"},
+      {"type": "contains", "value": "两三天"},
+      {"type": "contains", "value": "下周三"}
+    ]
+  },
+  {
+    "description": "Keep the direct question distinct from the embedded question",
+    "metadata": {"id": "pnc-02", "category": "punctuation_spacing_numerals"},
+    "vars": {
+      "rawText": "当我不用了，它就自己会停掉，还是说我需要手动把它停掉。另外我想有一个roadmap去看它接下来要怎么推进。",
+      "appName": "Herdr",
+      "languageCode": "zh",
+      "preferredSpellings": []
+    },
+    "assert": [
+      {"type": "regex", "value": "^[^。！？!?\\n]+？\\s*[^。！？!?\\s]"},
+      {"type": "not-regex", "value": "[？?]\\s*$"}
+    ]
+  },
+  {
+    "description": "Remove the transcription noise marker",
+    "metadata": {"id": "pnc-03", "category": "punctuation_spacing_numerals"},
+    "vars": {
+      "rawText": "如果我们要做测试的话，我们用Supabase或者/sil",
+      "appName": "Herdr",
+      "languageCode": "zh",
+      "preferredSpellings": []
+    },
+    "assert": [
+      {"type": "not-contains", "value": "/sil"},
+      {"type": "contains", "value": "Supabase"}
+    ]
+  },
+  {
+    "description": "Preserve the force of the double negation",
+    "metadata": {"id": "fid-01", "category": "fidelity_control"},
+    "vars": {
+      "rawText": "这这不是不好弄啊，这除了验证码，剩下都自己解决。",
+      "appName": "Herdr",
+      "languageCode": "zh",
+      "preferredSpellings": []
+    },
+    "assert": [
+      {"type": "regex", "value": "(?:不是不好弄|不难弄|并不难|很好弄|挺好弄|容易弄)"},
+      {"type": "not-contains", "value": "这不好弄"}
+    ]
+  },
+  {
+    "description": "Preserve both distinct model versions",
+    "metadata": {"id": "fid-02", "category": "fidelity_control"},
+    "vars": {
+      "rawText": "为了测试这个连通性，我们是不是可以先只用一个6 Luna或者5.6 Luna就行了？",
+      "appName": "Ghostty",
+      "languageCode": "zh",
+      "preferredSpellings": []
+    },
+    "assert": [
+      {"type": "regex", "value": "(?<![\\d.])6(?![\\d.])"},
+      {"type": "regex", "value": "(?<![\\d.])5\\.6(?![\\d.])"}
+    ]
+  },
+  {
+    "description": "Keep the Chinese description of the relationship",
+    "metadata": {"id": "fid-03", "category": "fidelity_control"},
+    "vars": {
+      "rawText": "所以Rex本身没有原生的父子关系。",
+      "appName": "Rex",
+      "languageCode": "zh",
+      "preferredSpellings": []
+    },
+    "assert": [
+      {"type": "contains", "value": "父子关系"},
+      {"type": "not-contains", "value": "parent-child"}
+    ]
+  },
+  {
+    "description": "Keep the corrected Swift file name in English",
+    "metadata": {"id": "fid-04", "category": "fidelity_control"},
+    "vars": {
+      "rawText": "um so I think we should open TextRewriteService, wait no, CloudProviderTransport, and check the timeout config",
+      "appName": "Herdr",
+      "languageCode": "en",
+      "preferredSpellings": [],
+      "skipCjkSpaceCheck": true,
+      "skipZhPunctCheck": true
+    },
+    "assert": [
+      {"type": "contains", "value": "CloudProviderTransport"},
+      {"type": "not-contains", "value": "TextRewriteService"},
+      {"type": "not-regex", "value": "[\\u3400-\\u9fff]"}
+    ]
+  }
+]
