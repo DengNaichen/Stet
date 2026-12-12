@@ -78,7 +78,6 @@
 		6D2A00012FA1111100000001 /* Exceptions for "Stet" folder in "Stet" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
-				App/Windowing/MacPaywallWindowController.swift,
 			);
 			target = 6D29DC7C2F5FA23000267DEA /* Stet */;
 		};

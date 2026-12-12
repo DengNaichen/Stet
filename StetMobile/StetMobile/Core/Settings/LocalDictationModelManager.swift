@@ -1,28 +1,4 @@
-import Combine
 import Foundation
-
-@MainActor
-final class MobileDictationSettingsStore: ObservableObject {
-    @Published var selectedEngine: MobileDictationEngine {
-        didSet {
-            defaults.set(selectedEngine.rawValue, forKey: Self.selectedEngineKey)
-        }
-    }
-
-    private static let selectedEngineKey = "dictation.engine"
-    private static let legacySelectedModelKey = "dictation.localModel"
-    private let defaults: UserDefaults
-
-    init(defaults: UserDefaults = StetMobileAppGroup.defaults) {
-        self.defaults = defaults
-        selectedEngine =
-            defaults.string(forKey: Self.selectedEngineKey)
-            .flatMap(MobileDictationEngine.init(rawValue:))
-            ?? .appleSpeech
-        defaults.set(selectedEngine.rawValue, forKey: Self.selectedEngineKey)
-        defaults.removeObject(forKey: Self.legacySelectedModelKey)
-    }
-}
 
 enum RetiredDictationModelCleanup {
     static func removeWhisperModel(

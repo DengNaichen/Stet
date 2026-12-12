@@ -173,4 +173,3 @@
 - 开始时若麦克风权限未确定，录制器会直接发起系统麦克风请求，而不是经过恢复界面。证据：[MacMeetingAudioRecorder](../../StetMac/Core/Audio/Capture/MacMeetingAudioRecorder.swift) 的 `start`。
 - 会议目录、最近列表和 Finder 入口与 FR-012、FR-021 一致。证据：[MeetingRecordingStore](../../StetMac/Core/Speech/MeetingRecordingStore.swift)、[MacMeetingSettingsView](../../StetMac/Features/MacShell/MeetingSetting/MacMeetingSettingsView.swift)。
 - 阶段通知文案与 FR-020 一致。证据：[MacDictationCompletionNotificationService](../../StetMac/Core/Notifications/MacDictationCompletionNotificationService.swift) 中的 `MacMeetingRecordingNotification`。
-- 仓库中的 `MeetingAudioWriter` 没有调用方，不参与当前录制。证据：[MeetingAudioWriter](../../StetMac/Core/Speech/MeetingAudioWriter.swift)。

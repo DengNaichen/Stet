@@ -12,7 +12,6 @@ IOS_XCODEBUILD := $(IOS_DEVELOPER_DIR)/usr/bin/xcodebuild
 # These regressions deliberately block MainActor while background audio work runs.
 # Keep them out of the process that runs other tests' wall-clock polling deadlines.
 MACOS_MAIN_ACTOR_ISOLATION_TESTS := \
-	StetTests/AudioM4AWriterTests/encodingCanFinishWhileMainActorIsOccupied() \
 	StetTests/DefaultAudioPostProcessorTests/speechProcessingCanFinishWhileMainActorIsOccupied() \
 	StetTests/MacRecordingFileStabilizerTests/existingFileCanStabilizeWhileMainActorIsOccupied()
 MACOS_TEST_COMMAND = xcodebuild -project Stet.xcodeproj -scheme Stet -configuration Debug -destination 'platform=macOS,arch=arm64' CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' $(MACOS_CACHE_FLAGS) $(CI_XCODEBUILD_FLAGS)

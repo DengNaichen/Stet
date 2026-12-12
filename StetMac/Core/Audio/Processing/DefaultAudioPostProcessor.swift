@@ -100,34 +100,12 @@ nonisolated final class DefaultAudioPostProcessor: AudioPostProcessing {
             )
 
             if trimResult.didTrim {
-                #if os(macOS)
-                    let trimmedURL = try AudioWavWriter.writePCM16MonoWav(
-                        samples: trimResult.samples,
-                        filePrefix: "speech-trimmed"
-                    )
-                    currentURL = trimmedURL
-                    cleanupURLs.append(trimmedURL)
-                #else
-                    do {
-                        let trimmedURL = try AudioM4AWriter.writeAACM4A(
-                            samples: trimResult.samples,
-                            sampleRate: trimmingSampleRate,
-                            filePrefix: "speech-trimmed"
-                        )
-                        currentURL = trimmedURL
-                        cleanupURLs.append(trimmedURL)
-                    } catch {
-                        logger.warning(
-                            "Falling back to wav because trimmed m4a output could not be written. error=\(error.localizedDescription)"
-                        )
-                        let trimmedURL = try AudioWavWriter.writePCM16MonoWav(
-                            samples: trimResult.samples,
-                            filePrefix: "speech-trimmed"
-                        )
-                        currentURL = trimmedURL
-                        cleanupURLs.append(trimmedURL)
-                    }
-                #endif
+                let trimmedURL = try AudioWavWriter.writePCM16MonoWav(
+                    samples: trimResult.samples,
+                    filePrefix: "speech-trimmed"
+                )
+                currentURL = trimmedURL
+                cleanupURLs.append(trimmedURL)
                 currentDuration = trimResult.duration
                 logger.info(
                     "Audio post-processing trimmed silence. removedSeconds=\(String(format: "%.2f", trimResult.removedSeconds))"

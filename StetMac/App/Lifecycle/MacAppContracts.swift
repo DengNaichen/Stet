@@ -39,7 +39,3 @@
         func registerMeetingKeyDown(_ handler: @escaping () -> Void) {}
     }
 #endif
-
-extension Notification.Name {
-    static let stetBillingCompleted = Notification.Name("stetBillingCompleted")
-}
