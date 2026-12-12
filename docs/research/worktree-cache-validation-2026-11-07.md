@@ -72,7 +72,7 @@ make ci-build MACOS_COMPILATION_CACHE=NO CI_XCODEBUILD_FLAGS='<same options with
 make test CI_XCODEBUILD_FLAGS='<private-dir/cache options> -resultBundlePath <result.xcresult>'
 ```
 
-[结构化测量结果](worktree-cache-validation-2026-11-07.json)记录环境、最终构建器摘要、测试和隔离结果。本机原始日志和xcresult位于 `/tmp/stet-worktree-measurements-20261107`，不是持久发布资产；为验收创建的worktree和DerivedData可按归属回收。
+[结构化测量结果](https://github.com/DengNaichen/Stet/blob/f7992045ec803aac451a94a70ff0170b7a5ab3f2/docs/research/worktree-cache-validation-2026-11-07.json)记录环境、最终构建器摘要、测试和隔离结果。本机原始日志和xcresult位于 `/tmp/stet-worktree-measurements-20261107`，不是持久发布资产；为验收创建的worktree和DerivedData可按归属回收。
 
 范围边界：setup只预备架构工具；缺少ignored FunASR runtime时明确警告并给出既有构建入口，不伪称空checkout已可直接构建app。不自动安装Homebrew、不迁移模型缓存、不清理用户其他worktree。本轮明确实现并量化的收益是消除重复的工具编译，Xcode跨路径命中优化仍保留为未解决的性能部分。
 
