@@ -1,22 +1,7 @@
 #if os(macOS)
     import Combine
     import Foundation
-    import Observation
     import StetVisuals
-
-    /// Reflect publisher values synchronously so Observation reads see the new snapshot
-    /// even when the source publishes from willSet.
-    @MainActor
-    @Observable
-    final class PresentationValue<Value> {
-        var value: Value
-        @ObservationIgnored private var subscription: AnyCancellable?
-
-        init(_ initial: Value, updates: some Publisher<Value, Never>) {
-            value = initial
-            subscription = updates.sink { [weak self] in self?.value = $0 }
-        }
-    }
 
     @MainActor
     protocol MacAppStatusObserving: AnyObject {

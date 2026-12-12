@@ -7,22 +7,24 @@
     @Observable
     final class MacAppUpdateViewModel: MacAppUpdateCoordinating {
         private let coordinator: any MacAppUpdateCoordinating
-        private let observed: PresentationValue<MacAppUpdateSnapshot>
-        private var snapshot: MacAppUpdateSnapshot { observed.value }
+        private(set) var updateSnapshot: MacAppUpdateSnapshot
+        @ObservationIgnored private var subscription: AnyCancellable?
 
         init(coordinator: any MacAppUpdateCoordinating) {
             self.coordinator = coordinator
-            observed = PresentationValue(coordinator.updateSnapshot, updates: coordinator.updateSnapshots)
+            updateSnapshot = coordinator.updateSnapshot
+            subscription = coordinator.updateSnapshots.sink { [weak self] in
+                self?.updateSnapshot = $0
+            }
         }
 
-        var updateSnapshot: MacAppUpdateSnapshot { snapshot }
         var updateSnapshots: AnyPublisher<MacAppUpdateSnapshot, Never> { coordinator.updateSnapshots }
 
-        var state: MacAppUpdateState { snapshot.state }
-        var isConfigured: Bool { snapshot.isConfigured }
-        var isChecking: Bool { snapshot.isChecking }
-        var canCheckForUpdates: Bool { snapshot.canCheckForUpdates }
-        var automaticallyChecksForUpdates: Bool { snapshot.automaticallyChecksForUpdates }
+        var state: MacAppUpdateState { updateSnapshot.state }
+        var isConfigured: Bool { updateSnapshot.isConfigured }
+        var isChecking: Bool { updateSnapshot.isChecking }
+        var canCheckForUpdates: Bool { updateSnapshot.canCheckForUpdates }
+        var automaticallyChecksForUpdates: Bool { updateSnapshot.automaticallyChecksForUpdates }
 
         func checkForUpdates() { coordinator.checkForUpdates() }
 
