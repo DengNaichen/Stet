@@ -16,6 +16,21 @@
     }
 
     enum MacNormalizedAudioSamples {
+        nonisolated static func read(from url: URL, allowConversion: Bool = false) throws -> [Float] {
+            let file = try AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat32, interleaved: false)
+            let format = file.processingFormat
+            let normalized = format.channelCount == 1 && abs(format.sampleRate - 16_000) < 1
+            guard normalized || allowConversion, file.length > 0, let count = AVAudioFrameCount(exactly: file.length),
+                let input = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count)
+            else { throw LinearPCMConversion.ConversionError.outputBufferCreationFailed }
+            try file.read(into: input)
+            if normalized { return samples(from: input) }
+            guard let output = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1),
+                let converter = AVAudioConverter(from: format, to: output)
+            else { throw LinearPCMConversion.ConversionError.conversionFailed }
+            return try samples(from: LinearPCMConversion.convert(input, using: converter, outputFormat: output))
+        }
+
         nonisolated static func samples(from buffer: AVAudioPCMBuffer) -> [Float] {
             let count = Int(buffer.frameLength)
             guard count > 0 else { return [] }

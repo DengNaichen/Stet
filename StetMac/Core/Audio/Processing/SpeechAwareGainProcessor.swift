@@ -2,7 +2,7 @@
 import FluidAudio
 import Foundation
 
-nonisolated struct SpeechAwareGainProcessor: SpeechEnhancing {
+nonisolated struct SpeechAwareGainProcessor: Sendable {
     private enum Configuration {
         static let frameDuration: TimeInterval = 0.02
         static let hopDuration: TimeInterval = 0.01
@@ -36,7 +36,7 @@ nonisolated struct SpeechAwareGainProcessor: SpeechEnhancing {
             return SpeechEnhancementResult(outputURL: sourceURL, didRewriteAudio: false)
         }
 
-        let outputURL = try Self.writeSamples(enhancedSamples)
+        let outputURL = try AudioWavWriter.writePCM16MonoWav(samples: enhancedSamples, filePrefix: "speech-enhanced")
         return SpeechEnhancementResult(outputURL: outputURL, didRewriteAudio: true)
     }
 
@@ -136,25 +136,4 @@ nonisolated struct SpeechAwareGainProcessor: SpeechEnhancing {
         let clipped = min(max(value, -ceilingLinear), ceilingLinear)
         return Float(clipped)
     }
-
-    private static func writeSamples(_ samples: [Float]) throws -> URL {
-        do {
-            return try AudioWavWriter.writePCM16MonoWav(samples: samples, filePrefix: "speech-enhanced")
-        } catch let error as AudioWavWriterError {
-            switch error {
-            case .unableToCreateOutputFormat:
-                throw SpeechEnhancementError.unableToCreateOutputFormat
-            case .unableToCreateOutputBuffer:
-                throw SpeechEnhancementError.unableToCreateOutputBuffer
-            case .unableToAccessOutputChannelData:
-                throw SpeechEnhancementError.unableToAccessOutputChannelData
-            }
-        }
-    }
-}
-
-enum SpeechEnhancementError: Error {
-    case unableToCreateOutputFormat
-    case unableToCreateOutputBuffer
-    case unableToAccessOutputChannelData
 }

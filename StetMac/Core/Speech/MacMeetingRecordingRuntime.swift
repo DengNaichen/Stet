@@ -174,7 +174,11 @@
             do {
                 // Existing processing starts only after all recording files have been finalized.
                 let samples = try await Task.detached(priority: .utility) {
-                    try Self.readSamples(at: audio.audioURL)
+                    do {
+                        return try MacNormalizedAudioSamples.read(from: audio.audioURL, allowConversion: true)
+                    } catch is LinearPCMConversion.ConversionError {
+                        throw MeetingRecordingError.failed("The saved recording could not be loaded for processing.")
+                    }
                 }.value
                 let turns = try await dependencies.processor.process(
                     samples: samples, separateSpeakers: active.separateSpeakers,
@@ -203,19 +207,6 @@
                 await setPhase(.failed("Recording saved. Processing failed: \(error.localizedDescription)"))
             }
             processingTask = nil
-        }
-
-        nonisolated private static func readSamples(at url: URL) throws -> [Float] {
-            let file = try AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat32, interleaved: false)
-            guard file.length > 0, file.length <= Int64(UInt32.max),
-                let buffer = AVAudioPCMBuffer(
-                    pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length))
-            else { throw MeetingRecordingError.failed("The saved recording could not be loaded for processing.") }
-            try file.read(into: buffer)
-            guard let channel = buffer.floatChannelData?[0] else {
-                throw AudioWavWriterError.unableToAccessOutputChannelData
-            }
-            return Array(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
         }
 
         private func setPhase(_ phase: MacMeetingRecordingPhase) async {

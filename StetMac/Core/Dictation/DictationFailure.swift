@@ -3,6 +3,9 @@ import StetASR
 import StetAI
 import StetCore
 
+// Capture and transcription callers use the same failure values as the session.
+typealias SpeechServiceError = DictationFailure
+
 enum DictationFailure: LocalizedError, Equatable, Sendable {
     enum Classification: Equatable, Sendable {
         case permissions
@@ -28,7 +31,6 @@ enum DictationFailure: LocalizedError, Equatable, Sendable {
     case invalidBaseURL(provider: DictationProvider)
     case invalidResponse(provider: DictationProvider)
     case providerAPI(provider: DictationProvider, statusCode: Int?, message: String)
-    case unsupportedProviderCombination(transcriptionProvider: DictationProvider, rewriteProvider: DictationProvider)
     case network(code: URLError.Code, message: String)
     case clipboardWriteFailed
     case autoPastePermissionMissing
@@ -55,8 +57,7 @@ enum DictationFailure: LocalizedError, Equatable, Sendable {
             return .permissions
         case .missingProviderConfiguration,
             .missingAPIKey,
-            .invalidBaseURL,
-            .unsupportedProviderCombination:
+            .invalidBaseURL:
             return .configuration
         case .providerAPI(_, let statusCode, _):
             switch statusCode {
@@ -99,8 +100,6 @@ enum DictationFailure: LocalizedError, Equatable, Sendable {
             return "\(provider.displayName) returned invalid data"
         case .providerAPI(let provider, _, _):
             return "\(provider.displayName) request failed"
-        case .unsupportedProviderCombination:
-            return "Unsupported provider pair"
         case .network:
             return "Network problem"
         case .clipboardWriteFailed:
@@ -116,22 +115,22 @@ enum DictationFailure: LocalizedError, Equatable, Sendable {
 
     var message: String {
         switch self {
-        case .microphonePermissionDenied:
-            return SpeechServiceError.microphonePermissionDenied.localizedDescription
-        case .unsupportedLocale:
-            return SpeechServiceError.unsupportedLocale.localizedDescription
-        case .unsupportedAudioFormat:
-            return SpeechServiceError.unsupportedAudioFormat.localizedDescription
-        case .failedToStart:
-            return SpeechServiceError.failedToStart.localizedDescription
-        case .emptyTranscription:
-            return SpeechServiceError.emptyTranscription.localizedDescription
         case .alreadyRecording:
-            return SpeechServiceError.alreadyRecording.localizedDescription
+            return "A dictation session is already in progress."
         case .notRecording:
-            return SpeechServiceError.notRecording.localizedDescription
+            return "There is no active dictation session to stop."
+        case .microphonePermissionDenied:
+            return "Microphone access is required to start dictation."
+        case .unsupportedLocale:
+            return "The current language is not available for on-device dictation."
+        case .unsupportedAudioFormat:
+            return "This device could not provide a compatible audio format for transcription."
+        case .failedToStart:
+            return "The dictation engine could not be started."
+        case .emptyTranscription:
+            return "No speech was captured. Try speaking a little closer to the microphone."
         case .missingProviderConfiguration(let requirements):
-            return ProviderConfigurationError.missingRequirements(requirements).localizedDescription
+            return Self.configurationMessage(requirements)
         case .missingAPIKey(let provider):
             return OpenAIError.missingAPIKey(provider: provider).localizedDescription
         case .invalidBaseURL(let provider):
@@ -140,9 +139,6 @@ enum DictationFailure: LocalizedError, Equatable, Sendable {
             return OpenAIError.invalidResponse(provider: provider).localizedDescription
         case .providerAPI(let provider, let statusCode, let message):
             return OpenAIError.api(provider: provider, statusCode: statusCode, message: message).localizedDescription
-        case .unsupportedProviderCombination(let transcriptionProvider, let rewriteProvider):
-            return
-                "\(transcriptionProvider.displayName) transcription with \(rewriteProvider.displayName) rewrite is unsupported."
         case .network(_, let message):
             return message
         case .clipboardWriteFailed:
@@ -158,6 +154,31 @@ enum DictationFailure: LocalizedError, Equatable, Sendable {
         case .unknown(let message):
             return message
         }
+    }
+
+    private static func configurationMessage(_ requirements: [ProviderConfigurationRequirement]) -> String {
+        let normalizedRequirements = requirements.sorted {
+            if $0.step == $1.step {
+                return $0.provider.displayName < $1.provider.displayName
+            }
+
+            return $0.step.rawValue < $1.step.rawValue
+        }
+
+        guard let firstRequirement = normalizedRequirements.first else {
+            return "Provider configuration is incomplete."
+        }
+
+        if normalizedRequirements.count == 1 {
+            return
+                "Add a \(firstRequirement.provider.displayName) API key to use \(firstRequirement.provider.displayName) for \(firstRequirement.step.displayName)."
+        }
+
+        let detail =
+            normalizedRequirements
+            .map { "\($0.provider.displayName) for \($0.step.displayName)" }
+            .joined(separator: ", ")
+        return "Add API keys for \(detail) before starting dictation."
     }
 
     var preservesRecoveredTextInClipboard: Bool {
@@ -195,25 +216,6 @@ enum DictationFailure: LocalizedError, Equatable, Sendable {
 
         if case AppleSpeechAssetError.unsupportedLocale = error { return .unsupportedLocale }
 
-        if let speechError = error as? SpeechServiceError {
-            switch speechError {
-            case .microphonePermissionDenied:
-                return .microphonePermissionDenied
-            case .unsupportedLocale:
-                return .unsupportedLocale
-            case .unsupportedAudioFormat:
-                return .unsupportedAudioFormat
-            case .failedToStart:
-                return .failedToStart
-            case .emptyTranscription:
-                return .emptyTranscription
-            case .alreadyRecording:
-                return .alreadyRecording
-            case .notRecording:
-                return .notRecording
-            }
-        }
-
         if let openAIError = error as? OpenAIError {
             switch openAIError {
             case .missingAPIKey(let provider):
@@ -228,13 +230,6 @@ enum DictationFailure: LocalizedError, Equatable, Sendable {
                 return .invalidResponse(provider: .openAI)
             case .fileNotFound(let url):
                 return .unknown(message: "The audio file could not be found at \(url.path).")
-            }
-        }
-
-        if let configurationError = error as? ProviderConfigurationError {
-            switch configurationError {
-            case .missingRequirements(let requirements):
-                return .missingProviderConfiguration(requirements: requirements)
             }
         }
 

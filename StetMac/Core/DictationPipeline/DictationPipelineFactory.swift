@@ -1,3 +1,5 @@
+import Speech
+import os
 import Foundation
 import StetAI
 import StetCore
@@ -10,7 +12,6 @@ struct DictationPipeline: Sendable {
     let rewriteConfiguration: RewriteProviderConfiguration?
     var rewriteProvider: DictationProvider? { rewriteConfiguration?.provider }
     let preferredSpellings: [String]
-    let usesAudienceAwareLocalPrompts: Bool
     let recordsNoHotwordTranscript: Bool
     let injectedHotwords: [HotwordLearningTerm]
 }
@@ -60,59 +61,38 @@ struct DictationPipelineFactory: Sendable {
     func makePipeline(
         from snapshot: DictationSettingsSnapshot
     ) async throws -> DictationPipeline {
-        let route = try DictationExecutionRouteResolver.resolve(
-            snapshot: snapshot
+        let transcriptionService = try makeLocalTranscriptionService()
+        let preferredSpellings = snapshot.personalDictionary
+        let rawRecords =
+            snapshot.personalDictionaryRecords.isEmpty
+            ? FunASRNanoHotwordPrompt.records(from: preferredSpellings)
+            : snapshot.personalDictionaryRecords
+        let rankedRecords = DictionaryTermRanker.rankedActiveRecords(
+            from: rawRecords,
+            stats: snapshot.personalDictionaryTermStats
         )
-        let transcriptionService: any AudioFileTranscriptionService
-        let transcriptionLanguageCode: String?
-        let promptProvider: (@Sendable () async -> String?)?
-        let rewriteConfiguration: RewriteProviderConfiguration?
-        let preferredSpellings: [String]
-        let usesAudienceAwareLocalPrompts: Bool
-        let injectedHotwords: [HotwordLearningTerm]
-
-        switch route {
-        case .direct(let direct):
-            transcriptionService = try makeLocalTranscriptionService()
-
-            transcriptionLanguageCode = snapshot.transcriptionPrimaryLanguage
-            preferredSpellings = direct.preferredSpellings
-            let rawRecords =
-                snapshot.personalDictionaryRecords.isEmpty
-                ? FunASRNanoHotwordPrompt.records(from: preferredSpellings)
-                : snapshot.personalDictionaryRecords
-            let rankedRecords = DictionaryTermRanker.rankedActiveRecords(
-                from: rawRecords,
-                stats: snapshot.personalDictionaryTermStats
-            )
-            let excludedHotwordKeys = Set(HotwordLearningReviewStore().excludedTerms().map { $0.lowercased() })
-            let injectableRecords = rankedRecords.filter { !excludedHotwordKeys.contains($0.term.lowercased()) }
-            injectedHotwords =
-                snapshot.transcriptionEngine == .funASRNano
-                ? FunASRNanoHotwordPrompt.selectedRecords(
-                    from: injectableRecords,
-                    preservingOrder: true
-                ).map {
-                    HotwordLearningTerm(term: $0.term, source: $0.source)
-                } : []
-            promptProvider = Self.makePromptProvider(
-                records: injectableRecords,
-                engine: snapshot.transcriptionEngine,
+        let excludedHotwordKeys = Set(HotwordLearningReviewStore().excludedTerms().map { $0.lowercased() })
+        let injectableRecords = rankedRecords.filter { !excludedHotwordKeys.contains($0.term.lowercased()) }
+        let injectedHotwords: [HotwordLearningTerm] =
+            snapshot.transcriptionEngine == .funASRNano
+            ? FunASRNanoHotwordPrompt.selectedRecords(
+                from: injectableRecords,
                 preservingOrder: true
-            )
-            usesAudienceAwareLocalPrompts = true
-
-            rewriteConfiguration = direct.rewriteEnabled ? direct.rewriteConfiguration : nil
-        }
-
+            ).map {
+                HotwordLearningTerm(term: $0.term, source: $0.source)
+            } : []
+        let promptProvider = Self.makePromptProvider(
+            records: injectableRecords,
+            engine: snapshot.transcriptionEngine,
+            preservingOrder: true
+        )
         return DictationPipeline(
             transcriptionService: transcriptionService,
-            transcriptionLanguageCode: transcriptionLanguageCode,
+            transcriptionLanguageCode: snapshot.transcriptionPrimaryLanguage,
             promptProvider: promptProvider,
             rewriteExecutor: rewriteExecutor,
-            rewriteConfiguration: rewriteConfiguration,
+            rewriteConfiguration: snapshot.isRewriteEnabled ? snapshot.rewriteProviderConfiguration : nil,
             preferredSpellings: preferredSpellings,
-            usesAudienceAwareLocalPrompts: usesAudienceAwareLocalPrompts,
             recordsNoHotwordTranscript: recordsNoHotwordTranscript
                 ?? (snapshot.transcriptionEngine == .funASRNano),
             injectedHotwords: injectedHotwords
@@ -123,7 +103,32 @@ struct DictationPipelineFactory: Sendable {
     nonisolated static func makeLiveLocalTranscriptionService(
         configuration: any ModelStorageConfiguration = UserDefaultsModelStorage()
     ) throws -> any AudioFileTranscriptionService {
-        try LocalTranscriptionServiceFactory.make(configuration: configuration)
+        let stored = configuration.transcriptionEngine
+        let logger = Logger(
+            subsystem: Bundle.main.bundleIdentifier ?? "com.openwhispr.Stet",
+            category: "PipelineFactory"
+        )
+        logger.info("DictationPipelineFactory selected local engine=\(stored.rawValue)")
+
+        switch stored {
+        case .appleSpeech:
+            if #available(macOS 26.0, *), SpeechTranscriber.isAvailable {
+                return AppleSpeechTranscriptionService()
+            }
+            logger.warning("Apple Speech is unavailable; falling back to Fun-ASR Nano.")
+            return try FunASRNanoTranscriptionService()
+        case .fluidAudio:
+            do {
+                return try FluidAudioTranscriptionService()
+            } catch {
+                logger.warning(
+                    "Selected transcription engine unavailable (\(error.localizedDescription)); falling back to Fun-ASR Nano."
+                )
+                return try FunASRNanoTranscriptionService()
+            }
+        case .funASRNano:
+            return try FunASRNanoTranscriptionService()
+        }
     }
 
     nonisolated static func makeTranscriptionPrompt(

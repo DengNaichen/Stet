@@ -1693,7 +1693,7 @@ private actor TestAudioPostProcessor: AudioPostProcessing {
 
 private actor TestAudioCaptureService: AudioCaptureService, AudioLevelSource {
     private let audioFileURL: URL
-    private let audioLevelBridge = AudioLevelBridge()
+    private let audioLevelBridge = LatestValueBroadcast<Double>()
     private var startCount = 0
     private var activationCount = 0
     private var stopCount = 0
@@ -1727,12 +1727,14 @@ private actor TestAudioCaptureService: AudioCaptureService, AudioLevelSource {
     func stopRecording() async throws -> (url: URL, duration: TimeInterval?) {
         stopCount += 1
         await stopGate?.wait()
+        audioLevelBridge.emit(0)
         return (audioFileURL, audioDurationSeconds)
     }
 
     func cancelRecording() async {
         cancelCount += 1
         await cancelGate?.wait()
+        audioLevelBridge.emit(0)
     }
 
     func prewarm() async {}
