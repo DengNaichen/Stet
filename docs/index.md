@@ -10,7 +10,6 @@
 - [rules/index.md](rules/index.md)：跨端 coding、product、security 判断规则。
 - [specs/index.md](specs/index.md)：完整软件需求目录。
 - [research/INDEX.md](research/INDEX.md)：研究记录的证据范围、已知局限和后续关系。
-- [reference/README.md](../reference/README.md)：Apple 平台参考库（按需读）。
 
 ## 端内地图
 

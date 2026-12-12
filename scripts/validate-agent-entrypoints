@@ -17,8 +17,6 @@ docs/rules/CODING.md
 docs/rules/SECURITY.md
 docs/rules/PRODUCT_SENSE.md
 AGENTS.md
-reference/README.md
-reference/apple-platform/index.md
 CLAUDE.md
 .cursor/worktrees.json
 scripts/setup-worktree

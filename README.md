@@ -64,7 +64,6 @@ See the [`Makefile`](Makefile) for all available targets. For repository convent
 - [`StetMobile/`](StetMobile/) — iOS app, keyboard extension, and Live Activity
 - [`Packages/StetEngine/`](Packages/StetEngine/) — shared Swift package
 - [`docs/`](docs/) — architecture, specifications, release, and development documentation
-- [`reference/`](reference/) — Apple platform reference material
 
 ## Privacy and runtime files
 

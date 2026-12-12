@@ -20,7 +20,7 @@ class RoutingTests(unittest.TestCase):
         for path in (
             changes.COMPATIBILITY, "Packages/StetEngine/Sources/StetAI/Resources/rewrite-models.json", "docs/specs/app-compatibility.md", "README.md",
             "prototype/README.md", "prototype/ios-keyboard/index.html",
-            "reference/apple-platform/index.md", ".github/WORKFLOWS.md", "AGENTS.md",
+            ".github/WORKFLOWS.md", "AGENTS.md",
             "scripts/validate-app-compatibility.py", "scripts/validate-rewrite-models.py", "scripts/validate-agent-entrypoints",
         ):
             with self.subTest(path=path):
