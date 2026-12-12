@@ -79,32 +79,12 @@ struct SpeechSettingsDetailView: View {
                 }
             }
 
-            HStack(spacing: 12) {
-                SettingsRowLabel("Speech Model", systemImage: "waveform")
-                Spacer()
-                speechAssetTrailingView(for: viewModel.speechAssetStatus) {
-                    Task { await viewModel.downloadSpeechAsset() }
-                }
-            }
-
-            if case .failed(let message) = viewModel.speechAssetStatus {
-                Text(message)
-                    .font(.footnote)
-                    .foregroundStyle(.red)
+            SpeechAssetStatusRow(title: "Speech Model", status: viewModel.speechAssetStatus) {
+                Task { await viewModel.downloadSpeechAsset() }
             }
             if let secondaryStatus = viewModel.secondarySpeechAssetStatus {
-                HStack(spacing: 12) {
-                    SettingsRowLabel("English Speech Model", systemImage: "waveform")
-                    Spacer()
-                    speechAssetTrailingView(for: secondaryStatus) {
-                        Task { await viewModel.downloadSecondarySpeechAsset() }
-                    }
-                }
-
-                if case .failed(let message) = secondaryStatus {
-                    Text(message)
-                        .font(.footnote)
-                        .foregroundStyle(.red)
+                SpeechAssetStatusRow(title: "English Speech Model", status: secondaryStatus) {
+                    Task { await viewModel.downloadSecondarySpeechAsset() }
                 }
             }
         } header: {
@@ -149,7 +129,8 @@ struct SpeechSettingsDetailView: View {
                 HStack {
                     Text("Verify & Save Key")
                     Spacer()
-                    qwenValidationIndicator(viewModel.qwenKeyValidationState)
+                    ValidationStateIndicator(
+                        state: viewModel.qwenKeyValidationState, saved: viewModel.hasConfiguredQwenAPIKey)
                 }
             }
             .disabled(viewModel.qwenKeyValidationState == .validating)
@@ -166,11 +147,16 @@ struct SpeechSettingsDetailView: View {
         }
     }
 
-    @ViewBuilder
-    private func qwenValidationIndicator(_ state: RewriteSettingsViewModel.QwenKeyValidationState) -> some View {
+}
+
+private struct ValidationStateIndicator: View {
+    let state: RewriteCredentialEditor.ValidationState
+    var saved = false
+
+    @ViewBuilder var body: some View {
         switch state {
         case .idle:
-            if viewModel.hasConfiguredQwenAPIKey {
+            if saved {
                 Label("Saved", systemImage: "checkmark.circle.fill")
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(.secondary)
@@ -188,20 +174,31 @@ struct SpeechSettingsDetailView: View {
         }
     }
 
-    @ViewBuilder
-    private func speechAssetTrailingView(
-        for status: AppleSpeechAssetStatus, download: @escaping () -> Void
-    ) -> some View {
-        switch status {
-        case .checking:
-            HStack(spacing: 6) {
-                ProgressView()
-                    .controlSize(.small)
-                Text("Checking")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
+}
 
+private struct SpeechAssetStatusRow: View {
+    let title: String
+    let status: AppleSpeechAssetStatus
+    let download: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            SettingsRowLabel(title, systemImage: "waveform")
+            Spacer()
+            trailing
+        }
+        if case .failed(let message) = status {
+            Text(message).font(.footnote).foregroundStyle(.red)
+        }
+    }
+
+    @ViewBuilder private var trailing: some View {
+        switch status {
+        case .checking, .downloading:
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                Text(status == .checking ? "Checking" : "Downloading").font(.subheadline).foregroundStyle(.secondary)
+            }
         case .installed:
             HStack(spacing: 6) {
                 Circle()
@@ -218,15 +215,6 @@ struct SpeechSettingsDetailView: View {
                 .buttonBorderShape(.capsule)
                 .controlSize(.small)
                 .tint(.primary)
-
-        case .downloading:
-            HStack(spacing: 6) {
-                ProgressView()
-                    .controlSize(.small)
-                Text("Downloading")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
 
         case .unsupportedLocale, .unavailable, .requiresOS26:
             Text("Unsupported")
@@ -412,7 +400,7 @@ struct AIRewriteSettingsDetailView: View {
                 HStack {
                     Text("Verify & Save Key")
                     Spacer()
-                    validationIndicator(viewModel.credentials.validationState)
+                    ValidationStateIndicator(state: viewModel.credentials.validationState)
                 }
             }
             .disabled(viewModel.credentials.validationState == .validating)
@@ -429,27 +417,10 @@ struct AIRewriteSettingsDetailView: View {
         }
     }
 
-    @ViewBuilder
-    private func validationIndicator(_ state: RewriteCredentialEditor.ValidationState) -> some View {
-        switch state {
-        case .idle:
-            EmptyView()
-        case .validating:
-            ProgressView()
-                .controlSize(.small)
-        case .success:
-            Label("Verified", systemImage: "checkmark.circle.fill")
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(.green)
-        case .failed:
-            Image(systemName: "xmark.circle.fill")
-                .foregroundStyle(.red)
-        }
-    }
 }
 
 struct AppearanceSettingsDetailView: View {
-    @Binding var themeRawValue: String
+    @StoredMobileTheme private var selectedTheme
 
     private let columns = [
         GridItem(.flexible(), spacing: 14),
@@ -492,7 +463,7 @@ struct AppearanceSettingsDetailView: View {
                         let isSelected = selectedTheme == theme
                         Button {
                             withAnimation(.spring(response: 0.3, dampingFraction: 1.0)) {
-                                themeRawValue = theme.rawValue
+                                selectedTheme = theme
                             }
                         } label: {
                             VStack(spacing: 8) {
@@ -528,7 +499,4 @@ struct AppearanceSettingsDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    private var selectedTheme: MobileDictationVisualTheme {
-        MobileDictationVisualTheme(rawValue: themeRawValue) ?? .egg
-    }
 }

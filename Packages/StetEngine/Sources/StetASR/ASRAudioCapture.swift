@@ -17,11 +17,15 @@ nonisolated struct ASRAudioFrame: Sendable, Equatable {
 nonisolated enum ASRAudioCaptureError: Error, LocalizedError, Sendable, Equatable {
     case audioUnavailable
     case consumerAlreadyActive
+    case audioFormatUnavailable
+    case audioConversionFailed
 
     var errorDescription: String? {
         switch self {
         case .audioUnavailable:
             "Audio input is unavailable."
+        case .audioFormatUnavailable: "Apple Speech could not find a compatible audio format."
+        case .audioConversionFailed: "Microphone audio could not be converted for Apple Speech."
         case .consumerAlreadyActive:
             "Another speech recognizer is already consuming audio."
         }
@@ -31,10 +35,13 @@ nonisolated enum ASRAudioCaptureError: Error, LocalizedError, Sendable, Equatabl
 typealias ASRAudioFrameHandler =
     @Sendable (Result<ASRAudioFrame, ASRAudioCaptureError>) -> Void
 
-nonisolated protocol ASRAudioCapturing: AnyObject, Sendable {
+typealias ASRCaptureHandler = @Sendable (Result<ASRAudioFrame, any Error>) -> Void
+
+@MainActor
+protocol ASRAudioCapturing: AnyObject, Sendable {
     func prepare() async throws
-    func start(handler: @escaping ASRAudioFrameHandler) async throws
-    func stop()
+    func start(generation: UUID, handler: @escaping ASRCaptureHandler) async throws
+    func stop(generation: UUID)
     func reset() async throws
     func teardown()
 }
@@ -114,26 +121,30 @@ nonisolated protocol ASRAudioCaptureHardware: AnyObject, Sendable {
 
 nonisolated private final class ASRAudioFrameGate: @unchecked Sendable {
     private let lock = NSLock()
-    private var handler: ASRAudioFrameHandler?
+    private var handler: ASRCaptureHandler?
+    private var generation: UUID?
 
-    func open(handler: @escaping ASRAudioFrameHandler) throws {
+    func open(generation: UUID, handler: @escaping ASRCaptureHandler) throws {
         try lock.withLock {
             guard self.handler == nil else {
                 throw ASRAudioCaptureError.consumerAlreadyActive
             }
+            self.generation = generation
             self.handler = handler
         }
     }
 
-    func close() {
+    func close(generation: UUID? = nil) {
         lock.withLock {
+            guard generation == nil || self.generation == generation else { return }
+            self.generation = nil
             handler = nil
         }
     }
 
     func send(_ result: Result<ASRAudioFrame, ASRAudioCaptureError>) {
-        let handler: ASRAudioFrameHandler? = lock.withLock { self.handler }
-        handler?(result)
+        let handler = lock.withLock { self.handler }
+        handler?(result.mapError { $0 as any Error })
     }
 }
 
@@ -178,39 +189,39 @@ nonisolated final class PersistentASRAudioCapture: ASRAudioCapturing, @unchecked
         self.notificationCenter = notificationCenter
     }
 
-    func prepare() async throws {
+    nonisolated func prepare() async throws {
         let resolution = try await hardware.prepare(frameHandler: makeFrameHandler())
         registerRouteChangeObserver()
         logResolution(resolution, event: "capture_prepared")
     }
 
-    func start(handler: @escaping ASRAudioFrameHandler) async throws {
+    nonisolated func start(generation: UUID, handler: @escaping ASRCaptureHandler) async throws {
         if !hardware.isRunning {
             try await prepare()
         }
         guard hardware.isRunning else {
             throw ASRAudioCaptureError.audioUnavailable
         }
-        try frameGate.open(handler: handler)
+        try frameGate.open(generation: generation, handler: handler)
         Self.logger.info(
             "event=frame_gate_opened strategy=\(self.strategy.rawValue, privacy: .public)"
         )
     }
 
-    func stop() {
-        frameGate.close()
+    nonisolated func stop(generation: UUID) {
+        frameGate.close(generation: generation)
         Self.logger.info(
             "event=frame_gate_closed strategy=\(self.strategy.rawValue, privacy: .public) hardware_running=\(self.hardware.isRunning, privacy: .public)"
         )
     }
 
-    func reset() async throws {
+    nonisolated func reset() async throws {
         let resolution = try await hardware.rebuild(frameHandler: makeFrameHandler())
         registerRouteChangeObserver()
         logResolution(resolution, event: "capture_reset")
     }
 
-    func teardown() {
+    nonisolated func teardown() {
         frameGate.close()
         unregisterRouteChangeObserver()
         let task = routeRecoveryLock.withLock { () -> Task<Void, Never>? in
@@ -711,4 +722,84 @@ nonisolated final class AVAudioEngineASRAudioCaptureHardware:
             }.value
         }
     #endif
+}
+
+// MARK: - Audio Conversion Helper
+
+nonisolated struct AudioConversion {
+    let sourceFormat: AVAudioFormat
+    let converter: AVAudioConverter?
+
+    init(outputFormat: AVAudioFormat) throws {
+        guard
+            let sourceFormat = AVAudioFormat(
+                commonFormat: .pcmFormatFloat32,
+                sampleRate: ASRAudioFrame.sampleRate,
+                channels: 1,
+                interleaved: false
+            )
+        else { throw ASRAudioCaptureError.audioFormatUnavailable }
+        self.sourceFormat = sourceFormat
+        if sourceFormat == outputFormat {
+            converter = nil
+        } else {
+            guard let converter = AVAudioConverter(from: sourceFormat, to: outputFormat) else {
+                throw ASRAudioCaptureError.audioFormatUnavailable
+            }
+            self.converter = converter
+        }
+    }
+
+    func convert(_ samples: [Float]) throws -> AVAudioPCMBuffer {
+        let frameCount = AVAudioFrameCount(samples.count)
+        guard let source = AVAudioPCMBuffer(pcmFormat: sourceFormat, frameCapacity: frameCount),
+            let channel = source.floatChannelData?[0]
+        else { throw ASRAudioCaptureError.audioConversionFailed }
+        samples.withUnsafeBufferPointer { pointer in
+            if let address = pointer.baseAddress {
+                channel.update(from: address, count: pointer.count)
+            }
+        }
+        source.frameLength = frameCount
+
+        guard let converter else { return source }
+        let ratio = converter.outputFormat.sampleRate / sourceFormat.sampleRate
+        let capacity = AVAudioFrameCount(ceil(Double(frameCount) * ratio)) + 16
+        let output = try makeOutput(for: converter, capacity: capacity)
+        var suppliedInput = false
+        var error: NSError?
+        let status = converter.convert(to: output, error: &error) { _, inputStatus in
+            if suppliedInput {
+                inputStatus.pointee = .noDataNow
+                return nil
+            }
+            suppliedInput = true
+            inputStatus.pointee = .haveData
+            return source
+        }
+        guard status != .error else { throw error ?? ASRAudioCaptureError.audioConversionFailed }
+        return output
+    }
+
+    func flush(_ consume: (AVAudioPCMBuffer) throws -> Void) throws {
+        guard let converter else { return }
+        while true {
+            let output = try makeOutput(for: converter, capacity: 4096)
+            var error: NSError?
+            let status = converter.convert(to: output, error: &error) { _, inputStatus in
+                inputStatus.pointee = .endOfStream
+                return nil
+            }
+            guard status != .error else { throw error ?? ASRAudioCaptureError.audioConversionFailed }
+            try consume(output)
+            guard status == .haveData, output.frameLength > 0 else { return }
+        }
+    }
+
+    private func makeOutput(for converter: AVAudioConverter, capacity: AVAudioFrameCount) throws -> AVAudioPCMBuffer {
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: converter.outputFormat, frameCapacity: capacity) else {
+            throw ASRAudioCaptureError.audioConversionFailed
+        }
+        return buffer
+    }
 }

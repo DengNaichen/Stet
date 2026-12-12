@@ -9,10 +9,7 @@ struct SenseVoiceView: View {
     var isRewriteEnabled: Bool = false
     var onOpenSettings: (() -> Void)?
 
-    @AppStorage(
-        MobileDictationVisualTheme.mobileStorageKey,
-        store: MobileDictationVisualTheme.mobileDefaults
-    ) private var themeRawValue = MobileDictationVisualTheme.egg.rawValue
+    @StoredMobileTheme private var selectedTheme
 
     @State private var didCopyTranscript = false
     @State private var copyResetTask: Task<Void, Never>?
@@ -81,7 +78,7 @@ struct SenseVoiceView: View {
                     Menu {
                         ForEach(MobileDictationVisualTheme.allCases) { theme in
                             Button {
-                                themeRawValue = theme.rawValue
+                                selectedTheme = theme
                             } label: {
                                 if theme == selectedTheme {
                                     Label(theme.title, systemImage: "checkmark")
@@ -106,13 +103,13 @@ struct SenseVoiceView: View {
     private var statusHeaderBar: some View {
         HStack(spacing: 8) {
             Circle()
-                .fill(statusDotColor)
+                .fill(status.dot)
                 .frame(width: 8, height: 8)
-                .shadow(color: statusDotColor.opacity(0.45), radius: 4)
+                .shadow(color: status.dot.opacity(0.45), radius: 4)
 
-            Text(statusHeadline)
+            Text(status.headline)
                 .font(.subheadline.weight(.medium))
-                .foregroundStyle(statusColor)
+                .foregroundStyle(isFailedState ? Color.red : Color.primary)
                 .lineLimit(1)
 
             Spacer(minLength: 8)
@@ -271,11 +268,11 @@ struct SenseVoiceView: View {
                     .background(Color(.tertiarySystemFill), in: Circle())
 
                 VStack(spacing: 6) {
-                    Text(emptyHeadlineText)
+                    Text(viewModel.state == .recording ? "Listening…" : "Ready to Dictate")
                         .font(.headline)
                         .foregroundStyle(.primary)
 
-                    Text(emptySubtitleText)
+                    Text("Tap the orb below to test here, or switch to the Stet keyboard in any app.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -379,7 +376,7 @@ struct SenseVoiceView: View {
             .frame(height: 138)
             .animation(.spring(response: 0.35, dampingFraction: 1.0), value: usesListeningShader)
 
-            Text(dockHintText)
+            Text(status.hint)
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(.secondary)
         }
@@ -402,66 +399,27 @@ struct SenseVoiceView: View {
     }
 
     private var isFailedState: Bool {
-        if case .failed = viewModel.state {
-            return true
-        }
+        if case .failed = viewModel.state { return true }
         return false
     }
 
     private var idleButtonBackground: Color {
-        if isFailedState {
-            return .red
-        }
-        return viewModel.canToggleRecording ? Color.primary : Color(.systemGray3)
+        if isFailedState { return .red }
+        return viewModel.canToggleRecording ? .primary : Color(.systemGray3)
     }
 
-    private var usesListeningShader: Bool {
+    private var usesListeningShader: Bool { viewModel.state == .recording || isListeningShaderPaused }
+    private var isListeningShaderPaused: Bool { viewModel.state == .processing || viewModel.state == .rewriting }
+
+    private var status: (headline: String, hint: String, dot: Color) {
         switch viewModel.state {
-        case .recording, .processing, .rewriting:
-            true
-        case .loading, .idle, .starting, .failed:
-            false
-        }
-    }
-
-    private var isListeningShaderPaused: Bool {
-        switch viewModel.state {
-        case .processing, .rewriting:
-            true
-        case .loading, .idle, .starting, .recording, .failed:
-            false
-        }
-    }
-
-    private var emptyHeadlineText: String {
-        switch viewModel.state {
-        case .recording:
-            "Listening…"
-        default:
-            "Ready to Dictate"
-        }
-    }
-
-    private var emptySubtitleText: String {
-        "Tap the orb below to test here, or switch to the Stet keyboard in any app."
-    }
-
-    private var statusHeadline: String {
-        switch viewModel.state {
-        case .loading:
-            return "Preparing Apple Speech…"
-        case .idle:
-            return "On-Device Ready"
-        case .starting:
-            return "Starting Microphone…"
-        case .recording:
-            return "Listening On-Device…"
-        case .processing:
-            return "Finalizing Transcript…"
-        case .rewriting:
-            return "Polishing with AI…"
-        case .failed:
-            return "Setup Attention Needed"
+        case .loading: ("Preparing Apple Speech…", "Preparing speech recognition…", .orange)
+        case .idle: ("On-Device Ready", "Tap to speak", .green)
+        case .starting: ("Starting Microphone…", "Opening microphone…", .orange)
+        case .recording: ("Listening On-Device…", "Tap orb to stop", .red)
+        case .processing: ("Finalizing Transcript…", "Finishing on-device speech…", .indigo)
+        case .rewriting: ("Polishing with AI…", "Applying cloud rewrite…", .indigo)
+        case .failed: ("Setup Attention Needed", "Tap to retry", .red)
         }
     }
 
@@ -470,44 +428,6 @@ struct SenseVoiceView: View {
             return "Download the on-device speech model in Settings, or tap Retry after granting microphone access."
         }
         return "Check microphone permission in iOS Settings and tap Retry."
-    }
-
-    private var dockHintText: String {
-        switch viewModel.state {
-        case .loading:
-            return "Preparing speech recognition…"
-        case .idle:
-            return "Tap to speak"
-        case .starting:
-            return "Opening microphone…"
-        case .recording:
-            return "Tap orb to stop"
-        case .processing:
-            return "Finishing on-device speech…"
-        case .rewriting:
-            return "Applying cloud rewrite…"
-        case .failed:
-            return "Tap to retry"
-        }
-    }
-
-    private var statusDotColor: Color {
-        switch viewModel.state {
-        case .idle:
-            return .green
-        case .loading, .starting:
-            return .orange
-        case .recording:
-            return .red
-        case .processing, .rewriting:
-            return .indigo
-        case .failed:
-            return .red
-        }
-    }
-
-    private var statusColor: Color {
-        isFailedState ? .red : .primary
     }
 
     private func timingBreakdownStrip(_ record: DictationTimingRecord) -> some View {
@@ -592,9 +512,6 @@ struct SenseVoiceView: View {
         }
     }
 
-    private var selectedTheme: MobileDictationVisualTheme {
-        MobileDictationVisualTheme(rawValue: themeRawValue) ?? .egg
-    }
 }
 
 private struct DictationTimingHistorySheet: View {

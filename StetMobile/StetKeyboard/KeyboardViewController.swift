@@ -26,9 +26,111 @@ private enum BottomUtilityMode: Equatable {
     case undoLastDictation
 }
 
-private enum NativeKeycapKind {
-    case glass
-    case secondary
+private struct KeySpec {
+    let button: UIButton
+    let id: String
+    let label: String
+    var title: String?
+    var image: String?
+    var font: UIFont?
+    var pointSize: CGFloat = 17
+    var glass = false
+    var corner: CGFloat?
+    var width: CGFloat?
+    var height: CGFloat = KeyboardViewController.Layout.bottomRowHeight
+    var action: Selector?
+    var events: UIControl.Event = .touchUpInside
+}
+
+private extension UIButton {
+    func applyKeycap(_ spec: KeySpec, target: AnyObject) {
+        var cap: UIButton.Configuration = spec.glass ? .glass() : .gray()
+        cap.cornerStyle = spec.corner == nil ? .capsule : .fixed
+        if let corner = spec.corner { cap.background.cornerRadius = corner }
+        cap.baseForegroundColor = .label
+        cap.contentInsets = .init(top: 0, leading: 4, bottom: 0, trailing: 4)
+        cap.title = spec.title
+        if let image = spec.image {
+            cap.image = UIImage(systemName: image)
+            cap.preferredSymbolConfigurationForImage = .init(pointSize: spec.pointSize, weight: .regular)
+        }
+        if let font = spec.font {
+            cap.titleTextAttributesTransformer = .init { attributes in
+                var updated = attributes
+                updated.font = font
+                return updated
+            }
+        }
+        configuration = cap
+        accessibilityIdentifier = spec.id
+        accessibilityLabel = spec.label
+        translatesAutoresizingMaskIntoConstraints = false
+        heightAnchor.constraint(equalToConstant: spec.height).isActive = true
+        if let width = spec.width { widthAnchor.constraint(equalToConstant: width).isActive = true }
+        if let action = spec.action { addTarget(target, action: action, for: spec.events) }
+    }
+
+    func applyKeycap(_ update: (inout UIButton.Configuration) -> Void) {
+        guard var cap = configuration else { return }
+        update(&cap)
+        configuration = cap
+    }
+}
+
+@MainActor
+private final class KeyboardDeleteRepeater {
+    private var timer: Timer?
+
+    func start(_ delete: @escaping @MainActor () -> Void) {
+        stop()
+        delete()
+        // Initial hold plus the first repeat interval, matching the native key cadence.
+        let timer = Timer.scheduledTimer(withTimeInterval: 0.06, repeats: true) { _ in
+            MainActor.assumeIsolated { delete() }
+        }
+        timer.fireDate = Date(timeIntervalSinceNow: 0.35 + 0.06)
+        self.timer = timer
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+    }
+}
+
+private final class KeyboardBannerView: UIButton {
+    private(set) var action: KeyboardSetupAction?
+
+    func configure() {
+        var cap = UIButton.Configuration.glass()
+        cap.cornerStyle = .capsule
+        cap.baseForegroundColor = .label
+        cap.contentInsets = .init(top: 5, leading: 14, bottom: 5, trailing: 14)
+        cap.titleTextAttributesTransformer = .init { attributes in
+            var updated = attributes
+            updated.font = .preferredFont(forTextStyle: .caption1)
+            return updated
+        }
+        cap.imagePlacement = .trailing
+        cap.imagePadding = 6
+        configuration = cap
+        translatesAutoresizingMaskIntoConstraints = false
+        isHidden = true
+    }
+
+    func show(_ message: String, action: KeyboardSetupAction?) {
+        self.action = action
+        applyKeycap {
+            $0.title = message
+            $0.image = action == nil ? nil : UIImage(systemName: "arrow.up.forward.app")
+        }
+        isHidden = false
+    }
+
+    func hide() {
+        action = nil
+        isHidden = true
+    }
 }
 
 private enum KeyboardSetupAction: Equatable {
@@ -46,7 +148,7 @@ private enum KeyboardSetupAction: Equatable {
 }
 
 final class KeyboardViewController: UIInputViewController {
-    private enum Layout {
+    fileprivate enum Layout {
         static let keyboardHeight: CGFloat = 214
         static let topInset: CGFloat = 12
         static let horizontalInset: CGFloat = 10
@@ -82,18 +184,20 @@ final class KeyboardViewController: UIInputViewController {
     private let spaceButton = UIButton(type: .system)
     private let returnButton = UIButton(type: .system)
 
-    private let statusBannerButton = UIButton(type: .system)
+    private let banner = KeyboardBannerView(type: .system)
     private let partialTranscriptLabel = UILabel()
     private let thinkingOrbView = KeyboardThinkingOrbCanvasView()
 
     private let webAudioCapture = WebAudioCapture()
     private let speechSettingsStore = SpeechRecognitionSettingsStore()
     private let rewriteSettingsStore = StetMobileAppGroup.makeRewriteSettings()
-    private lazy var engine: KeyboardHybridSpeechEngine = {
-        let engine = KeyboardHybridSpeechEngine(
+    private let dictionary = DictionaryModel.appGroupReader()
+    private lazy var engine: SwitchingSpeechEngine = {
+        let engine = SwitchingSpeechEngine(
             settingsStore: speechSettingsStore,
-            dictionary: AppGroupDictionaryReader(),
-            audioCapture: webAudioCapture
+            dictionary: dictionary,
+            audioCapture: webAudioCapture,
+            legacyEngine: LegacySFSpeechDictationEngine(dictionary: dictionary)
         )
         engine.onVolumeUpdate = { [weak self] level in
             guard let self, self.buttonState == .recording else { return }
@@ -108,7 +212,7 @@ final class KeyboardViewController: UIInputViewController {
         permissionProvider: ExistingMicrophonePermissionProvider(),
         postProcessor: SettingsTranscriptPostProcessor(
             settingsStore: rewriteSettingsStore,
-            dictionary: AppGroupDictionaryReader()
+            dictionary: dictionary
         ),
         observesAudioSessionNotifications: false,
         timingStore: .shared,
@@ -120,16 +224,13 @@ final class KeyboardViewController: UIInputViewController {
     private var isVisible = false
     private var latestVolume: Double = 0
     private var activeSessionId: String?
-    private var activeStatusAction: KeyboardSetupAction?
     private var undoTracker = KeyboardLastDictationUndoTracker()
     private var cursorTrackpad = KeyboardCursorTrackpad()
     private var spacePanGesture: UIPanGestureRecognizer?
     private var eventsTask: Task<Void, Never>?
     private var preflightTask: Task<Void, Never>?
-    private var doneResetTimer: Timer?
-    private var errorResetTimer: Timer?
-    private var deleteInitialTimer: Timer?
-    private var deleteRepeatTimer: Timer?
+    private var resetTimer: Timer?
+    private let deleteRepeater = KeyboardDeleteRepeater()
 
     private let impactFeedback = UIImpactFeedbackGenerator(style: .medium)
     private let lightImpactFeedback = UIImpactFeedbackGenerator(style: .light)
@@ -140,11 +241,16 @@ final class KeyboardViewController: UIInputViewController {
         super.viewDidLoad()
         configureSurface()
         configureKeyboardHeight()
+        configureKeys()
         configureBottomRow()
         configureWingStage()
         configureTopOverlays()
         webAudioCapture.attach(to: view)
         startCoordinatorEvents()
+        refreshControls()
+    }
+
+    private func refreshControls() {
         updateLanguageUI()
         updateReturnKeyAppearance()
         updateActionButton()
@@ -161,10 +267,7 @@ final class KeyboardViewController: UIInputViewController {
         isVisible = true
         speechSettingsStore.reloadFromDefaults()
         webAudioCapture.attach(to: view)
-        updateLanguageUI()
-        updateReturnKeyAppearance()
-        updateActionButton()
-        updateInteractiveControls(animated: false)
+        refreshControls()
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -182,10 +285,8 @@ final class KeyboardViewController: UIInputViewController {
         isVisible = false
         preflightTask?.cancel()
         preflightTask = nil
-        stopDoneResetTimer()
-        stopErrorResetTimer()
-        stopDeleteRepeat()
-        setDeleteButtonHighlighted(false)
+        resetTimer?.invalidate()
+        handleDeleteUp()
         resetSpaceTrackpad()
         hidePartialTranscript()
 
@@ -235,12 +336,6 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func configureBottomRow() {
-        configureNextKeyboardButton()
-        configureLanguageButton()
-        configureBottomUtilityButton()
-        configureSpaceButton()
-        configureReturnButton()
-
         bottomRowStack.axis = .horizontal
         bottomRowStack.alignment = .fill
         bottomRowStack.distribution = .fill
@@ -272,10 +367,8 @@ final class KeyboardViewController: UIInputViewController {
 
     private func configureWingStage() {
         view.addLayoutGuide(wingStageGuide)
-        configureLeftWing()
-        configureRightWing()
+        configureWings()
         configureActionButton()
-        configureCancelButton()
 
         view.addSubview(leftWingStack)
         view.addSubview(rightWingStack)
@@ -316,48 +409,33 @@ final class KeyboardViewController: UIInputViewController {
         ])
     }
 
-    private func configureLeftWing() {
-        leftWingStack.axis = .vertical
-        leftWingStack.alignment = .fill
-        leftWingStack.distribution = .fillEqually
-        leftWingStack.spacing = Layout.wingSpacing
-        leftWingStack.translatesAutoresizingMaskIntoConstraints = false
-
-        let symbols = KeyboardWingKeys.leftSymbols
-        let topRow = makeWingRow([
-            makeLeftSymbolButton(index: 0, symbol: symbols[0]),
-            makeLeftSymbolButton(index: 1, symbol: symbols[1]),
-        ])
-        let bottomRow = makeWingRow([
-            makeLeftSymbolButton(index: 2, symbol: symbols[2]),
-            makeLeftSymbolButton(index: 3, symbol: symbols[3]),
-        ])
-        leftWingStack.addArrangedSubview(topRow)
-        leftWingStack.addArrangedSubview(bottomRow)
+    private func configureWings() {
+        for stack in [leftWingStack, rightWingStack] {
+            stack.axis = .vertical
+            stack.distribution = .fillEqually
+            stack.spacing = Layout.wingSpacing
+            stack.translatesAutoresizingMaskIntoConstraints = false
+        }
+        let left = symbolKeys(KeyboardWingKeys.leftSymbols, prefix: "LeftSymbolButton")
+        activePunctuation = KeyboardWingKeys.rightPunctuation(for: speechSettingsStore.selectedLanguage)
+        punctuationButtons = symbolKeys(activePunctuation, prefix: "PunctuationButton")
+        leftWingStack.addArrangedSubview(makeWingRow([left[0], left[1]]))
+        leftWingStack.addArrangedSubview(makeWingRow([left[2], left[3]]))
+        rightWingStack.addArrangedSubview(makeWingRow([punctuationButtons[0], deleteButton]))
+        rightWingStack.addArrangedSubview(makeWingRow([punctuationButtons[1], punctuationButtons[2]]))
     }
 
-    private func configureRightWing() {
-        rightWingStack.axis = .vertical
-        rightWingStack.alignment = .fill
-        rightWingStack.distribution = .fillEqually
-        rightWingStack.spacing = Layout.wingSpacing
-        rightWingStack.translatesAutoresizingMaskIntoConstraints = false
-
-        configureDeleteButton()
-
-        let initialPunctuation = KeyboardWingKeys.rightPunctuation(for: speechSettingsStore.selectedLanguage)
-        activePunctuation = initialPunctuation
-
-        let firstPunct = makePunctuationButton(index: 0, symbol: initialPunctuation[0])
-        let secondPunct = makePunctuationButton(index: 1, symbol: initialPunctuation[1])
-        let thirdPunct = makePunctuationButton(index: 2, symbol: initialPunctuation[2])
-        punctuationButtons = [firstPunct, secondPunct, thirdPunct]
-
-        // Top-right corner is reserved for the native delete key.
-        let topRow = makeWingRow([firstPunct, deleteButton])
-        let bottomRow = makeWingRow([secondPunct, thirdPunct])
-        rightWingStack.addArrangedSubview(topRow)
-        rightWingStack.addArrangedSubview(bottomRow)
+    private func symbolKeys(_ symbols: [String], prefix: String) -> [UIButton] {
+        symbols.enumerated().map { index, symbol in
+            let button = UIButton(type: .system)
+            let spec = KeySpec(
+                button: button, id: "\(prefix)_\(index)",
+                label: KeyboardWingKeys.accessibilityLabel(for: symbol), title: symbol, font: .systemFont(ofSize: 19),
+                glass: true, corner: Layout.wingCornerRadius, height: Layout.wingKeyHeight,
+                action: #selector(handleSymbol(_:)))
+            button.applyKeycap(spec, target: self)
+            return button
+        }
     }
 
     private func makeWingRow(_ buttons: [UIButton]) -> UIStackView {
@@ -369,42 +447,6 @@ final class KeyboardViewController: UIInputViewController {
         row.translatesAutoresizingMaskIntoConstraints = false
         row.heightAnchor.constraint(equalToConstant: Layout.wingKeyHeight).isActive = true
         return row
-    }
-
-    private func makeLeftSymbolButton(index: Int, symbol: String) -> UIButton {
-        let button = UIButton(type: .system)
-        configureNativeKeyButton(
-            button,
-            kind: .glass,
-            title: symbol,
-            font: .systemFont(ofSize: 19, weight: .regular),
-            cornerRadius: Layout.wingCornerRadius,
-            accessibilityLabel: KeyboardWingKeys.accessibilityLabel(for: symbol),
-            width: nil,
-            height: Layout.wingKeyHeight,
-            action: #selector(handleLeftSymbolButton(_:))
-        )
-        button.tag = index
-        button.accessibilityIdentifier = "LeftSymbolButton_\(index)"
-        return button
-    }
-
-    private func makePunctuationButton(index: Int, symbol: String) -> UIButton {
-        let button = UIButton(type: .system)
-        configureNativeKeyButton(
-            button,
-            kind: .glass,
-            title: symbol,
-            font: .systemFont(ofSize: 19, weight: .regular),
-            cornerRadius: Layout.wingCornerRadius,
-            accessibilityLabel: KeyboardWingKeys.accessibilityLabel(for: symbol),
-            width: nil,
-            height: Layout.wingKeyHeight,
-            action: #selector(handlePunctuationButton(_:))
-        )
-        button.tag = index
-        button.accessibilityIdentifier = "PunctuationButton_\(index)"
-        return button
     }
 
     private func configureActionButton() {
@@ -435,104 +477,41 @@ final class KeyboardViewController: UIInputViewController {
         ])
     }
 
-    private func configureCancelButton() {
-        configureNativeKeyButton(
-            cancelButton,
-            kind: .glass,
-            systemImage: "xmark",
-            cornerRadius: nil,
-            accessibilityLabel: "Cancel Dictation",
-            width: Layout.cancelWidth,
-            height: Layout.cancelHeight,
-            action: #selector(handleCancelButton)
-        )
-        cancelButton.accessibilityIdentifier = "CancelDictationButton"
+    private func configureKeys() {
+        let callout = UIFont.preferredFont(forTextStyle: .callout)
+        let keys: [KeySpec] = [
+            .init(
+                button: cancelButton, id: "CancelDictationButton", label: "Cancel Dictation",
+                image: "xmark", glass: true, width: Layout.cancelWidth, height: Layout.cancelHeight,
+                action: #selector(handleCancelButton)),
+            .init(
+                button: deleteButton, id: "DeleteButton", label: "Delete", image: "delete.left",
+                pointSize: 18, corner: Layout.wingCornerRadius, height: Layout.wingKeyHeight,
+                action: #selector(handleDeleteDown), events: .touchDown),
+            .init(
+                button: nextKeyboardButton, id: "NextKeyboardButton", label: "Next Keyboard",
+                image: "globe", width: Layout.bottomRowHeight,
+                action: #selector(handleNextKeyboard(_:event:)), events: .allTouchEvents),
+            .init(
+                button: languageButton, id: "LanguageSwitchButton", label: "Switch Dictation Language",
+                font: .systemFont(ofSize: 15), width: Layout.bottomUtilityWidth, action: #selector(handleLanguageButton)
+            ),
+            .init(
+                button: bottomUtilityButton, id: "DismissKeyboardButton", label: "Dismiss Keyboard",
+                image: "keyboard.chevron.compact.down", width: Layout.bottomUtilityWidth,
+                action: #selector(handleBottomUtilityButton)),
+            .init(
+                button: spaceButton, id: "SpaceButton", label: "Space", title: "space",
+                font: callout, glass: true, action: #selector(handleSpaceButton)),
+            .init(
+                button: returnButton, id: "ReturnButton", label: "Return", title: "return",
+                font: callout, width: Layout.returnWidth, action: #selector(handleReturnButton)),
+        ]
+        for key in keys { key.button.applyKeycap(key, target: self) }
         cancelButton.alpha = 0
         cancelButton.isUserInteractionEnabled = false
-    }
-
-    private func configureDeleteButton() {
-        configureNativeKeyButton(
-            deleteButton,
-            kind: .secondary,
-            systemImage: "delete.left",
-            symbolPointSize: 18,
-            cornerRadius: Layout.wingCornerRadius,
-            accessibilityLabel: "Delete",
-            width: nil,
-            height: Layout.wingKeyHeight,
-            action: nil
-        )
-        deleteButton.accessibilityIdentifier = "DeleteButton"
-        deleteButton.addTarget(self, action: #selector(handleDeleteDown), for: .touchDown)
         deleteButton.addTarget(
-            self,
-            action: #selector(handleDeleteUp),
-            for: [.touchUpInside, .touchUpOutside, .touchCancel]
-        )
-    }
-
-    private func configureNextKeyboardButton() {
-        configureNativeKeyButton(
-            nextKeyboardButton,
-            kind: .secondary,
-            systemImage: "globe",
-            cornerRadius: nil,
-            accessibilityLabel: "Next Keyboard",
-            width: Layout.bottomRowHeight,
-            height: Layout.bottomRowHeight,
-            action: nil
-        )
-        nextKeyboardButton.accessibilityIdentifier = "NextKeyboardButton"
-        nextKeyboardButton.addTarget(
-            self,
-            action: #selector(handleNextKeyboard(_:event:)),
-            for: .allTouchEvents
-        )
-    }
-
-    private func configureLanguageButton() {
-        configureNativeKeyButton(
-            languageButton,
-            kind: .secondary,
-            title: KeyboardLanguageSwitch.shortBadge(for: speechSettingsStore.selectedLanguage),
-            font: .systemFont(ofSize: 15, weight: .regular),
-            cornerRadius: nil,
-            accessibilityLabel: "Switch Dictation Language",
-            width: Layout.bottomUtilityWidth,
-            height: Layout.bottomRowHeight,
-            action: #selector(handleLanguageButton)
-        )
-        languageButton.accessibilityIdentifier = "LanguageSwitchButton"
-    }
-
-    private func configureBottomUtilityButton() {
-        configureNativeKeyButton(
-            bottomUtilityButton,
-            kind: .secondary,
-            systemImage: "keyboard.chevron.compact.down",
-            cornerRadius: nil,
-            accessibilityLabel: "Dismiss Keyboard",
-            width: Layout.bottomUtilityWidth,
-            height: Layout.bottomRowHeight,
-            action: #selector(handleBottomUtilityButton)
-        )
-        bottomUtilityButton.accessibilityIdentifier = "DismissKeyboardButton"
-    }
-
-    private func configureSpaceButton() {
-        configureNativeKeyButton(
-            spaceButton,
-            kind: .glass,
-            title: "space",
-            font: .preferredFont(forTextStyle: .callout),
-            cornerRadius: nil,
-            accessibilityLabel: "Space",
-            width: nil,
-            height: Layout.bottomRowHeight,
-            action: #selector(handleSpaceButton)
-        )
-        spaceButton.accessibilityIdentifier = "SpaceButton"
+            self, action: #selector(handleDeleteUp), for: [.touchUpInside, .touchUpOutside, .touchCancel])
         spaceButton.accessibilityHint = "Swipe left or right to move the cursor"
         spaceButton.setContentHuggingPriority(.defaultLow, for: .horizontal)
         spaceButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -544,103 +523,10 @@ final class KeyboardViewController: UIInputViewController {
         spacePanGesture = pan
     }
 
-    private func configureReturnButton() {
-        configureNativeKeyButton(
-            returnButton,
-            kind: .secondary,
-            title: "return",
-            font: .preferredFont(forTextStyle: .callout),
-            cornerRadius: nil,
-            accessibilityLabel: "Return",
-            width: Layout.returnWidth,
-            height: Layout.bottomRowHeight,
-            action: #selector(handleReturnButton)
-        )
-        returnButton.accessibilityIdentifier = "ReturnButton"
-    }
-
-    private func configureNativeKeyButton(
-        _ button: UIButton,
-        kind: NativeKeycapKind,
-        systemImage: String? = nil,
-        symbolPointSize: CGFloat = 17,
-        title: String? = nil,
-        font: UIFont? = nil,
-        cornerRadius: CGFloat?,
-        accessibilityLabel: String,
-        width: CGFloat?,
-        height: CGFloat,
-        action: Selector?
-    ) {
-        var configuration = makeNativeConfiguration(kind: kind, cornerRadius: cornerRadius)
-        configuration.image = systemImage.flatMap(UIImage.init(systemName:))
-        configuration.title = title
-        configuration.baseForegroundColor = .label
-        configuration.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4)
-
-        if systemImage != nil {
-            configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(
-                pointSize: symbolPointSize,
-                weight: .regular
-            )
-        }
-
-        if let font {
-            configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
-                var updatedAttributes = attributes
-                updatedAttributes.font = font
-                return updatedAttributes
-            }
-        }
-
-        button.configuration = configuration
-        button.accessibilityLabel = accessibilityLabel
-        button.translatesAutoresizingMaskIntoConstraints = false
-        if let action {
-            button.addTarget(self, action: action, for: .touchUpInside)
-        }
-
-        var constraints = [button.heightAnchor.constraint(equalToConstant: height)]
-        if let width {
-            constraints.append(button.widthAnchor.constraint(equalToConstant: width))
-        }
-        NSLayoutConstraint.activate(constraints)
-    }
-
-    private func makeNativeConfiguration(kind: NativeKeycapKind, cornerRadius: CGFloat?) -> UIButton.Configuration {
-        var configuration: UIButton.Configuration
-        switch kind {
-        case .glass:
-            configuration = .glass()
-        case .secondary:
-            configuration = .gray()
-        }
-
-        if let cornerRadius {
-            configuration.cornerStyle = .fixed
-            configuration.background.cornerRadius = cornerRadius
-        } else {
-            configuration.cornerStyle = .capsule
-        }
-        return configuration
-    }
-
     private func configureTopOverlays() {
-        var configuration = UIButton.Configuration.glass()
-        configuration.cornerStyle = .capsule
-        configuration.baseForegroundColor = .label
-        configuration.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 14, bottom: 5, trailing: 14)
-        configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
-            var updated = attributes
-            updated.font = .preferredFont(forTextStyle: .caption1)
-            return updated
-        }
-
-        statusBannerButton.configuration = configuration
-        statusBannerButton.translatesAutoresizingMaskIntoConstraints = false
-        statusBannerButton.isHidden = true
-        statusBannerButton.addTarget(self, action: #selector(handleStatusBannerTap), for: .touchUpInside)
-        view.addSubview(statusBannerButton)
+        banner.configure()
+        banner.addTarget(self, action: #selector(handleStatusBannerTap), for: .touchUpInside)
+        view.addSubview(banner)
 
         partialTranscriptLabel.translatesAutoresizingMaskIntoConstraints = false
         partialTranscriptLabel.font = .preferredFont(forTextStyle: .footnote)
@@ -653,16 +539,16 @@ final class KeyboardViewController: UIInputViewController {
         view.addSubview(partialTranscriptLabel)
 
         NSLayoutConstraint.activate([
-            statusBannerButton.topAnchor.constraint(
+            banner.topAnchor.constraint(
                 equalTo: view.topAnchor,
                 constant: 4
             ),
-            statusBannerButton.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
-            statusBannerButton.leadingAnchor.constraint(
+            banner.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
+            banner.leadingAnchor.constraint(
                 greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor,
                 constant: 24
             ),
-            statusBannerButton.trailingAnchor.constraint(
+            banner.trailingAnchor.constraint(
                 lessThanOrEqualTo: view.safeAreaLayoutGuide.trailingAnchor,
                 constant: -24
             ),
@@ -714,13 +600,13 @@ final class KeyboardViewController: UIInputViewController {
 
         case .starting(let sessionId):
             guard sessionId == activeSessionId else { return }
-            hideStatusBanner()
+            banner.hide()
             hidePartialTranscript()
             publishState(.starting)
 
         case .recording(let sessionId):
             guard sessionId == activeSessionId else { return }
-            hideStatusBanner()
+            banner.hide()
             publishState(.recording)
 
         case .transcribing(let sessionId), .rewriting(let sessionId):
@@ -783,9 +669,8 @@ final class KeyboardViewController: UIInputViewController {
     @objc private func handleActionButton() {
         switch buttonState {
         case .idle, .done, .error:
-            stopDoneResetTimer()
-            stopErrorResetTimer()
-            hideStatusBanner()
+            resetTimer?.invalidate()
+            banner.hide()
             undoTracker.invalidate()
             beginDirectDictation()
 
@@ -809,15 +694,8 @@ final class KeyboardViewController: UIInputViewController {
         lightImpactFeedback.prepare()
     }
 
-    @objc private func handleLeftSymbolButton(_ sender: UIButton) {
-        let symbols = KeyboardWingKeys.leftSymbols
-        guard symbols.indices.contains(sender.tag) else { return }
-        insertSymbol(symbols[sender.tag])
-    }
-
-    @objc private func handlePunctuationButton(_ sender: UIButton) {
-        guard activePunctuation.indices.contains(sender.tag) else { return }
-        insertSymbol(activePunctuation[sender.tag])
+    @objc private func handleSymbol(_ sender: UIButton) {
+        if let symbol = sender.configuration?.title { insertSymbol(symbol) }
     }
 
     private func insertSymbol(_ symbol: String) {
@@ -861,8 +739,8 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     @objc private func handleStatusBannerTap() {
-        guard let action = activeStatusAction else {
-            hideStatusBanner()
+        guard let action = banner.action else {
+            banner.hide()
             return
         }
         openContainingApp(url: action.url)
@@ -874,28 +752,16 @@ final class KeyboardViewController: UIInputViewController {
 
     @objc private func handleDeleteDown() {
         setDeleteButtonHighlighted(true)
-        performSingleDelete()
-        deleteInitialTimer?.invalidate()
-        deleteInitialTimer = Timer.scheduledTimer(withTimeInterval: 0.35, repeats: false) { [weak self] _ in
-            self?.beginDeleteRepeat()
-        }
+        deleteRepeater.start { [weak self] in self?.performSingleDelete() }
     }
 
     @objc private func handleDeleteUp() {
-        stopDeleteRepeat()
+        deleteRepeater.stop()
         setDeleteButtonHighlighted(false)
     }
 
-    private func setDeleteButtonHighlighted(_ isHighlighted: Bool) {
-        let symbolName = isHighlighted ? "delete.left.fill" : "delete.left"
-        var configuration =
-            deleteButton.configuration
-            ?? makeNativeConfiguration(
-                kind: .secondary,
-                cornerRadius: Layout.wingCornerRadius
-            )
-        configuration.image = UIImage(systemName: symbolName)
-        deleteButton.configuration = configuration
+    private func setDeleteButtonHighlighted(_ highlighted: Bool) {
+        deleteButton.applyKeycap { $0.image = UIImage(systemName: highlighted ? "delete.left.fill" : "delete.left") }
     }
 
     private func performSingleDelete() {
@@ -904,27 +770,7 @@ final class KeyboardViewController: UIInputViewController {
         updateBottomUtilityButton(animated: true)
     }
 
-    private func beginDeleteRepeat() {
-        deleteRepeatTimer?.invalidate()
-        deleteRepeatTimer = Timer.scheduledTimer(withTimeInterval: 0.06, repeats: true) { [weak self] _ in
-            self?.performSingleDelete()
-        }
-    }
-
-    private func stopDeleteRepeat() {
-        deleteInitialTimer?.invalidate()
-        deleteInitialTimer = nil
-        deleteRepeatTimer?.invalidate()
-        deleteRepeatTimer = nil
-    }
-
-    @objc private func handleSpaceButton() {
-        undoTracker.invalidate()
-        textDocumentProxy.insertText(" ")
-        selectionFeedback.selectionChanged()
-        selectionFeedback.prepare()
-        updateBottomUtilityButton(animated: true)
-    }
+    @objc private func handleSpaceButton() { insertSymbol(" ") }
 
     @objc private func handleSpacePan(_ gesture: UIPanGestureRecognizer) {
         switch gesture.state {
@@ -1036,50 +882,24 @@ final class KeyboardViewController: UIInputViewController {
     // MARK: - UI State & Overlays
 
     private func publishState(_ state: KeyboardButtonState) {
-        guard buttonState != state else {
-            updateThinkingOrb()
-            updateInteractiveControls(animated: true)
-            return
-        }
         buttonState = state
         updateActionButton()
         updateInteractiveControls(animated: true)
     }
 
     private func updateActionButton() {
-        actionButton.isEnabled = true
         actionButton.isUserInteractionEnabled = buttonState != .processing
-
-        switch buttonState {
-        case .idle:
-            actionButton.accessibilityLabel = "Start Dictation"
-            actionButton.accessibilityValue = nil
-            latestVolume = 0
-
-        case .starting:
-            actionButton.accessibilityLabel = "Cancel Dictation"
-            actionButton.accessibilityValue = "Starting"
-            latestVolume = 0
-
-        case .recording:
-            actionButton.accessibilityLabel = "Stop Dictation"
-            actionButton.accessibilityValue = "Recording"
-
-        case .processing:
-            actionButton.accessibilityLabel = "Processing Dictation"
-            actionButton.accessibilityValue = "Thinking"
-
-        case .done:
-            actionButton.accessibilityLabel = "Dictation Complete"
-            actionButton.accessibilityValue = "Done"
-            latestVolume = 0
-
-        case .error:
-            actionButton.accessibilityLabel = "Retry Dictation"
-            actionButton.accessibilityValue = "Error"
-            latestVolume = 0
-        }
-
+        let accessibility: (String, String?) =
+            switch buttonState {
+            case .idle: ("Start Dictation", nil)
+            case .starting: ("Cancel Dictation", "Starting")
+            case .recording: ("Stop Dictation", "Recording")
+            case .processing: ("Processing Dictation", "Thinking")
+            case .done: ("Dictation Complete", "Done")
+            case .error: ("Retry Dictation", "Error")
+            }
+        (actionButton.accessibilityLabel, actionButton.accessibilityValue) = accessibility
+        if buttonState != .recording && buttonState != .processing { latestVolume = 0 }
         updateThinkingOrb()
     }
 
@@ -1089,17 +909,14 @@ final class KeyboardViewController: UIInputViewController {
         let editingEnabled = !buttonState.isBusy
         let showCancel = buttonState == .starting || buttonState == .recording
         if !editingEnabled {
-            stopDeleteRepeat()
-            setDeleteButtonHighlighted(false)
+            handleDeleteUp()
             resetSpaceTrackpad()
         }
 
         leftWingStack.isUserInteractionEnabled = editingEnabled
         rightWingStack.isUserInteractionEnabled = editingEnabled
-        languageButton.isUserInteractionEnabled = editingEnabled
-        bottomUtilityButton.isUserInteractionEnabled = editingEnabled
-        spaceButton.isUserInteractionEnabled = editingEnabled
-        returnButton.isUserInteractionEnabled = editingEnabled
+        let editingKeys = [languageButton, bottomUtilityButton, spaceButton, returnButton]
+        for key in editingKeys { key.isUserInteractionEnabled = editingEnabled }
         spacePanGesture?.isEnabled = editingEnabled
         cancelButton.isUserInteractionEnabled = showCancel
 
@@ -1111,10 +928,7 @@ final class KeyboardViewController: UIInputViewController {
             self.leftWingStack.alpha = wingAlpha
             self.rightWingStack.alpha = wingAlpha
             self.cancelButton.alpha = cancelAlpha
-            self.languageButton.alpha = bottomAlpha
-            self.bottomUtilityButton.alpha = bottomAlpha
-            self.spaceButton.alpha = bottomAlpha
-            self.returnButton.alpha = bottomAlpha
+            for key in editingKeys { key.alpha = bottomAlpha }
         }
 
         if animated {
@@ -1132,10 +946,7 @@ final class KeyboardViewController: UIInputViewController {
     private func updateLanguageUI() {
         let language = speechSettingsStore.selectedLanguage
         let badge = KeyboardLanguageSwitch.shortBadge(for: language)
-        var languageConfig =
-            languageButton.configuration ?? makeNativeConfiguration(kind: .secondary, cornerRadius: nil)
-        languageConfig.title = badge
-        languageButton.configuration = languageConfig
+        languageButton.applyKeycap { $0.title = badge }
         languageButton.accessibilityLabel = "Dictation Language: \(language.shortLabel)"
 
         let punctuation = KeyboardWingKeys.rightPunctuation(for: language)
@@ -1144,14 +955,7 @@ final class KeyboardViewController: UIInputViewController {
 
         for (index, button) in punctuationButtons.enumerated() where punctuation.indices.contains(index) {
             let symbol = punctuation[index]
-            var configuration =
-                button.configuration
-                ?? makeNativeConfiguration(
-                    kind: .glass,
-                    cornerRadius: Layout.wingCornerRadius
-                )
-            configuration.title = symbol
-            button.configuration = configuration
+            button.applyKeycap { $0.title = symbol }
             button.accessibilityLabel = KeyboardWingKeys.accessibilityLabel(for: symbol)
         }
     }
@@ -1161,29 +965,17 @@ final class KeyboardViewController: UIInputViewController {
         guard bottomUtilityMode != nextMode else { return }
         bottomUtilityMode = nextMode
 
-        var configuration: UIButton.Configuration
-        switch nextMode {
-        case .dismissKeyboard:
-            configuration = makeNativeConfiguration(kind: .secondary, cornerRadius: nil)
-            configuration.image = UIImage(systemName: "keyboard.chevron.compact.down")
-            bottomUtilityButton.accessibilityLabel = "Dismiss Keyboard"
-            bottomUtilityButton.accessibilityIdentifier = "DismissKeyboardButton"
-
-        case .undoLastDictation:
-            configuration = makeNativeConfiguration(kind: .glass, cornerRadius: nil)
-            configuration.image = UIImage(systemName: "arrow.uturn.backward")
-            bottomUtilityButton.accessibilityLabel = "Undo Last Dictation"
-            bottomUtilityButton.accessibilityIdentifier = "UndoDictationButton"
-        }
-
-        configuration.baseForegroundColor = .label
-        configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(
-            pointSize: 17,
-            weight: .regular
-        )
-
+        let undo = nextMode == .undoLastDictation
+        bottomUtilityButton.accessibilityLabel = undo ? "Undo Last Dictation" : "Dismiss Keyboard"
+        bottomUtilityButton.accessibilityIdentifier = undo ? "UndoDictationButton" : "DismissKeyboardButton"
         let apply = {
-            self.bottomUtilityButton.configuration = configuration
+            self.bottomUtilityButton.applyKeycap {
+                $0 = undo ? .glass() : .gray()
+                $0.cornerStyle = .capsule
+                $0.image = UIImage(systemName: undo ? "arrow.uturn.backward" : "keyboard.chevron.compact.down")
+                $0.baseForegroundColor = .label
+                $0.preferredSymbolConfigurationForImage = .init(pointSize: 17, weight: .regular)
+            }
         }
         if animated {
             UIView.transition(
@@ -1200,20 +992,16 @@ final class KeyboardViewController: UIInputViewController {
     private func updateReturnKeyAppearance() {
         let title = KeyboardReturnKeyPresentation.title(for: textDocumentProxy.returnKeyType)
         guard returnButton.configuration?.title != title else { return }
-        var configuration = returnButton.configuration ?? makeNativeConfiguration(kind: .secondary, cornerRadius: nil)
-        configuration.title = title
-        returnButton.configuration = configuration
+        returnButton.applyKeycap { $0.title = title }
         returnButton.accessibilityLabel = title.capitalized
     }
 
     private func updateSpaceButtonTrackpadAppearance(isTracking: Bool) {
-        var configuration = spaceButton.configuration ?? makeNativeConfiguration(kind: .glass, cornerRadius: nil)
-        configuration.title = isTracking ? "◀  ▶" : "space"
-        spaceButton.configuration = configuration
+        spaceButton.applyKeycap { $0.title = isTracking ? "◀  ▶" : "space" }
     }
 
     private func updatePartialTranscript(_ text: String) {
-        guard statusBannerButton.isHidden else { return }
+        guard banner.isHidden else { return }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             hidePartialTranscript()
@@ -1243,76 +1031,40 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func updateThinkingOrb() {
-        let orbMode: KeyboardThinkingOrbMode
-        let orbLevel: Double?
-        switch buttonState {
-        case .idle:
-            orbMode = .idle
-            orbLevel = nil
-        case .starting:
-            orbMode = .searching
-            orbLevel = nil
-        case .recording:
-            orbMode = .listening
-            orbLevel = latestVolume
-        case .processing:
-            orbMode = .thinking
-            orbLevel = nil
-        case .done:
-            orbMode = .done
-            orbLevel = nil
-        case .error:
-            orbMode = .error
-            orbLevel = nil
-        }
-
-        thinkingOrbView.configure(mode: orbMode, level: orbLevel, isActive: isVisible)
+        let mode: KeyboardThinkingOrbMode =
+            switch buttonState {
+            case .idle: .idle
+            case .starting: .searching
+            case .recording: .listening
+            case .processing: .thinking
+            case .done: .done
+            case .error: .error
+            }
+        thinkingOrbView.configure(
+            mode: mode, level: buttonState == .recording ? latestVolume : nil, isActive: isVisible)
     }
 
     private func showDoneConfirmation() {
-        stopDoneResetTimer()
-        publishState(.done)
-        doneResetTimer = Timer.scheduledTimer(withTimeInterval: 0.9, repeats: false) { [weak self] _ in
-            guard let self, self.buttonState == .done else { return }
-            self.publishState(.idle)
-        }
-    }
-
-    private func stopDoneResetTimer() {
-        doneResetTimer?.invalidate()
-        doneResetTimer = nil
+        showTemporaryState(.done, duration: 0.9)
     }
 
     private func showErrorBanner(message: String, action: KeyboardSetupAction?) {
-        stopErrorResetTimer()
         hidePartialTranscript()
-        activeStatusAction = action
-        var configuration = statusBannerButton.configuration ?? .glass()
-        configuration.title = message
-        configuration.image = action != nil ? UIImage(systemName: "arrow.up.forward.app") : nil
-        configuration.imagePlacement = .trailing
-        configuration.imagePadding = 6
-        statusBannerButton.configuration = configuration
-        statusBannerButton.isHidden = false
+        banner.show(message, action: action)
         notificationFeedback.notificationOccurred(.error)
-        publishState(.error)
+        showTemporaryState(.error, duration: action == nil ? 3.5 : 8)
+    }
 
-        let autoHideDelay: TimeInterval = action == nil ? 3.5 : 8.0
-        errorResetTimer = Timer.scheduledTimer(withTimeInterval: autoHideDelay, repeats: false) { [weak self] _ in
-            guard let self, self.buttonState == .error else { return }
-            self.hideStatusBanner()
-            self.publishState(.idle)
+    private func showTemporaryState(_ state: KeyboardButtonState, duration: TimeInterval) {
+        resetTimer?.invalidate()
+        publishState(state)
+        resetTimer = Timer.scheduledTimer(withTimeInterval: duration, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.buttonState == state else { return }
+                self.banner.hide()
+                self.publishState(.idle)
+            }
         }
-    }
-
-    private func hideStatusBanner() {
-        activeStatusAction = nil
-        statusBannerButton.isHidden = true
-    }
-
-    private func stopErrorResetTimer() {
-        errorResetTimer?.invalidate()
-        errorResetTimer = nil
     }
 
     private func inferredAction(for message: String) -> KeyboardSetupAction? {

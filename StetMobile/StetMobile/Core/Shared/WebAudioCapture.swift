@@ -56,7 +56,7 @@ nonisolated enum WebAudioPCMDecoder {
 /// The `AudioContext` is created on demand and closed on stop, so merely
 /// displaying the keyboard never grabs audio focus or switches Bluetooth routes.
 @MainActor
-final class WebAudioCapture: NSObject, KeyboardAudioCapturing {
+final class WebAudioCapture: NSObject, ASRAudioCapturing {
     static let sampleRate: Double = ASRAudioFrame.sampleRate
 
     private static let logger = Logger(
@@ -68,11 +68,11 @@ final class WebAudioCapture: NSObject, KeyboardAudioCapturing {
 
     private final class Capture {
         let generation: UUID
-        let handler: KeyboardAudioHandler
+        let handler: ASRCaptureHandler
         var startWaiter: CheckedContinuation<Void, any Error>?
         var didRequestStart = false
 
-        init(generation: UUID, handler: @escaping KeyboardAudioHandler) {
+        init(generation: UUID, handler: @escaping ASRCaptureHandler) {
             self.generation = generation
             self.handler = handler
         }
@@ -141,7 +141,7 @@ final class WebAudioCapture: NSObject, KeyboardAudioCapturing {
         }
     }
 
-    func start(generation: UUID, handler: @escaping KeyboardAudioHandler) async throws {
+    func start(generation: UUID, handler: @escaping ASRCaptureHandler) async throws {
         try Task.checkCancellation()
         guard activeCapture == nil else { throw ASRAudioCaptureError.consumerAlreadyActive }
         let capture = Capture(generation: generation, handler: handler)

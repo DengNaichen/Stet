@@ -175,7 +175,7 @@ struct KeyboardDictationSupportTests {
         #expect(keyboardRewrite.selectedProvider == .deepSeek)
         #expect(keyboardRewrite.selection.preferredModelID == modelID)
 
-        let reader = AppGroupDictionaryReader(defaults: shared)
+        let reader = DictionaryModel(defaults: shared, observeCloudChanges: false)
         #expect(reader.loadIsEnabled() == true)
         #expect(reader.loadEntries() == ["Stet", "Raycast"])
 
@@ -186,31 +186,32 @@ struct KeyboardDictationSupportTests {
     }
 
     @Test func onDemandCaptureDoesNotStartHardwareDuringPrepareAndStopsImmediately() async throws {
-        let hardware = FakeOnDemandHardware()
+        let hardware = TestASRAudioCaptureHardware()
         let capture = OnDemandASRAudioCapture(strategy: .builtInPreferred, hardware: hardware)
 
         try await capture.prepare()
         #expect(hardware.prepareCount == 0)
         #expect(!hardware.isRunning)
 
-        var received = 0
-        try await capture.start { result in
+        let received = LockedFrameCounter()
+        let generation = UUID()
+        try await capture.start(generation: generation) { result in
             if case .success = result {
-                received += 1
+                received.increment()
             }
         }
         #expect(hardware.prepareCount == 1)
         #expect(hardware.isRunning)
 
         hardware.emit(.success(ASRAudioFrame(samples: [0.25], level: 0.5)))
-        #expect(received == 1)
+        #expect(received.count == 1)
 
-        capture.stop()
+        capture.stop(generation: generation)
         #expect(!hardware.isRunning)
         #expect(hardware.teardownCount == 1)
 
         hardware.emit(.success(ASRAudioFrame(samples: [0.5], level: 0.8)))
-        #expect(received == 1)
+        #expect(received.count == 1)
     }
 
     @Test func returnKeyPresentationMapsHostReturnKeyTypes() {
@@ -287,43 +288,5 @@ struct KeyboardDictationSupportTests {
         #expect(KeyboardLanguageSwitch.shortBadge(for: .englishUS) == "EN")
         #expect(KeyboardLanguageSwitch.nextLanguage(after: .chineseSimplified) == .englishUS)
         #expect(KeyboardLanguageSwitch.nextLanguage(after: .englishUS) == .chineseSimplified)
-    }
-}
-
-nonisolated private final class FakeOnDemandHardware: ASRAudioCaptureHardware, @unchecked Sendable {
-    private let lock = NSLock()
-    private var running = false
-    private var handler: ASRAudioFrameHandler?
-    private var prepares = 0
-    private var teardowns = 0
-
-    var isRunning: Bool { lock.withLock { running } }
-    var prepareCount: Int { lock.withLock { prepares } }
-    var teardownCount: Int { lock.withLock { teardowns } }
-
-    func prepare(frameHandler: @escaping ASRAudioFrameHandler) async throws -> ASRAudioRouteResolution {
-        lock.withLock {
-            prepares += 1
-            running = true
-            handler = frameHandler
-        }
-        return .preferredInputActive
-    }
-
-    func rebuild(frameHandler: @escaping ASRAudioFrameHandler) async throws -> ASRAudioRouteResolution {
-        try await prepare(frameHandler: frameHandler)
-    }
-
-    func teardown() {
-        lock.withLock {
-            teardowns += 1
-            running = false
-            handler = nil
-        }
-    }
-
-    func emit(_ result: Result<ASRAudioFrame, ASRAudioCaptureError>) {
-        let active = lock.withLock { handler }
-        active?(result)
     }
 }

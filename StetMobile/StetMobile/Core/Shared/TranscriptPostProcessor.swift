@@ -27,7 +27,7 @@ final class SettingsTranscriptPostProcessor: TranscriptPostProcessing {
 
     init(
         settingsStore: RewriteSettingsStore,
-        dictionary: any DictionaryTermsProviding = AppGroupDictionaryReader(),
+        dictionary: any DictionaryTermsProviding = DictionaryModel.appGroupReader(),
         executor: CloudRewriteExecutor = CloudRewriteExecutor()
     ) {
         self.settingsStore = settingsStore

@@ -10,7 +10,7 @@ import Foundation
 /// 2. LID reads contiguous prefix snapshots from offset 0 without moving the ASR read cursor.
 /// 3. The single ASR consumer pulls chunks sequentially from one shared cursor covering
 ///    both buffered prefix audio and live streaming frames, preventing burst backpressure.
-/// 4. Unconsumed backlog is bounded by `maxUnconsumedSamples`; overflow fails deterministically.
+/// 4. Live backlog and the replay prefix have separate bounds. Overflow fails deterministically.
 nonisolated final class AudioSessionFIFO: @unchecked Sendable {
     enum FIFOError: LocalizedError, Equatable {
         case backlogExceeded
@@ -40,9 +40,10 @@ nonisolated final class AudioSessionFIFO: @unchecked Sendable {
     private var chunks: [[Float]] = []
     private var headChunkIndex = 0
     private var headSampleOffset = 0
+    private var replayRemaining = 0
     private var unconsumedSamples = 0
 
-    // Contiguous prefix retained strictly for LID snapshots until LID finishes.
+    // Retain a bounded prefix for language detection and realtime fallback.
     private var prefixBuffer: [Float] = []
     private var prefixRetentionEnabled = true
 
@@ -87,7 +88,7 @@ nonisolated final class AudioSessionFIFO: @unchecked Sendable {
         let accepted: Bool = lock.withLock {
             guard !isSealed, terminalError == nil else { return false }
 
-            if unconsumedSamples + samples.count > maxUnconsumedSamples {
+            if unconsumedSamples - replayRemaining + samples.count > maxUnconsumedSamples {
                 let error = FIFOError.backlogExceeded
                 terminalError = error
                 chunks.removeAll(keepingCapacity: false)
@@ -274,12 +275,20 @@ nonisolated final class AudioSessionFIFO: @unchecked Sendable {
         }
     }
 
-    /// Non-blocking drain of all currently queued unconsumed samples. Used when handing off
-    /// buffered audio to a fallback recognizer after a primary engine fails mid-session.
-    func drainRemainingImmediately() -> [Float] {
+    /// Called once after the realtime reader has exited. Reuse the retained prefix
+    /// without racing the capture callback, duplicating unread frames, or reopening a sealed FIFO.
+    func rewindForFallback() {
         lock.withLock {
-            guard unconsumedSamples > 0 else { return [] }
-            return dequeueLocked(maxSamples: unconsumedSamples) ?? []
+            guard terminalError == nil else { return }
+            let consumed = totalAppendedSamples - unconsumedSamples
+            guard consumed > 0 else { return }
+            let replay = Array(prefixBuffer.prefix(consumed))
+            let remaining = dequeueLocked(maxSamples: unconsumedSamples) ?? []
+            chunks = [replay, remaining].filter { !$0.isEmpty }
+            headChunkIndex = 0
+            headSampleOffset = 0
+            replayRemaining = replay.count
+            unconsumedSamples = replay.count + remaining.count
         }
     }
 
@@ -331,6 +340,7 @@ nonisolated final class AudioSessionFIFO: @unchecked Sendable {
             let take = min(remaining, available)
             result.append(contentsOf: chunk[headSampleOffset..<(headSampleOffset + take)])
             headSampleOffset += take
+            replayRemaining = max(0, replayRemaining - take)
             unconsumedSamples -= take
             remaining -= take
             if headSampleOffset >= chunk.count {

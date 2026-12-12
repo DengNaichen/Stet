@@ -78,9 +78,7 @@ struct QwenRealtimeDictationEngineTests {
             configuration: QwenRealtimeDictationEngine.Configuration(
                 endpoint: QwenRealtimeProtocol.beijingEndpoint,
                 chunkSampleCount: 160,
-                finalizeTimeout: .seconds(5),
-                volumeThrottleInterval: .milliseconds(20),
-                maxFIFOBufferSeconds: 10
+                finalizeTimeout: .seconds(5)
             )
         )
 
@@ -113,6 +111,7 @@ struct QwenRealtimeDictationEngineTests {
         #expect(partial?.text == "测试 Qwen3")
         #expect(partial?.languageCode == "zh")
 
+        fifo.sealEnd()
         engine.stop()
         let commitMessage = try await connection.nextSentMessage()
         let finishMessage = try await connection.nextSentMessage()
@@ -143,14 +142,12 @@ struct QwenRealtimeDictationEngineTests {
 
         let fifo = AudioSessionFIFO()
         var startupError: (any Error)?
-        var consumed = false
         engine.startBuffered(
             sessionId: "session-missing-key",
             startedAt: ProcessInfo.processInfo.systemUptime,
             fifo: fifo,
-            onFailure: { error, didStartConsuming, _ in
+            onFailure: { error in
                 startupError = error
-                consumed = didStartConsuming
             }
         )
 
@@ -159,120 +156,53 @@ struct QwenRealtimeDictationEngineTests {
         }
 
         #expect(startupError as? QwenRealtimeEngineError == .missingAPIKey)
-        #expect(!consumed)
+        #expect(fifo.totalReceivedSamples == 0)
         engine.teardown()
     }
 
     @MainActor
-    @Test(.timeLimit(.minutes(1)))
-    func keyboardEngineFallsBackToAppleSpeechWhenQwenQuotaOrNetworkFails() async throws {
-        let suiteName = "KeyboardQwenFallbackTests.\(UUID().uuidString)"
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func fallbackPreservesCapturedAudioAndSelectedEngine(keyboard: Bool) async throws {
+        let suiteName = "QwenFallbackTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let settingsStore = SpeechRecognitionSettingsStore(defaults: defaults)
-        settingsStore.selectedEngine = .qwenRealtime
-        settingsStore.selectedLanguage = .chineseSimplified
-
-        let qwenConnection = MockRealtimeConnection()
-        let qwenEngine = QwenRealtimeDictationEngine(
-            credentialStore: QwenASRCredentialStore(secretStore: StaticSecretStore(apiKey: "sk-empty-balance")),
-            transport: MockRealtimeTransport(connection: qwenConnection),
-            configuration: QwenRealtimeDictationEngine.Configuration(chunkSampleCount: 160)
-        )
-        let capture = StubKeyboardCapture()
-        let appleBackend = StubAppleBackend(finalText: "fallback from apple")
-        let target = SpeechRecognitionSettingsStore.PreparedRoutingTargets(
-            primary: .init(language: .chineseSimplified, locale: Locale(identifier: "zh-CN")),
-            secondary: nil
-        )
-        let hybrid = KeyboardHybridSpeechEngine(
-            settingsStore: settingsStore,
-            audioCapture: capture,
-            recognitionBackend: appleBackend,
-            qwenEngine: qwenEngine,
-            resolveTargets: { target }
-        )
-
-        try await hybrid.start(sessionId: "kbd-fallback")
-        qwenConnection.enqueueInbound(#"{"type":"session.created"}"#)
-        _ = try await qwenConnection.nextSentMessage()  // session.update
-
-        let spoken = [Float](repeating: 0.3, count: 160)
+        let settings = SpeechRecognitionSettingsStore(defaults: defaults)
+        settings.selectedEngine = .qwenRealtime
+        settings.selectedLanguage = .chineseSimplified
+        let connection = MockRealtimeConnection()
+        let transport: any QwenRealtimeTransport =
+            keyboard
+            ? MockRealtimeTransport(connection: connection)
+            : FailingRealtimeTransport(error: QwenRealtimeEngineError.connectionTimedOut)
+        let capture = FakeAudioCapture()
+        let apple = FakeAppleSpeechBackend(finalTextByLocale: ["zh-CN": "offline rescue"])
+        let engine = SwitchingSpeechEngine(
+            settingsStore: settings, audioCapture: capture, recognitionBackend: apple,
+            legacyEngine: keyboard
+                ? LegacySFSpeechDictationEngine(dictionary: StaticDictionaryProvider(entries: [])) : nil,
+            qwenEngine: QwenRealtimeDictationEngine(
+                credentialStore: QwenASRCredentialStore(secretStore: StaticSecretStore(apiKey: "sk-test")),
+                transport: transport, configuration: .init(chunkSampleCount: 160)),
+            resolveTargets: { _ in
+                .init(primary: .init(language: .chineseSimplified, locale: Locale(identifier: "zh-CN")), secondary: nil)
+            })
+        defer { engine.teardown() }
+        try await engine.start(sessionId: "fallback")
+        if keyboard {
+            connection.enqueueInbound(#"{"type":"session.created"}"#)
+            _ = try await connection.nextSentMessage()
+        }
+        let spoken = [Float](repeating: 0.3, count: keyboard ? 160 : 320)
         capture.emit(samples: spoken)
-        _ = try await qwenConnection.nextSentMessage()  // input_audio_buffer.append
-
-        // Simulate DashScope returning an Arrearage / balance exhausted error mid-session.
-        qwenConnection.enqueueInbound(
-            #"{"type":"error","error":{"code":"Arrearage","message":"Account overdue"}}"#
-        )
-        hybrid.stop()
-
-        var final: ASRResult?
-        for await result in hybrid.resultStream where result.isFinal {
-            final = result
-            break
+        if keyboard {
+            _ = try await connection.nextSentMessage()
+            connection.enqueueInbound(#"{"type":"error","error":{"code":"Arrearage","message":"Account overdue"}}"#)
         }
-        #expect(final?.isFinal == true)
-        #expect(final?.text == "fallback from apple")
-        #expect(appleBackend.receivedSampleCount == 160)
-        #expect(settingsStore.selectedEngine == .qwenRealtime)
-
-        hybrid.teardown()
-    }
-
-    @MainActor
-    @Test(.timeLimit(.minutes(1)))
-    func mobileSwitchingEngineFallsBackToAppleSpeechWithoutLosingAudio() async throws {
-        let suiteName = "MobileQwenFallbackTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let settingsStore = SpeechRecognitionSettingsStore(defaults: defaults)
-        settingsStore.selectedEngine = .qwenRealtime
-        settingsStore.selectedLanguage = .chineseSimplified
-
-        let failingTransport = FailingRealtimeTransport(error: QwenRealtimeEngineError.connectionTimedOut)
-        let capture = StubAppAudioCapture()
-        let appleBackend = StubAppleBackend(finalText: "apple offline rescue")
-        let appleEngine = AppleSpeechDictationEngine(
-            settingsStore: settingsStore,
-            audioCapture: capture,
-            allowsAssetDownload: false,
-            recognitionBackend: appleBackend
-        )
-        let qwenEngine = QwenRealtimeDictationEngine(
-            audioCapture: capture,
-            credentialStore: QwenASRCredentialStore(secretStore: StaticSecretStore(apiKey: "sk-beijing")),
-            transport: failingTransport
-        )
-        let target = SpeechRecognitionSettingsStore.PreparedRoutingTargets(
-            primary: .init(language: .chineseSimplified, locale: Locale(identifier: "zh-CN")),
-            secondary: nil
-        )
-        let switcher = MobileSwitchingSpeechEngine(
-            settingsStore: settingsStore,
-            appleEngine: appleEngine,
-            qwenEngine: qwenEngine,
-            audioCapture: capture,
-            resolveFallbackTargets: { target }
-        )
-
-        try await switcher.start(sessionId: "app-fallback")
-        capture.emit(samples: [Float](repeating: 0.2, count: 320))
-        switcher.stop()
-
-        var final: ASRResult?
-        for await result in switcher.resultStream where result.isFinal {
-            final = result
-            break
-        }
-        #expect(final?.isFinal == true)
-        #expect(final?.text == "apple offline rescue")
-        #expect(appleBackend.receivedSampleCount == 320)
-        #expect(settingsStore.selectedEngine == .qwenRealtime)
-
-        switcher.teardown()
+        engine.stop()
+        let final = await engine.resultStream.first { $0.isFinal }
+        #expect(final?.text == "offline rescue")
+        #expect(apple.sessions.first?.fedSamples == spoken)
+        #expect(settings.selectedEngine == .qwenRealtime)
     }
 
     @MainActor
@@ -281,40 +211,47 @@ struct QwenRealtimeDictationEngineTests {
         let suiteName = "SwitchingEngineTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let settingsStore = SpeechRecognitionSettingsStore(defaults: defaults)
-        settingsStore.selectedEngine = .qwenRealtime
-
-        let apple = StubASREngine(name: "Apple Speech")
-        let qwen = StubASREngine(name: "Qwen3 ASR")
-        let switcher = MobileSwitchingSpeechEngine(
-            settingsStore: settingsStore,
-            appleEngine: apple,
-            qwenEngine: qwen
-        )
-
+        let settings = SpeechRecognitionSettingsStore(defaults: defaults)
+        settings.selectedEngine = .qwenRealtime
+        let connection = MockRealtimeConnection()
+        let apple = FakeAppleSpeechBackend(finalTextByLocale: ["en-US": "from apple"])
+        let capture = FakeAudioCapture()
+        var preparedApple = 0
+        let switcher = SwitchingSpeechEngine(
+            settingsStore: settings, audioCapture: capture, recognitionBackend: apple,
+            qwenEngine: QwenRealtimeDictationEngine(
+                credentialStore: QwenASRCredentialStore(secretStore: StaticSecretStore(apiKey: "sk-test")),
+                transport: MockRealtimeTransport(connection: connection)),
+            resolveTargets: { purpose in
+                if purpose == .prepare { preparedApple += 1 }
+                return .init(primary: .init(language: .englishUS, locale: Locale(identifier: "en-US")), secondary: nil)
+            })
+        defer { switcher.teardown() }
         try await switcher.prepare()
-        #expect(apple.prepareCount == 0)
-        #expect(qwen.prepareCount == 1)
-
+        #expect(preparedApple == 0)
         try await switcher.start(sessionId: "s1")
-        #expect(qwen.startedSessionIDs == ["s1"])
-        #expect(apple.startedSessionIDs.isEmpty)
-
-        qwen.emit(ASRResult(sessionId: "s1", text: "from qwen", isFinal: true))
-        var iterator = switcher.resultStream.makeAsyncIterator()
-        let first = await iterator.next()
+        connection.enqueueInbound(#"{"type":"session.created"}"#)
+        _ = try await connection.nextSentMessage()
+        capture.emit(samples: [0.25])
+        switcher.stop()
+        for _ in 0..<3 { _ = try await connection.nextSentMessage() }
+        connection.enqueueInbound(
+            #"{"type":"conversation.item.input_audio_transcription.completed","transcript":"from qwen"}"#)
+        let first = await switcher.resultStream.first { $0.isFinal }
+        #expect(first?.sessionId == "s1")
         #expect(first?.text == "from qwen")
+        #expect(apple.sessions.isEmpty)
 
-        settingsStore.selectedEngine = .appleSpeech
+        settings.selectedEngine = .appleSpeech
+        try await switcher.prepare()
+        #expect(preparedApple == 1)
         try await switcher.start(sessionId: "s2")
-        #expect(apple.startedSessionIDs == ["s2"])
-
-        apple.emit(ASRResult(sessionId: "s2", text: "from apple", isFinal: true))
-        let second = await iterator.next()
+        capture.emit(samples: [0.5])
+        switcher.stop()
+        let second = await switcher.resultStream.first { $0.isFinal }
+        #expect(second?.sessionId == "s2")
         #expect(second?.text == "from apple")
-
-        switcher.teardown()
+        #expect(capture.started.count == 2)
     }
 
     @Test func validateAPIKeySucceedsOnSessionCreatedAndRejectsAuthError() async throws {
@@ -445,109 +382,6 @@ private nonisolated final class FailingRealtimeTransport: QwenRealtimeTransport,
     }
 }
 
-@MainActor
-private final class StubKeyboardCapture: KeyboardAudioCapturing {
-    private var handler: KeyboardAudioHandler?
-
-    func prepare() async throws {}
-
-    func start(generation _: UUID, handler: @escaping KeyboardAudioHandler) async throws {
-        self.handler = handler
-    }
-
-    func stop(generation _: UUID) {
-        handler = nil
-    }
-
-    func reset() async throws {
-        handler = nil
-    }
-
-    func teardown() {
-        handler = nil
-    }
-
-    func emit(samples: [Float]) {
-        handler?(.success(ASRAudioFrame(samples: samples, level: 0.5)))
-    }
-}
-
-private nonisolated final class StubAppAudioCapture: ASRAudioCapturing, @unchecked Sendable {
-    private let lock = NSLock()
-    private var handler: ASRAudioFrameHandler?
-
-    func prepare() async throws {}
-
-    func start(handler: @escaping ASRAudioFrameHandler) async throws {
-        lock.withLock { self.handler = handler }
-    }
-
-    func stop() {
-        lock.withLock { handler = nil }
-    }
-
-    func reset() async throws {
-        stop()
-    }
-
-    func teardown() {
-        stop()
-    }
-
-    func emit(samples: [Float]) {
-        let current = lock.withLock { handler }
-        current?(.success(ASRAudioFrame(samples: samples, level: 0.5)))
-    }
-}
-
-private nonisolated final class StubAppleBackend: AppleSpeechRecognitionBackend, @unchecked Sendable {
-    private let lock = NSLock()
-    private let finalText: String
-    private var fedSamples = 0
-
-    init(finalText: String) {
-        self.finalText = finalText
-    }
-
-    var receivedSampleCount: Int {
-        lock.withLock { fedSamples }
-    }
-
-    func makeSession(locale _: Locale) -> any AppleSpeechRecognitionSession {
-        StubAppleSession(finalText: finalText) { [weak self] count in
-            self?.lock.withLock { self?.fedSamples += count }
-        }
-    }
-}
-
-private nonisolated final class StubAppleSession: AppleSpeechRecognitionSession, @unchecked Sendable {
-    let updates: AsyncThrowingStream<AppleSpeechPartialUpdate, any Error>
-    private let continuation: AsyncThrowingStream<AppleSpeechPartialUpdate, any Error>.Continuation
-    private let finalText: String
-    private let onFeed: @Sendable (Int) -> Void
-
-    init(finalText: String, onFeed: @escaping @Sendable (Int) -> Void) {
-        self.finalText = finalText
-        self.onFeed = onFeed
-        (updates, continuation) = AsyncThrowingStream.makeStream()
-    }
-
-    func start() async throws {}
-
-    func feed(samples: [Float]) throws {
-        onFeed(samples.count)
-    }
-
-    func finalizeAndFinish() async throws {
-        continuation.yield(AppleSpeechPartialUpdate(text: finalText, isFinal: true))
-        continuation.finish()
-    }
-
-    func cancelAndFinishNow() async {
-        continuation.finish()
-    }
-}
-
 private nonisolated struct StaticSecretStore: DictationSecretStore {
     let apiKey: String?
 
@@ -561,44 +395,4 @@ private nonisolated struct StaticDictionaryProvider: DictionaryTermsProviding {
 
     func loadEntries() -> [String] { entries }
     func loadIsEnabled() -> Bool { true }
-}
-
-@MainActor
-private final class StubASREngine: @MainActor ASREngine, MobileASREngineFailureReporting {
-    let name: String
-    let resultStream: AsyncStream<ASRResult>
-    let failureStream: AsyncStream<MobileASREngineFailure>
-    var onVolumeUpdate: ((Float) -> Void)?
-
-    private let resultContinuation: AsyncStream<ASRResult>.Continuation
-    private let failureContinuation: AsyncStream<MobileASREngineFailure>.Continuation
-
-    private(set) var prepareCount = 0
-    private(set) var startedSessionIDs: [String] = []
-
-    init(name: String) {
-        self.name = name
-        (resultStream, resultContinuation) = AsyncStream.makeStream()
-        (failureStream, failureContinuation) = AsyncStream.makeStream()
-    }
-
-    func prepare() async throws {
-        prepareCount += 1
-    }
-
-    func start(sessionId: String) async throws {
-        startedSessionIDs.append(sessionId)
-    }
-
-    func stop() {}
-    func cancel() {}
-    func resetAudio() async throws {}
-    func teardown() {
-        resultContinuation.finish()
-        failureContinuation.finish()
-    }
-
-    func emit(_ result: ASRResult) {
-        resultContinuation.yield(result)
-    }
 }

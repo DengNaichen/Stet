@@ -211,6 +211,19 @@ struct AutoLanguageRoutingTests {
         }
     }
 
+    @Test func fallbackRewindsOnlyConsumedSamplesAndPreservesTheSeal() async throws {
+        let fifo = AudioSessionFIFO(maxUnconsumedSamples: 5, maxPrefixRetainedSamples: 8)
+        #expect(fifo.append([1, 2, 3]))
+        #expect(try await fifo.nextChunk(maxSamples: 2) == [1, 2])
+        #expect(fifo.append([4, 5]))
+        fifo.rewindForFallback()
+        #expect(fifo.append([6, 7]))
+        fifo.sealEnd()
+        #expect(try await fifo.nextChunk() == [1, 2, 3, 4, 5, 6, 7])
+        #expect(try await fifo.nextChunk() == nil)
+        #expect(fifo.totalReceivedSamples == 7)
+    }
+
     // MARK: - 4. Settings Store Secondary Language Persistence
 
     @MainActor
@@ -249,17 +262,17 @@ struct AutoLanguageRoutingTests {
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
-        let capture = FakeCapture()
-        let backend = FakeRecognitionBackend(finalTextByLocale: ["zh-CN": "你好世界"])
+        let capture = FakeAudioCapture()
+        let backend = FakeAppleSpeechBackend(finalTextByLocale: ["zh-CN": "你好世界"])
         let lid = FakeLanguageIdentifier(
             scores: SpokenLanguageScores(logProbabilitiesByCode: ["en": 0, "zh": -10], fbankMs: 0.1, inferenceMs: 1.0))
 
-        let engine = AppleSpeechDictationEngine(
+        let engine = SwitchingSpeechEngine(
             settingsStore: SpeechRecognitionSettingsStore(defaults: defaults),
             audioCapture: capture,
             recognitionBackend: backend,
             languageIdentifier: lid,
-            routingTargetsResolver: { _ in
+            resolveTargets: { _ in
                 SpeechRecognitionSettingsStore.PreparedRoutingTargets(
                     primary: .init(
                         language: .chineseSimplified, locale: Locale(identifier: "zh-CN")),
@@ -300,8 +313,8 @@ struct AutoLanguageRoutingTests {
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
-        let capture = FakeCapture()
-        let backend = FakeRecognitionBackend(finalTextByLocale: ["en-US": "hello from auto route"])
+        let capture = FakeAudioCapture()
+        let backend = FakeAppleSpeechBackend(finalTextByLocale: ["en-US": "hello from auto route"])
         let englishScores = SpokenLanguageScores(
             logProbabilitiesByCode: ["en": log(0.98), "zh": log(0.005)],
             fbankMs: 0.2,
@@ -314,7 +327,7 @@ struct AutoLanguageRoutingTests {
         )
         let lid = FakeLanguageIdentifier(scores: initialGuessIsChinese ? chineseScores : englishScores)
 
-        let engine = AppleSpeechDictationEngine(
+        let engine = SwitchingSpeechEngine(
             settingsStore: SpeechRecognitionSettingsStore(defaults: defaults),
             audioCapture: capture,
             recognitionBackend: backend,
@@ -327,7 +340,7 @@ struct AutoLanguageRoutingTests {
                 analyzerStartTimeout: .seconds(2),
                 volumeThrottleInterval: .milliseconds(10)
             ),
-            routingTargetsResolver: { _ in
+            resolveTargets: { _ in
                 SpeechRecognitionSettingsStore.PreparedRoutingTargets(
                     primary: .init(
                         language: .chineseSimplified, locale: Locale(identifier: "zh-CN")),
@@ -390,8 +403,8 @@ struct AutoLanguageRoutingTests {
 
     @MainActor
     @Test func thirdLanguageGuessWaitsForLaterEnglishAndReplaysAllAudio() async throws {
-        let capture = FakeCapture()
-        let backend = FakeRecognitionBackend(finalTextByLocale: ["en-US": "later English", "zh-CN": "中文"])
+        let capture = FakeAudioCapture()
+        let backend = FakeAppleSpeechBackend(finalTextByLocale: ["en-US": "later English", "zh-CN": "中文"])
         let lid = FakeLanguageIdentifier(
             scores: SpokenLanguageScores(
                 logProbabilitiesByCode: ["tr": log(0.95), "en": log(0.049), "zh": log(0.001)],
@@ -399,12 +412,12 @@ struct AutoLanguageRoutingTests {
                 inferenceMs: 1
             )
         )
-        let engine = AppleSpeechDictationEngine(
+        let engine = SwitchingSpeechEngine(
             settingsStore: SpeechRecognitionSettingsStore(),
             audioCapture: capture,
             recognitionBackend: backend,
             languageIdentifier: lid,
-            routingTargetsResolver: { _ in
+            resolveTargets: { _ in
                 .init(
                     primary: .init(language: .chineseSimplified, locale: Locale(identifier: "zh-CN")),
                     secondary: .init(language: .englishUS, locale: Locale(identifier: "en-US"))
@@ -452,8 +465,8 @@ struct AutoLanguageRoutingTests {
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
-        let capture = FakeCapture()
-        let backend = FakeRecognitionBackend(finalTextByLocale: ["en-US": "Submit", "zh-CN": "中文"])
+        let capture = FakeAudioCapture()
+        let backend = FakeAppleSpeechBackend(finalTextByLocale: ["en-US": "Submit", "zh-CN": "中文"])
         let lid = FakeLanguageIdentifier(
             scores: SpokenLanguageScores(
                 logProbabilitiesByCode: ["en": log(0.95), "zh": log(0.01)],
@@ -462,12 +475,12 @@ struct AutoLanguageRoutingTests {
             )
         )
 
-        let engine = AppleSpeechDictationEngine(
+        let engine = SwitchingSpeechEngine(
             settingsStore: SpeechRecognitionSettingsStore(defaults: defaults),
             audioCapture: capture,
             recognitionBackend: backend,
             languageIdentifier: lid,
-            routingTargetsResolver: { _ in
+            resolveTargets: { _ in
                 SpeechRecognitionSettingsStore.PreparedRoutingTargets(
                     primary: .init(
                         language: .chineseSimplified, locale: Locale(identifier: "zh-CN")),
@@ -536,13 +549,15 @@ struct AutoLanguageRoutingTests {
     }
 
     @MainActor
-    @Test func cancelDuringActiveSessionEmitsNoFinalAndSerializesAnalyzerHandoffToSessionB() async throws {
+    @Test(.timeLimit(.minutes(1))) func cancelDuringActiveSessionEmitsNoFinalAndSerializesAnalyzerHandoffToSessionB()
+        async throws
+    {
         let suiteName = "EngineCancelHandoffTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
-        let capture = FakeCapture()
-        let backend = FakeRecognitionBackend(
+        let capture = FakeAudioCapture()
+        let backend = FakeAppleSpeechBackend(
             finalTextByLocale: ["zh-CN": "session B text"],
             suspendFirstCancel: true
         )
@@ -550,12 +565,12 @@ struct AutoLanguageRoutingTests {
             scores: SpokenLanguageScores(
                 logProbabilitiesByCode: ["zh": log(0.99), "en": log(0.001)], fbankMs: 0.1, inferenceMs: 1.0))
 
-        let engine = AppleSpeechDictationEngine(
+        let engine = SwitchingSpeechEngine(
             settingsStore: SpeechRecognitionSettingsStore(defaults: defaults),
             audioCapture: capture,
             recognitionBackend: backend,
             languageIdentifier: lid,
-            routingTargetsResolver: { _ in
+            resolveTargets: { _ in
                 SpeechRecognitionSettingsStore.PreparedRoutingTargets(
                     primary: .init(
                         language: .chineseSimplified, locale: Locale(identifier: "zh-CN")),
@@ -574,13 +589,15 @@ struct AutoLanguageRoutingTests {
             try await Task.sleep(for: .milliseconds(10))
         }
         #expect(backend.sessions.count == 1)
-        let sessionA = backend.sessions[0]
+        let sessionA = try #require(backend.sessions.first)
+        defer { sessionA.resumeCancel() }
 
         // Cancel Session A (its cancelAndFinishNow is suspended!) and immediately start Session B.
         engine.cancel()
         try await engine.start(sessionId: "session-B")
         capture.emit(samples: [Float](repeating: 0.3, count: 3_200), level: 0.5)
 
+        try #require(await sessionA.cancelling.next() != nil)
         // Session B must NOT create/start its analyzer while Session A's cancelAndFinishNow is in flight.
         try await Task.sleep(for: .milliseconds(40))
         #expect(backend.sessions.count == 1)
@@ -603,9 +620,9 @@ struct AutoLanguageRoutingTests {
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
-        let capture = FakeCapture()
-        let backend = FakeRecognitionBackend(finalTextByLocale: [:])
-        let engine = AppleSpeechDictationEngine(
+        let capture = FakeAudioCapture()
+        let backend = FakeAppleSpeechBackend(finalTextByLocale: [:])
+        let engine = SwitchingSpeechEngine(
             settingsStore: SpeechRecognitionSettingsStore(defaults: defaults),
             audioCapture: capture,
             recognitionBackend: backend,
@@ -617,7 +634,7 @@ struct AutoLanguageRoutingTests {
                 analyzerStartTimeout: .seconds(1),
                 volumeThrottleInterval: .milliseconds(20)
             ),
-            routingTargetsResolver: { _ in
+            resolveTargets: { _ in
                 SpeechRecognitionSettingsStore.PreparedRoutingTargets(
                     primary: .init(
                         language: .chineseSimplified, locale: Locale(identifier: "zh-CN")),
@@ -647,33 +664,6 @@ struct AutoLanguageRoutingTests {
 }
 
 // MARK: - Test Doubles
-
-private final class FakeCapture: ASRAudioCapturing, @unchecked Sendable {
-    private let lock = NSLock()
-    private var handler: ASRAudioFrameHandler?
-    private(set) var stopCount = 0
-
-    func prepare() async throws {}
-
-    func start(handler: @escaping ASRAudioFrameHandler) async throws {
-        lock.withLock { self.handler = handler }
-    }
-
-    func stop() {
-        lock.withLock {
-            stopCount += 1
-            handler = nil
-        }
-    }
-
-    func reset() async throws {}
-    func teardown() { stop() }
-
-    func emit(samples: [Float], level: Float) {
-        let current = lock.withLock { handler }
-        current?(.success(ASRAudioFrame(samples: samples, level: level)))
-    }
-}
 
 private final class FakeLanguageIdentifier: SpokenLanguageIdentifying, @unchecked Sendable {
     private let lock = NSLock()
@@ -710,82 +700,5 @@ private final class FakeLanguageIdentifier: SpokenLanguageIdentifying, @unchecke
             await Task.detached { try? await Task.sleep(for: .seconds(3)) }.value
         }
         return scores
-    }
-}
-
-private final class FakeRecognitionBackend: AppleSpeechRecognitionBackend, @unchecked Sendable {
-    private let lock = NSLock()
-    private let finalTextByLocale: [String: String]
-    private let suspendFirstCancel: Bool
-    private(set) var createdLocales: [String] = []
-    private(set) var sessions: [FakeRecognitionSession] = []
-
-    init(finalTextByLocale: [String: String], suspendFirstCancel: Bool = false) {
-        self.finalTextByLocale = finalTextByLocale
-        self.suspendFirstCancel = suspendFirstCancel
-    }
-
-    func makeSession(locale: Locale) -> any AppleSpeechRecognitionSession {
-        lock.withLock {
-            let isFirst = sessions.isEmpty
-            let id = locale.identifier
-            createdLocales.append(id)
-            let session = FakeRecognitionSession(
-                finalText: finalTextByLocale[id] ?? "",
-                suspendCancel: suspendFirstCancel && isFirst
-            )
-            sessions.append(session)
-            return session
-        }
-    }
-}
-
-private final class FakeRecognitionSession: AppleSpeechRecognitionSession, @unchecked Sendable {
-    let updates: AsyncThrowingStream<AppleSpeechPartialUpdate, any Error>
-
-    private let continuation: AsyncThrowingStream<AppleSpeechPartialUpdate, any Error>.Continuation
-    private let finalText: String
-    private let suspendCancel: Bool
-    private let lock = NSLock()
-    private var samples: [Float] = []
-    private var cancelContinuation: CheckedContinuation<Void, Never>?
-
-    var fedSamples: [Float] { lock.withLock { samples } }
-
-    init(finalText: String, suspendCancel: Bool) {
-        self.finalText = finalText
-        self.suspendCancel = suspendCancel
-        (updates, continuation) = AsyncThrowingStream.makeStream()
-    }
-
-    func start() async throws {}
-
-    func feed(samples newSamples: [Float]) throws {
-        lock.withLock { samples.append(contentsOf: newSamples) }
-    }
-
-    func finalizeAndFinish() async throws {
-        if !finalText.isEmpty {
-            continuation.yield(AppleSpeechPartialUpdate(text: finalText, isFinal: true))
-        }
-        continuation.finish()
-    }
-
-    func cancelAndFinishNow() async {
-        continuation.finish()
-        if suspendCancel {
-            await withCheckedContinuation { cont in
-                lock.withLock { cancelContinuation = cont }
-            }
-        }
-    }
-
-    func resumeCancel() {
-        let cont: CheckedContinuation<Void, Never>? = lock.withLock {
-            let c = cancelContinuation
-            cancelContinuation = nil
-            return c
-        }
-        cont?.resume()
     }
 }
