@@ -88,14 +88,14 @@ nonisolated struct MCPCalendarTools: Sendable {
             throw MCPToolInputError.invalid("Free/busy ranges cannot exceed 31 days.")
         }
         let candidates = try await readClient.queryEvents(matching: query).filter {
-            $0.status != .canceled && $0.availability != .free && $0.endAt > $0.startAt
+            $0.blocksTime
                 && (includeAllDay || !$0.isAllDay)
                 && (includeTentative || ($0.status != .tentative && $0.availability != .tentative))
         }
         guard candidates.count <= 250 else {
             throw MCPToolInputError.invalid("Free/busy matched too many events; narrow the range or calendars.")
         }
-        let windows = mergeBusy(candidates, query: query)
+        let windows = CalendarBusyWindow.merge(candidates, query: query)
         let eventByID = Dictionary(uniqueKeysWithValues: candidates.map { ($0.id, $0) })
         let busy = windows.map { BusyWindowOutput($0, events: eventByID) }
         let free = freeWindows(query: query, busy: windows)
@@ -516,55 +516,8 @@ nonisolated struct MCPCalendarTools: Sendable {
             weeksOfTheYear: try integers("by_week_no", in: object),
             daysOfTheYear: try integers("by_year_day", in: object),
             setPositions: try integers("by_set_pos", in: object), end: end)
-        try validateRecurrence(rule)
+        try rule.validate()
         return rule
-    }
-
-    private nonisolated func validateRecurrence(_ rule: CalendarRecurrenceRule) throws {
-        guard (1...CalendarRecurrenceRule.maximumInterval).contains(rule.interval) else {
-            throw MCPToolInputError.invalid("recurrence.interval is out of range.")
-        }
-        func valid(_ values: [Int], maximum: Int, positive: Bool = false) -> Bool {
-            Set(values).count == values.count
-                && values.allSatisfy { (positive ? $0 > 0 : $0 != 0) && abs($0) <= maximum }
-        }
-        guard valid(rule.daysOfTheMonth, maximum: 31),
-            valid(rule.monthsOfTheYear, maximum: 12, positive: true),
-            valid(rule.weeksOfTheYear, maximum: 53),
-            valid(rule.daysOfTheYear, maximum: 366),
-            valid(rule.setPositions, maximum: 366),
-            Set(rule.daysOfTheWeek).count == rule.daysOfTheWeek.count
-        else { throw MCPToolInputError.invalid("recurrence contains invalid or duplicate selectors.") }
-        if case .occurrenceCount(let count)? = rule.end, count < 1 {
-            throw MCPToolInputError.invalid("recurrence.occurrence_count must be positive.")
-        }
-        switch rule.frequency {
-        case .daily:
-            guard rule.daysOfTheWeek.isEmpty, rule.daysOfTheMonth.isEmpty,
-                rule.monthsOfTheYear.isEmpty, rule.weeksOfTheYear.isEmpty,
-                rule.daysOfTheYear.isEmpty, rule.setPositions.isEmpty
-            else { throw MCPToolInputError.invalid("daily recurrence does not accept BY selectors.") }
-        case .weekly:
-            guard rule.daysOfTheMonth.isEmpty, rule.monthsOfTheYear.isEmpty,
-                rule.weeksOfTheYear.isEmpty, rule.daysOfTheYear.isEmpty,
-                rule.daysOfTheWeek.allSatisfy({ $0.weekNumber == 0 })
-            else { throw MCPToolInputError.invalid("weekly recurrence has invalid selectors.") }
-        case .monthly:
-            guard rule.monthsOfTheYear.isEmpty, rule.weeksOfTheYear.isEmpty,
-                rule.daysOfTheYear.isEmpty,
-                rule.daysOfTheWeek.allSatisfy({ abs($0.weekNumber) <= 5 })
-            else { throw MCPToolInputError.invalid("monthly recurrence has invalid selectors.") }
-        case .yearly:
-            guard rule.daysOfTheMonth.isEmpty,
-                rule.daysOfTheWeek.allSatisfy({ abs($0.weekNumber) <= 53 })
-            else { throw MCPToolInputError.invalid("yearly recurrence has invalid selectors.") }
-        }
-        if !rule.setPositions.isEmpty, rule.daysOfTheWeek.isEmpty,
-            rule.daysOfTheMonth.isEmpty, rule.monthsOfTheYear.isEmpty,
-            rule.weeksOfTheYear.isEmpty, rule.daysOfTheYear.isEmpty
-        {
-            throw MCPToolInputError.invalid("recurrence.by_set_pos requires another selector.")
-        }
     }
 
     private nonisolated func integers(_ key: String, in values: [String: Value]) throws -> [Int] {
@@ -610,23 +563,6 @@ nonisolated struct MCPCalendarTools: Sendable {
         [event.title, event.location, event.notes].compactMap { $0 }.contains {
             $0.localizedCaseInsensitiveContains(search)
         }
-    }
-
-    private nonisolated func mergeBusy(_ events: [CalendarEvent], query: CalendarEventQuery) -> [CalendarBusyWindow] {
-        let sorted = events.sorted { $0.startAt < $1.startAt }
-        var output: [CalendarBusyWindow] = []
-        for event in sorted {
-            let start = max(event.startAt, query.startAt)
-            let end = min(event.endAt, query.endAt)
-            guard end > start else { continue }
-            if let last = output.last, start <= last.endAt {
-                output[output.count - 1].endAt = max(last.endAt, end)
-                output[output.count - 1].eventIDs.append(event.id)
-            } else {
-                output.append(CalendarBusyWindow(startAt: start, endAt: end, eventIDs: [event.id]))
-            }
-        }
-        return output
     }
 
     private nonisolated func freeWindows(query: CalendarEventQuery, busy: [CalendarBusyWindow]) -> [TimeWindowOutput] {
