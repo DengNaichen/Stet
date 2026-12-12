@@ -133,15 +133,6 @@ struct StetApp: App {
                 height: MacUI.WindowMetrics.preferencesDefaultSize(for: NSScreen.main).height
             )
             .windowResizability(.automatic)
-
-            Window("Shader Debug", id: MacWindowSceneID.shaderDebug) {
-                MacDictationShaderWorkbenchView()
-            }
-            .defaultLaunchBehavior(.suppressed)
-            .restorationBehavior(.disabled)
-            .defaultSize(width: 1180, height: 820)
-            .windowResizability(.automatic)
-
             .commands {
                 CommandMenu("Dictation") {
                     Button(LocalizedStringKey(dictationCommandsViewModel.primaryButtonTitle)) {
@@ -159,6 +150,16 @@ struct StetApp: App {
 
                 MacPreferencesCommand(settingsShellViewModel: settingsShellViewModel)
             }
+
+            #if DEBUG
+                Window("Shader Debug", id: MacWindowSceneID.shaderDebug) {
+                    MacDictationShaderWorkbenchView()
+                }
+                .defaultLaunchBehavior(.suppressed)
+                .restorationBehavior(.disabled)
+                .defaultSize(width: 1180, height: 820)
+                .windowResizability(.automatic)
+            #endif
         #endif
     }
 }

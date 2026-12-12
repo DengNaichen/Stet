@@ -1,6 +1,83 @@
 #if os(macOS)
     import Metal
     import SwiftUI
+    import simd
+
+    public struct MacDictationCapsuleVisualModel: Equatable {
+        let state: MacDictationCapsuleVisualState
+        let panelSize: CGSize
+        let signals: MacDictationCapsuleVisualSignals
+        let shaderTheme: MacDictationShaderTheme
+
+        public init(
+            state: MacDictationCapsuleVisualState,
+            panelSize: CGSize,
+            signals: MacDictationCapsuleVisualSignals,
+            shaderTheme: MacDictationShaderTheme
+        ) {
+            self.state = state
+            self.panelSize = panelSize
+            self.signals = signals
+            self.shaderTheme = shaderTheme
+        }
+    }
+
+    public struct MacDictationCapsuleVisualActions {
+        let onDismiss: () -> Void
+        let onConfirm: () -> Void
+
+        public init(
+            onDismiss: @escaping () -> Void,
+            onConfirm: @escaping () -> Void
+        ) {
+            self.onDismiss = onDismiss
+            self.onConfirm = onConfirm
+        }
+    }
+
+    public enum MacDictationCapsuleVisualShaderWarmup {
+        @MainActor
+        public static func prewarmIfAvailable() async {
+            _ = MTLCreateSystemDefaultDevice()
+        }
+    }
+
+    /// Fixed color roles shared by listening and Thinking. Theme selection never changes motion.
+    struct MacWatercolorOrbPalette: Equatable {
+        let groundLow: SIMD3<Float>
+        let groundHigh: SIMD3<Float>
+        let interlayer: SIMD3<Float>
+        let lightPigment: SIMD3<Float>
+        let pigment: SIMD3<Float>
+        let densePigment: SIMD3<Float>
+
+        init(theme: MacDictationShaderTheme) {
+            if theme == .watercolor {
+                // Preserve the approved browser's exact palette.
+                groundLow = SIMD3(0.80, 0.943, 0.976)
+                groundHigh = SIMD3(0.88, 0.977, 0.992)
+                interlayer = SIMD3(0.998, 0.999, 0.991)
+                lightPigment = SIMD3(0.075, 0.725, 0.985)
+                pigment = SIMD3(0.023529, 0.631373, 0.968627)
+                densePigment = SIMD3(0.012, 0.455, 0.895)
+                return
+            }
+
+            // Reuse all three existing swatches: ground, interlayer, and pigment.
+            // Dilution creates depth without inventing another palette or rotating colors by state.
+            let source = theme.palette.idle
+            let ground = SIMD3<Float>(Float(source.a.0), Float(source.a.1), Float(source.a.2))
+            let ribbon = SIMD3<Float>(Float(source.b.0), Float(source.b.1), Float(source.b.2))
+            let paint = SIMD3<Float>(Float(source.c.0), Float(source.c.1), Float(source.c.2))
+            let paper = SIMD3<Float>(0.998, 0.999, 0.991)
+            groundLow = simd_mix(ground, paper, SIMD3(repeating: 0.28))
+            groundHigh = simd_mix(ground, paper, SIMD3(repeating: 0.60))
+            interlayer = simd_mix(ribbon, paper, SIMD3(repeating: 0.20))
+            lightPigment = simd_mix(paint, paper, SIMD3(repeating: 0.22))
+            pigment = paint
+            densePigment = simd_mix(paint, ground, SIMD3(repeating: 0.38))
+        }
+    }
 
     private final class WatercolorShaderBundle: NSObject {}
 
@@ -51,7 +128,9 @@
         }
     }
 
-    struct MacWatercolorOrbView: View {
+    public typealias MacDictationCapsuleVisualView = MacWatercolorOrbView
+
+    public struct MacWatercolorOrbView: View {
         let model: MacDictationCapsuleVisualModel
         let actions: MacDictationCapsuleVisualActions
 
@@ -61,7 +140,12 @@
         @State private var presentation = MacWatercolorOrbPresentation()
         @State private var previousDate: Date?
 
-        var body: some View {
+        public init(model: MacDictationCapsuleVisualModel, actions: MacDictationCapsuleVisualActions) {
+            self.model = model
+            self.actions = actions
+        }
+
+        public var body: some View {
             TimelineView(
                 .animation(
                     minimumInterval: MacWatercolorOrbPreset.frameInterval,
@@ -173,13 +257,20 @@
     }
 
     /// Uses the same material and silence behavior in appearance settings, without session controls.
-    struct MacWatercolorOrbPreview: View {
+    public struct MacDictationCapsulePreviewView: View {
         let theme: MacDictationShaderTheme
+        let scale: CGFloat
+
+        public init(theme: MacDictationShaderTheme, scale: CGFloat = 1) {
+            self.theme = theme
+            self.scale = scale
+        }
+
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
         @State private var motion = MacWatercolorOrbMotion()
         @State private var previousDate: Date?
 
-        var body: some View {
+        public var body: some View {
             TimelineView(
                 .animation(
                     minimumInterval: MacWatercolorOrbPreset.frameInterval,
@@ -203,6 +294,9 @@
                 motion.setState(.hidden)
             }
             .accessibilityLabel(Text("\(Text(LocalizedStringKey(theme.title), bundle: .main)) preview", bundle: .main))
+            .frame(width: 64, height: 64)
+            .scaleEffect(scale)
+            .frame(width: 64 * scale, height: 64 * scale)
         }
     }
 #endif

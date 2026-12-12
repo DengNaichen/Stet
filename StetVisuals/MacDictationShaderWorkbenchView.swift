@@ -1,4 +1,5 @@
-#if os(macOS)
+#if os(macOS) && DEBUG
+    import Accelerate
     import AppKit
     import AVFoundation
     import Combine
@@ -209,9 +210,10 @@
         }
 
         private var liveSignalSummary: String {
-            let summary = resolvedSignals.estimatedSummary
+            let level = resolvedSignals.body
+            let flow = useLiveMicrophone ? microphoneMonitor.flow : .zero
             return
-                "level=\(summary.level.formatted(.number.precision(.fractionLength(2)))) flow=(\(summary.flowX.formatted(.number.precision(.fractionLength(2)))), \(summary.flowY.formatted(.number.precision(.fractionLength(2)))))"
+                "level=\(level.formatted(.number.precision(.fractionLength(2)))) flow=(\(flow.x.formatted(.number.precision(.fractionLength(2)))), \(flow.y.formatted(.number.precision(.fractionLength(2)))))"
         }
 
         private var exportDescription: String {
@@ -433,9 +435,9 @@
     @MainActor
     final class MacDictationShaderWorkbenchMicrophoneMonitor: ObservableObject {
         @Published private(set) var visualSignals = MacDictationCapsuleVisualSignals.zero
+        @Published private(set) var flow = SIMD2<Float>.zero
         @Published private(set) var statusText = "Microphone is off."
 
-        private let analyzer = MacDictationAudioFeatureAnalyzer()
         private var audioEngine: AVAudioEngine?
         private var isRunning = false
 
@@ -453,12 +455,16 @@
             let inputNode = engine.inputNode
             let format = inputNode.inputFormat(forBus: 0)
 
+            let analyzer = MacDictationAudioFeatureAnalyzer()
+            let spectrum = WorkbenchSpectrum()
             inputNode.removeTap(onBus: 0)
             inputNode.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, _ in
-                guard let self, let analyzer = self.analyzer else { return }
+                guard let analyzer else { return }
                 let signals = analyzer.analyze(buffer: buffer)
+                let flow = spectrum.flow(buffer: buffer, level: signals.estimatedSummary.level)
                 Task { @MainActor in
-                    self.visualSignals = signals
+                    self?.visualSignals = signals
+                    self?.flow = flow
                 }
             }
 
@@ -481,6 +487,7 @@
             audioEngine = nil
             isRunning = false
             visualSignals = .zero
+            flow = .zero
             statusText = "Microphone is off."
         }
 
@@ -502,14 +509,64 @@
         }
     }
 
-    #if DEBUG
-        #Preview("Shader Debug Window") {
-            if #available(macOS 15.0, *) {
-                MacDictationShaderWorkbenchView()
-            } else {
-                Text("Requires macOS 15 or newer")
-                    .padding()
+    /// Only the workbench's live flow readout needs frequency information.
+    final class WorkbenchSpectrum {
+        private let fft = vDSP.FFT(log2n: 11, radix: .radix2, ofType: DSPSplitComplex.self)
+        private let window = vDSP.window(
+            ofType: Float.self, usingSequence: .hanningDenormalized, count: 2048, isHalfWindow: false
+        )
+
+        func flow(buffer: AVAudioPCMBuffer, level: Float) -> SIMD2<Float> {
+            guard level > 0, let fft, let data = buffer.floatChannelData else { return .zero }
+            let channels = Int(buffer.format.channelCount)
+            let stride = buffer.stride
+            var real = [Float](repeating: 0, count: window.count / 2)
+            var imaginary = real
+            for frame in 0..<min(Int(buffer.frameLength), window.count) {
+                var sample: Float = 0
+                for channel in 0..<channels {
+                    sample += data[channel][frame * stride]
+                }
+                let value = sample / Float(channels) * window[frame]
+                if frame.isMultiple(of: 2) {
+                    real[frame / 2] = value
+                } else {
+                    imaginary[frame / 2] = value
+                }
             }
+            real.withUnsafeMutableBufferPointer { even in
+                imaginary.withUnsafeMutableBufferPointer { odd in
+                    var split = DSPSplitComplex(realp: even.baseAddress!, imagp: odd.baseAddress!)
+                    fft.forward(input: split, output: &split)
+                }
+            }
+
+            // Match the original 12 logarithmic bands and high-frequency weighting.
+            let hzPerBin = Float(buffer.format.sampleRate) / (2 * Float(real.count - 1))
+            var groups = SIMD4<Float>.zero
+            for band in 0..<12 {
+                let low = 80 * pow(Float(9000) / 80, Float(band) / 12)
+                let high = 80 * pow(Float(9000) / 80, Float(band + 1) / 12)
+                let start = min(real.count, Int(ceil(low / hzPerBin)))
+                let end = min(real.count, Int(ceil(high / hzPerBin)))
+                var energy: Float = 0
+                for bin in start..<end {
+                    energy += hypot(real[bin], imaginary[bin])
+                }
+                groups[band / 3] += energy * pow(2.2, Float(band) / 11)
+            }
+            let total = groups.sum()
+            guard total > 1e-12 else { return .zero }
+            return SIMD2(groups.z - groups.x, groups.w - groups.y) * (0.12 * level / total)
         }
-    #endif
+    }
+
+    #Preview("Shader Debug Window") {
+        if #available(macOS 15.0, *) {
+            MacDictationShaderWorkbenchView()
+        } else {
+            Text("Requires macOS 15 or newer")
+                .padding()
+        }
+    }
 #endif

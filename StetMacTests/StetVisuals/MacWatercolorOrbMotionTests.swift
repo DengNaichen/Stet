@@ -45,13 +45,10 @@
         }
 
         @Test func microphoneMappingMatchesBrowserWithoutChangingManualLevel() {
-            let background = MacDictationCapsuleVisualSignals(
-                bands: [], estimatedSummary: .init(level: 0.45, flowX: 0, flowY: 0, groupedBands: .zero),
-                inputRMS: 0.003
-            )
-            #expect(background.estimatedSummary.level == 0.45)
+            let background = MacDictationCapsuleVisualSignals(inputRMS: 0.003)
+            #expect(background.body > 0)
             #expect(MacWatercolorOrbMotion.voiceLevel(for: background) == 0)
-            let speech = MacDictationCapsuleVisualSignals(bands: [], inputRMS: 0.0472)
+            let speech = MacDictationCapsuleVisualSignals(inputRMS: 0.0472)
             #expect(abs(MacWatercolorOrbMotion.voiceLevel(for: speech) - 0.6) < 0.000_001)
             let manual = MacDictationCapsuleVisualSignals(body: 0.6, presence: 0, pulse: 0, articulation: 0)
             #expect(abs(MacWatercolorOrbMotion.voiceLevel(for: manual) - 0.6) < 0.000_001)
@@ -60,10 +57,7 @@
         @Test func quietMicrophoneCanEnterIdleWavesEvenWithNonzeroLegacyLevel() {
             var motion = MacWatercolorOrbMotion()
             motion.setState(.listening)
-            let signals = MacDictationCapsuleVisualSignals(
-                bands: [], estimatedSummary: .init(level: 0.45, flowX: 0, flowY: 0, groupedBands: .zero),
-                inputRMS: 0.003
-            )
+            let signals = MacDictationCapsuleVisualSignals(inputRMS: 0.003)
             advance(&motion, seconds: 3, level: MacWatercolorOrbMotion.voiceLevel(for: signals))
             #expect(motion.frame.idleWave.x > 0)
             #expect(motion.frame.diameter == 64)

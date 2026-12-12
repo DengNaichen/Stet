@@ -66,14 +66,12 @@ public actor SpeakerEmbeddingRecognizer {
             throw SpeakerEmbeddingRecognizerError.modelNotFound
         }
 
-        var config = sherpaOnnxSpeakerEmbeddingExtractorConfig(
-            model: modelURL.path,
-            numThreads: max(numThreads, 1)
-        )
-        let extractor = withUnsafePointer(to: &config) {
-            SherpaOnnxSpeakerEmbeddingExtractorWrapper(config: $0)
-        }
-        guard extractor.impl != nil, extractor.dim > 0 else {
+        guard
+            let extractor = SherpaOnnxSpeakerEmbeddingExtractorWrapper(
+                model: modelURL.path,
+                numThreads: max(numThreads, 1)
+            ), extractor.dimension > 0
+        else {
             throw SpeakerEmbeddingRecognizerError.modelLoadFailed
         }
 
@@ -81,7 +79,7 @@ public actor SpeakerEmbeddingRecognizer {
         self.model = SpeakerEmbeddingModelIdentity(
             modelID: modelID,
             revision: revision,
-            dimension: extractor.dim
+            dimension: extractor.dimension
         )
     }
 
@@ -97,10 +95,7 @@ public actor SpeakerEmbeddingRecognizer {
             throw SpeakerEmbeddingRecognizerError.invalidEmbedding
         }
 
-        let stream = extractor.createStream()
-        stream.acceptWaveform(samples: samples, sampleRate: sampleRate)
-        stream.inputFinished()
-        let embedding = extractor.compute(stream: stream)
+        let embedding = extractor.compute(samples: samples, sampleRate: sampleRate)
         guard embedding.count == model.dimension else {
             throw SpeakerEmbeddingRecognizerError.dimensionMismatch
         }
