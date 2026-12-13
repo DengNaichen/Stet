@@ -78,7 +78,7 @@ struct RewriteSettingsTests {
         settings.selectedProvider = .deepSeek
         #expect(settings.selection.preferredModelID == alternative.id)
         #expect(settings.selection.resolvedModelID == deepSeek.defaultModelID)
-        #expect(settings.selection.thinkingLevel == .off)
+        #expect(settings.selection.thinkingLevel == .low)
         var states = [RewriteModelCatalogStore.RefreshState]()
         let observation = catalog.$refreshState.sink { states.append($0) }
         defer { observation.cancel() }
@@ -90,7 +90,7 @@ struct RewriteSettingsTests {
         settings.selectThinkingLevel(.high)
         settings.selectModel(" \(deepSeek.defaultModelID) ")
         #expect(settings.selection.resolvedModelID == deepSeek.defaultModelID)
-        #expect(settings.selection.thinkingLevel == .off)
+        #expect(settings.selection.thinkingLevel == .low)
         settings.selectModel(alternative.id)
         settings.selectedProvider = .openAI
         #expect(settings.selection.thinkingLevel == openAI.models.first?.defaultThinkingLevel)

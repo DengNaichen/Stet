@@ -81,3 +81,7 @@ sherpa-onnx/
 
 # iOS model payloads (never commit ONNX weights)
 /StetMobile/**/*.onnx
+
+# Rewrite evaluation results and local Promptfoo state
+/evals/rewrite/.results/
+.promptfoo/
