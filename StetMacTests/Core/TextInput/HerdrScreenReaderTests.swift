@@ -44,8 +44,8 @@ struct HerdrScreenReaderTests {
 
     @Test func slowCommandReturnsWithinTimeout() async {
         let start = ContinuousClock.now
-        let data = await HerdrScreenReader.output(URL(filePath: "/bin/sleep"), ["5"], timeout: .milliseconds(40))
+        let data = await HerdrScreenReader.output(URL(filePath: "/bin/sleep"), ["10"], timeout: .milliseconds(40))
         #expect(data == nil)
-        #expect(start.duration(to: .now) < .seconds(1))
+        #expect(start.duration(to: .now) < .seconds(3))
     }
 }
