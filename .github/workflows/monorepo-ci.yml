@@ -49,6 +49,9 @@ jobs:
       - name: Validate harness entrypoints
         run: scripts/validate-agent-entrypoints
 
+      - name: Validate formal protocol specs
+        run: python3 scripts/check-formal.py --strict
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -85,8 +88,8 @@ jobs:
       - name: Install SwiftLint
         run: brew install swiftlint
 
-      - name: Run lint checks
-        run: make swiftlint format-lint
+      - name: Run lint and architecture checks
+        run: make swiftlint format-lint arch-check
 
   macos:
     # `make test` builds the Stet app and its dependencies before running tests.
