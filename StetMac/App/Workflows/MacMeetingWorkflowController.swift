@@ -20,7 +20,8 @@
         private let notifyPhase: (MacMeetingRecordingPhase, MacMeetingRecordingPhase) async -> Void
         private let now: () -> Date
         private let prepareSpeakers: () async -> Bool?
-        private var isPreparing = false
+        private let isDictationBusy: () -> Bool
+        @Published private(set) var isPreparing = false
         private var activeExpectedMeetingID: UUID?
 
         init(
@@ -29,6 +30,7 @@
             publishLivePhase: @escaping (MacMeetingRecordingPhase) -> Void,
             notifyPhase: @escaping (MacMeetingRecordingPhase, MacMeetingRecordingPhase) async -> Void,
             now: @escaping () -> Date = Date.init,
+            isDictationBusy: @escaping () -> Bool = { false },
             prepareSpeakers: @escaping () async -> Bool? = { false }
         ) {
             self.recording = recording
@@ -36,15 +38,13 @@
             self.publishLivePhase = publishLivePhase
             self.notifyPhase = notifyPhase
             self.now = now
+            self.isDictationBusy = isDictationBusy
             self.prepareSpeakers = prepareSpeakers
         }
 
-        var isBusy: Bool {
-            switch phase {
-            case .starting, .recording, .processing, .separatingSpeakers, .transcribing: true
-            case .idle, .failed: false
-            }
-        }
+        var isBusy: Bool { isPreparing || phase.isBusy }
+
+        private var canStart: Bool { !phase.isBusy && !isDictationBusy() }
 
         func restoreReminders() {
             guard let expectedMeetings else { return }
@@ -63,26 +63,26 @@
                 Task { await recording.toggle(separateSpeakers: false) }
                 return
             }
-            guard !isBusy, !isPreparing else { return }
+            guard !isPreparing, canStart else { return }
             isPreparing = true
             Task {
                 defer { isPreparing = false }
-                guard let separateSpeakers = await prepareSpeakers() else { return }
+                guard let separateSpeakers = await prepareSpeakers(), canStart else { return }
                 await recording.toggle(separateSpeakers: separateSpeakers)
             }
         }
 
         func startExpectedMeeting(id: UUID) {
-            guard !isBusy, !isPreparing, let expectedMeetings, let recording else { return }
+            guard !isPreparing, canStart, let expectedMeetings, let recording else { return }
             let now = now
             isPreparing = true
             Task {
                 defer { isPreparing = false }
                 guard let meeting = await expectedMeetings.meeting(id: id),
                     meeting.status == .scheduled,
-                    meeting.scheduledEndAt > now()
+                    meeting.scheduledEndAt > now(), canStart
                 else { return }
-                guard let separateSpeakers = await prepareSpeakers() else { return }
+                guard let separateSpeakers = await prepareSpeakers(), canStart else { return }
                 await recording.start(expectedMeeting: meeting, separateSpeakers: separateSpeakers)
                 guard case .recording(_, let folderName) = await recording.currentPhase() else { return }
                 self.activeExpectedMeetingID = id

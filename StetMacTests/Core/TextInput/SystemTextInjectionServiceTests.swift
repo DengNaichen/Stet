@@ -86,8 +86,37 @@
             #expect(pasteboard.string(forType: .string) == "original")
         }
 
+        private func makeService() -> SystemTextInjectionService {
+            let clipboard = TestClipboardService()
+            return SystemTextInjectionService(clipboardService: clipboard, pasteboard: clipboard.pasteboard)
+        }
+
+        @Test func externalCopyDuringPasteDelayNeverPostsCommand() async throws {
+            let clipboard = TestClipboardService()
+            let service = SystemTextInjectionService(clipboardService: clipboard, pasteboard: clipboard.pasteboard)
+            clipboard.copy("A")
+            let gate = TestSuspensionGate()
+            var posted = false
+            let task = Task {
+                await service.performPasteClipboard(
+                    into: nil, accessState: .init(hasAccessibilityAccess: true, hasPostEventAccess: true),
+                    activateApplication: { _ in }, snapshotProvider: { nil },
+                    simulatePasteCommand: {
+                        posted = true
+                        return true
+                    },
+                    sleep: { _ in await gate.wait() })
+            }
+            try #require(await TestSupport.eventuallyAsync { await gate.hasWaiter })
+            clipboard.copy("U")
+            await gate.open()
+            #expect(await task.value == .eventPostFailed)
+            #expect(!posted)
+            #expect(clipboard.pasteboard.string(forType: .string) == "U")
+        }
+
         @Test func cancellationDuringPasteDelayNeverPostsCommand() async throws {
-            let service = SystemTextInjectionService(clipboardService: TestClipboardService())
+            let service = makeService()
             let gate = TestSuspensionGate()
             var posted = false
             let task = Task { @MainActor in
@@ -110,7 +139,7 @@
         }
 
         @Test func pasteCapturesVerificationSnapshotAfterTargetActivation() async throws {
-            let service = SystemTextInjectionService(clipboardService: TestClipboardService())
+            let service = makeService()
             let targetApplication = try #require(Self.activationCandidateApplication())
             let beforePaste = Self.makeSnapshot(
                 value: "before",
@@ -148,7 +177,7 @@
         }
 
         @Test func pasteVerificationRetriesBeforeFailing() async {
-            let service = SystemTextInjectionService(clipboardService: TestClipboardService())
+            let service = makeService()
             let beforePaste = Self.makeSnapshot(
                 value: "before",
                 selectionLocation: 6,
@@ -179,7 +208,7 @@
         @Test func pasteReturnsTextInputUnavailableWhenBaselineWasVerifiableButFollowUpsWereOpaque()
             async
         {
-            let service = SystemTextInjectionService(clipboardService: TestClipboardService())
+            let service = makeService()
             let beforePaste = Self.makeSnapshot(
                 value: "before",
                 selectionLocation: 6,
@@ -198,7 +227,7 @@
         }
 
         @Test func pasteWaitsForVerifiableBaselineBeforeDeclaringVerificationUnavailable() async {
-            let service = SystemTextInjectionService(clipboardService: TestClipboardService())
+            let service = makeService()
             let beforePaste = Self.makeSnapshot(
                 value: "before",
                 selectionLocation: 6,
@@ -249,7 +278,7 @@
         }
 
         @Test func pasteTreatsEditableButUnverifiableBaselineAsTextInputContext() async {
-            let service = SystemTextInjectionService(clipboardService: TestClipboardService())
+            let service = makeService()
             let likelyTextInput = Self.makeSnapshot(
                 value: nil,
                 selectionLocation: nil,
@@ -277,7 +306,7 @@
         }
 
         @Test func pasteKeepsGenericUnavailableWhenBaselineHasNoTextInputSignal() async {
-            let service = SystemTextInjectionService(clipboardService: TestClipboardService())
+            let service = makeService()
             let unknownFocusedElement = Self.makeSnapshot(
                 value: nil,
                 selectionLocation: nil,

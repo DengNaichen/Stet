@@ -101,6 +101,97 @@
             #expect(recording.startedIDs.isEmpty)
         }
 
+        enum Preparation: CaseIterable {
+            case manualPreflight, reminderLookup, reminderPreflight
+        }
+
+        @Test(arguments: Preparation.allCases, [false, true])
+        func preflightReservesCaptureAndRechecksBeforeRecording(stage: Preparation, bypassGate: Bool) async throws {
+            let scheduled = stage != .manualPreflight
+            let subject = SessionFixture()
+            let recording = MeetingRecordingStub()
+            let expected = ExpectedMeetingsStub()
+            let meeting = makeMeeting()
+            expected.value = meeting
+            let gate = TestSuspensionGate()
+            if stage == .reminderLookup { expected.lookupGate = gate }
+            let workflow = MacMeetingWorkflowController(
+                recording: recording, expectedMeetings: expected, publishLivePhase: { _ in },
+                notifyPhase: { _, _ in }, now: { now },
+                isDictationBusy: { subject.session.isDictationBlockingMeeting },
+                prepareSpeakers: {
+                    if stage == .reminderLookup {
+                        #expect(!bypassGate)
+                    } else {
+                        await gate.wait()
+                    }
+                    return false
+                })
+            subject.session.isMeetingSessionBusy = { [weak workflow] in workflow?.isBusy == true }
+            await workflow.observeRecording()
+            if scheduled {
+                workflow.startExpectedMeeting(id: meeting.id)
+            } else {
+                workflow.toggle()
+            }
+            #expect(workflow.isBusy)
+            try #require(await TestSupport.eventuallyAsync { await gate.hasWaiter })
+            #expect(workflow.phase == .idle)
+            subject.session.performPrimaryAction()
+            #expect(subject.session.dictationState == .idle)
+            subject.session.handleHotkeyPressed()
+            #expect(subject.session.dictationState == .idle)
+            if bypassGate {
+                // Force a lower-level start to exercise the second check independently.
+                subject.workflow.dictationViewModel.startCapture()
+            }
+            await gate.open()
+            try #require(await TestSupport.eventually { !workflow.isPreparing })
+            #expect(recording.startedIDs == (scheduled && !bypassGate ? [meeting.id] : []))
+            #expect(recording.toggleCount == (!scheduled && !bypassGate ? 1 : 0))
+            #expect(expected.recordedIDs == recording.startedIDs)
+            if bypassGate { subject.session.cancelActiveCapture() }
+        }
+
+        @Test func activeDictationBlocksMeetingFromAllEntryPoints() async throws {
+            let subject = SessionFixture()
+            let recording = MeetingRecordingStub()
+            let expected = ExpectedMeetingsStub()
+            let workflow = MacMeetingWorkflowController(
+                recording: recording, expectedMeetings: expected, publishLivePhase: { _ in },
+                notifyPhase: { _, _ in }, now: { now },
+                isDictationBusy: { subject.session.isDictationBlockingMeeting })
+            subject.session.onMeetingHotkey = { [weak workflow] in workflow?.toggle() }
+            let id = UUID()
+            func assertBlocked() {
+                #expect(subject.session.isDictationBlockingMeeting)
+                workflow.toggle()  // Menu bar and settings share this command.
+                #expect(!workflow.isPreparing)
+                workflow.startExpectedMeeting(id: id)
+                #expect(!workflow.isPreparing)
+                subject.session.handleMeetingHotkeyPressed()
+                #expect(!workflow.isPreparing)
+            }
+
+            await subject.speechService.setStopBehavior(.suspended)
+            subject.session.handleHotkeyPressed()
+            #expect(subject.session.dictationState == .starting)
+            assertBlocked()
+            try #require(await TestSupport.eventually { subject.session.dictationState == .listening })
+            assertBlocked()
+            subject.session.handleHotkeyPressed()
+            #expect(subject.session.dictationState == .processing)
+            assertBlocked()
+            subject.session.cancelActiveCapture()
+            #expect(subject.session.dictationState == .idle)
+            assertBlocked()
+            try #require(await TestSupport.eventually { !subject.session.isDictationBlockingMeeting })
+            #expect(expected.lookupIDs.isEmpty)
+            #expect(recording.toggleCount == 0)
+            subject.session.handleMeetingHotkeyPressed()
+            try #require(await TestSupport.eventually { recording.toggleCount == 1 })
+        }
+
         @Test func busyWorkflowRejectsReminderBeforeLookup() async {
             let expected = ExpectedMeetingsStub()
             let recording = MeetingRecordingStub()
@@ -177,6 +268,7 @@
     private final class ExpectedMeetingsStub: ExpectedMeetingServing {
         var value: ExpectedMeeting?
         var lookupIDs: [UUID] = []
+        var lookupGate: TestSuspensionGate?
         var recordedIDs: [UUID] = []
         var folderNames: [String] = []
         var completedIDs: [UUID] = []
@@ -185,6 +277,7 @@
 
         @MainActor func meeting(id: UUID) async -> ExpectedMeeting? {
             lookupIDs.append(id)
+            await lookupGate?.wait()
             return value
         }
         @MainActor func markRecorded(id: UUID, meetingID: String) async throws {

@@ -28,6 +28,8 @@ enum DictationState: Equatable {
         }
     }
 
+    var isBusy: Bool { isCaptureInFlight || self == .processing }
+
     var isCaptureInFlight: Bool {
         switch self {
         case .starting, .listening:

@@ -90,6 +90,55 @@
             #expect(subject.shell.isPanelVisible == false)
         }
 
+        @Test(arguments: [false, true], [false, true])
+        func cancelRestoresAudioOnce(observeStart: Bool, restart: Bool) async throws {
+            let clock = TestClock()
+            let defaults = TestSupport.makeUserDefaults()
+            defaults.set(true, forKey: MacPreferences.onboardingCompleted)
+            defaults.set(true, forKey: MacPreferences.pauseMediaDuringDictation)
+            defaults.set(false, forKey: MacPreferences.interactionSoundsEnabled)
+            let subject = SessionFixture(defaults: defaults, clock: clock)
+            await subject.speechService.setStartBehavior(.suspended)
+            subject.session.handleHotkeyPressed()
+            if observeStart {
+                await drainMainQueue()
+                #expect(subject.session.previousDictationState == .starting)
+            }
+            subject.session.cancelActiveCapture()
+            let first = try #require(subject.workflow.mediaResumeTask)
+            await drainMainQueue()
+            #expect(subject.session.previousDictationState == .idle)
+            #expect(subject.workflow.mediaResumeTask == first)
+            #expect(await clock.nextSleep() == .seconds(1))
+            if restart {
+                await clock.advance(by: .milliseconds(999))
+                subject.session.performPrimaryAction()
+                #expect(subject.session.dictationState == .starting)
+                #expect(first.isCancelled)
+                await clock.advance(by: .milliseconds(1))
+                await first.value
+                #expect(subject.media.resumeCallCount == 0)
+                #expect(subject.mute.restoreCallCount == 0)
+                subject.session.cancelActiveCapture()
+                #expect(await clock.nextSleep() == .seconds(1))
+            }
+            let last = try #require(subject.workflow.mediaResumeTask)
+            await drainMainQueue()
+            await clock.advance(by: .seconds(1))
+            await last.value
+            #expect(subject.workflow.mediaResumeTask == nil)
+            #expect(subject.media.pauseCallCount == (restart ? 2 : 1))
+            #expect(subject.media.resumeCallCount == 1)
+            #expect(subject.mute.activateCallCount == 1)
+            #expect(subject.mute.restoreCallCount == 1)
+        }
+
+        private func drainMainQueue() async {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+        }
+
         @Test func cancelDuringProcessingDoesNotPasteLateTranscript() async {
             let subject = SessionFixture()
             let presentationModel = FakePresentationModel()
@@ -189,6 +238,31 @@
             subject.session.cancelActiveCapture()
         }
 
+        @Test(arguments: [false, true])
+        func userCopyDuringFailedVerificationRequiresExplicitCopy(explicitCopy: Bool) async throws {
+            let clock = TestClock()
+            let subject = SessionFixture(clock: clock)
+            let gate = TestSuspensionGate()
+            subject.textInjectionService.pasteGate = gate
+            subject.textInjectionService.pasteOutcome = .verificationFailed
+            subject.workflow.dictationViewModel.send(.transcriptionSucceeded("A"))
+            try #require(await TestSupport.eventuallyAsync { await gate.hasWaiter })
+            subject.clipboardService.copy("U")
+            await gate.open()
+            _ = await clock.nextSleep()
+            #expect(subject.session.dictationState == .clipboardPending("A"))
+            #expect(subject.clipboardService.copiedTexts == ["A", "U"])
+            if explicitCopy {
+                subject.session.performPrimaryAction()
+                #expect(subject.clipboardService.copiedTexts == ["A", "U", "A"])
+            } else {
+                subject.session.handleHotkeyPressed()
+                #expect(subject.session.dictationState == .starting)
+                #expect(subject.clipboardService.copiedTexts == ["A", "U"])
+                subject.session.cancelActiveCapture()
+            }
+        }
+
         @Test func hotkeyPreservesNewerClipboardAndCancelsOldTimeout() async throws {
             let clock = TestClock()
             let subject = SessionFixture(clock: clock)
@@ -198,7 +272,7 @@
             // This action starts from an already-delivered pending result.
             // Output failure mapping is covered by verificationFailureFallsBackToClipboardPendingSurface.
             subject.clipboardService.copy("transcript A", transient: false)
-            subject.session.copiedPendingResult = "transcript A"
+            subject.session.pendingResultWithoutAutomaticCopy = "transcript A"
             subject.workflow.dictationViewModel.send(.clipboardPending("transcript A"))
             #expect(await clock.nextSleep() == .milliseconds(100))
             let pendingDismiss = try #require(subject.session.clipboardPendingDismissTask)

@@ -3,12 +3,7 @@
 
     extension MacAppSessionController {
         var isDictationBlockingMeeting: Bool {
-            switch dictationState {
-            case .starting, .listening, .processing:
-                return true
-            case .idle, .result, .clipboardPending, .error:
-                return false
-            }
+            workflowController.dictationViewModel.isBusy
         }
 
         func handleMeetingHotkeyPressed() {

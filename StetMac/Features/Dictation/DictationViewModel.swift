@@ -16,6 +16,15 @@ final class DictationViewModel: ObservableObject {
     private let session: DictationSession
     private var cancellables = Set<AnyCancellable>()
 
+    var isBusy: Bool { session.state.isBusy || session.isReleasingCapture }
+
+    var busyUpdates: AnyPublisher<Bool, Never> {
+        session.$state.combineLatest(session.$isReleasingCapture)
+            .map { $0.isBusy || $1 }
+            .removeDuplicates()
+            .eraseToAnyPublisher()
+    }
+
     var captureSessionID: UInt64 { session.captureSessionID }
     var recordingLevel: Double { metering.recordingLevel }
     #if os(macOS)

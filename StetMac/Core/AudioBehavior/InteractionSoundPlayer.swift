@@ -100,20 +100,44 @@
 
     @MainActor
     final class InteractionSoundPlayer: InteractionSoundPlaying {
-        private var activeSoundPlayers: [UUID: AVAudioPlayer] = [:]
-        private var activeSoundDelegates: [UUID: PromptSoundPlaybackDelegate] = [:]
+        typealias StopPlayback = @MainActor () -> Void
+        typealias StartPlayback = @MainActor (String, @escaping @MainActor () -> Void) -> StopPlayback?
+
+        private let startPlayback: StartPlayback
+        private final class Playback {
+            var stop: StopPlayback?
+            var continuation: CheckedContinuation<Void, Never>?
+        }
+
+        private var activeSounds: [UUID: Playback] = [:]
+
+        init(startPlayback: StartPlayback? = nil) {
+            self.startPlayback = startPlayback ?? Self.playBundledSound
+        }
 
         func playStartPrompt(preset: InteractionSoundPreset) async {
+            guard !Task.isCancelled else { return }
             if preset.startPromptResourceName.isEmpty {
                 playSystemSound(named: preset.systemSoundName)
                 return
             }
 
-            await withCheckedContinuation { continuation in
-                startBundledSoundPlayback(resourceName: preset.startPromptResourceName) { _ in
-                    continuation.resume()
+            let id = UUID()
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { continuation in
+                    guard !Task.isCancelled else { return continuation.resume() }
+                    startBundledSoundPlayback(
+                        resourceName: preset.startPromptResourceName, id: id, continuation: continuation)
                 }
+            } onCancel: {
+                Task { @MainActor in self.finishPlayback(id, cancelled: true) }
             }
+        }
+
+        private func finishPlayback(_ id: UUID, cancelled: Bool = false) {
+            guard let playback = activeSounds.removeValue(forKey: id) else { return }
+            if cancelled { playback.stop?() }
+            playback.continuation?.resume()
         }
 
         func playFinish(preset: InteractionSoundPreset) {
@@ -141,38 +165,33 @@
         }
 
         private func startBundledSoundPlayback(
-            resourceName: String,
-            onFinish: (@MainActor (Bool) -> Void)? = nil
+            resourceName: String, id: UUID = UUID(), continuation: CheckedContinuation<Void, Never>? = nil
         ) {
-            guard let soundURL = Bundle.main.url(forResource: resourceName, withExtension: "wav") else {
-                NSSound.beep()
-                onFinish?(false)
-                return
+            let playback = Playback()
+            playback.continuation = continuation
+            activeSounds[id] = playback
+            playback.stop = startPlayback(resourceName) { [weak self] in
+                self?.finishPlayback(id)
             }
+            if playback.stop == nil { finishPlayback(id) }
+        }
 
-            do {
-                let player = try AVAudioPlayer(contentsOf: soundURL)
-                let identifier = UUID()
-                let delegate = PromptSoundPlaybackDelegate { [weak self] success in
-                    self?.activeSoundPlayers.removeValue(forKey: identifier)
-                    self?.activeSoundDelegates.removeValue(forKey: identifier)
-                    onFinish?(success)
-                }
-
-                player.delegate = delegate
-                player.prepareToPlay()
-                activeSoundPlayers[identifier] = player
-                activeSoundDelegates[identifier] = delegate
-
-                guard player.play() else {
-                    activeSoundPlayers.removeValue(forKey: identifier)
-                    activeSoundDelegates.removeValue(forKey: identifier)
-                    onFinish?(false)
-                    return
-                }
-            } catch {
+        private static func playBundledSound(
+            resourceName: String, onFinish: @escaping @MainActor () -> Void
+        ) -> StopPlayback? {
+            guard let url = Bundle.main.url(forResource: resourceName, withExtension: "wav"),
+                let player = try? AVAudioPlayer(contentsOf: url)
+            else {
                 NSSound.beep()
-                onFinish?(false)
+                return nil
+            }
+            let delegate = PromptSoundPlaybackDelegate { _ in onFinish() }
+            player.delegate = delegate
+            player.prepareToPlay()
+            guard player.play() else { return nil }
+            // AVAudioPlayer holds its delegate weakly. Keep both alive until completion or cancellation.
+            return { [delegate] in
+                withExtendedLifetime(delegate) { player.stop() }
             }
         }
     }

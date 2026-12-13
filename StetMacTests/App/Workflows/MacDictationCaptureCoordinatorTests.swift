@@ -19,9 +19,10 @@
                 bundledData: try configuration(1, []), fetch: { remote })
             let injection = TestTextInjectionService()
             injection.pasteOutcome = .eventPostedVerificationUnavailable
+            let clipboard = TestClipboardService()
             let coordinator = MacDictationCaptureCoordinator(
-                clipboardService: TestClipboardService(), textInjectionService: injection,
-                compatibilityStore: store,
+                clipboardService: clipboard, textInjectionService: injection,
+                compatibilityStore: store, pasteboard: clipboard.pasteboard,
                 frontmostBundleIdentifierProvider: { "example.new-editor" })
             let settings = MacDictationCaptureCoordinator.CaptureSettings(
                 shouldCopyToClipboard: true, shouldAutoPaste: true, shouldRevealPanelOnCapture: false)
@@ -52,6 +53,7 @@
             MacDictationCaptureCoordinator(
                 clipboardService: clipboard,
                 textInjectionService: textInjection,
+                pasteboard: clipboard.pasteboard,
                 frontmostBundleIdentifierProvider: { frontmostBundleIdentifier }
             )
         }
@@ -60,6 +62,8 @@
         private final class Capture {
             let clipboard = TestClipboardService()
             let injection = TestTextInjectionService()
+            let clock = TestClock()
+            lazy var restore = PasteboardRestoreCoordinator(sleep: { [clock] in try await clock.sleep(for: $0) })
             var reveals = 0
 
             func complete(
@@ -67,8 +71,8 @@
                 copy: Bool = false, paste: Bool = true, reveal: Bool = false
             ) async -> MacDictationCaptureCoordinator.CompletionOutcome {
                 let coordinator = MacDictationCaptureCoordinator(
-                    clipboardService: clipboard, textInjectionService: injection,
-                    frontmostBundleIdentifierProvider: { bundleID })
+                    clipboardService: clipboard, textInjectionService: injection, pasteboard: clipboard.pasteboard,
+                    pasteboardRestoreCoordinator: restore, frontmostBundleIdentifierProvider: { bundleID })
                 return await coordinator.handleCompletedCapture(
                     text: text, targetApplication: nil,
                     settings: .init(
@@ -223,9 +227,72 @@
             #expect(capture.injection.pasteTargets.isEmpty)
         }
 
+        @Test(arguments: [
+            TextInjectionOutcome.verifiedSuccess, .eventPostedVerificationUnavailableInTextInput,
+            .verificationFailed,
+        ])
+        func userCopyDuringVerificationSurvivesDelivery(_ outcome: TextInjectionOutcome) async throws {
+            let capture = Capture()
+            let clipboard = capture.clipboard
+            let pasteboard = clipboard.pasteboard
+            clipboard.copy("O")
+            let gate = TestSuspensionGate()
+            capture.injection.pasteOutcome = outcome
+            capture.injection.pasteGate = gate
+            let task = Task { await capture.complete("A") }
+            try #require(await TestSupport.eventuallyAsync { await gate.hasWaiter })
+            #expect(pasteboard.string(forType: .string) == "A")
+            clipboard.copy("U")
+            let userVersion = pasteboard.changeCount
+            await gate.open()
+            let result = await task.value
+            #expect(result == (outcome == .verificationFailed ? .clipboardSuperseded : .completed))
+            #expect(capture.restore.pendingRestoreTask == nil)
+            #expect(pasteboard.changeCount == userVersion)
+            #expect(pasteboard.string(forType: .string) == "U")
+        }
+
+        @Test func stalePasteFailureCannotConsumeNewerOverride() async throws {
+            let capture = Capture()
+            let clipboard = capture.clipboard
+            let pasteboard = clipboard.pasteboard
+            clipboard.copy("O")
+            let gate = TestSuspensionGate()
+            capture.injection.pasteOutcome = .verificationFailed
+            capture.injection.pasteGate = gate
+            let task = Task { await capture.complete("A") }
+            try #require(await TestSupport.eventuallyAsync { await gate.hasWaiter })
+            clipboard.copy("U")
+            #expect(capture.restore.copy("B", transient: true, using: clipboard, on: pasteboard))
+            await gate.open()
+            #expect(await task.value == .cancelled)
+            #expect(pasteboard.string(forType: .string) == "B")
+            #expect(capture.restore.restoreImmediatelyIfNeeded(on: pasteboard))
+            #expect(pasteboard.string(forType: .string) == "U")
+        }
+
+        @Test func failedInitialWriteCannotDonateItsSnapshotToNextDictation() async throws {
+            let capture = Capture()
+            let clipboard = capture.clipboard
+            clipboard.copy("O")
+            clipboard.shouldFailCopy = true
+            #expect(await capture.complete("A") == .failed(.clipboardWriteFailed))
+            #expect(capture.injection.pasteTargets.isEmpty)
+            #expect(capture.restore.temporaryChangeCount == nil)
+            #expect(capture.restore.pendingRestoreTask == nil)
+            clipboard.shouldFailCopy = false
+            clipboard.copy("U")
+            #expect(await capture.complete("B") == .completed)
+            let task = try #require(capture.restore.pendingRestoreTask)
+            let delay = await capture.clock.nextSleep()
+            await capture.clock.advance(by: delay)
+            await task.value
+            #expect(clipboard.pasteboard.string(forType: .string) == "U")
+        }
+
         @Test(arguments: [false, true])
         func cancelledPasteRestoresOnlyItsOwnClipboardOverride(userCopied: Bool) async throws {
-            let pasteboard = NSPasteboard(name: .init("StetTests.\(UUID().uuidString)"))
+            let pasteboard = NSPasteboard.withUniqueName()
             defer { pasteboard.releaseGlobally() }
             pasteboard.setString("original", forType: .string)
             let injection = TestTextInjectionService()

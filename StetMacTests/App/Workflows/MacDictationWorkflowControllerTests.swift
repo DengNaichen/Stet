@@ -7,37 +7,6 @@
     @testable import Stet
 
     @MainActor
-    private final class TestMediaPlaybackController: MediaPlaybackControlling {
-        private(set) var pauseCallCount = 0
-        private(set) var resumeCallCount = 0
-
-        func pausePlaybackIfNeeded() {
-            pauseCallCount += 1
-        }
-
-        func resumePlaybackIfNeeded() {
-            resumeCallCount += 1
-        }
-    }
-
-    @MainActor
-    private final class TestSystemAudioMuting: SystemAudioMuting {
-        private(set) var activateCallCount = 0
-        private(set) var restoreCallCount = 0
-        var onActivate: (() -> Void)?
-
-        func activateMuteIfNeeded() -> Bool {
-            activateCallCount += 1
-            onActivate?()
-            return true
-        }
-
-        func restoreMuteIfNeeded() {
-            restoreCallCount += 1
-        }
-    }
-
-    @MainActor
     private final class TestInteractionSoundPlayer: InteractionSoundPlaying {
         private(set) var startPromptCallCount = 0
         private(set) var finishCallCount = 0
@@ -81,7 +50,6 @@
     @MainActor
     @Suite("Mac Dictation Workflow Controller", .serialized)
     struct MacDictationWorkflowControllerTests {
-        private let promptActivationDeadline: Duration = .milliseconds(20)
 
         private func makeController(
             defaults: UserDefaults? = nil,
@@ -118,13 +86,13 @@
             )
             let viewModel = DictationViewModel(
                 session: DictationSession(
-                    speechService: speechService,
-                    manualActivationFallbackDelay: .milliseconds(20)
+                    speechService: speechService
                 ))
             let clipboard = TestClipboardService()
             let captureCoordinator = MacDictationCaptureCoordinator(
                 clipboardService: clipboard,
                 textInjectionService: textInjectionService,
+                pasteboard: clipboard.pasteboard,
                 frontmostBundleIdentifierProvider: { frontmostBundleIdentifier }
             )
 
@@ -137,7 +105,6 @@
                 interactionSoundPlayer: interactionSoundPlayer,
                 notificationCenter: notificationCenter,
                 mediaResumeDelay: mediaResumeDelay,
-                startPromptActivationDeadline: promptActivationDeadline,
                 mediaResumeSleep: mediaResumeSleep
             )
 
@@ -196,7 +163,7 @@
             #expect(await TestSupport.eventually { subject.viewModel.state == .listening })
 
             subject.viewModel.send(.stopTapped)
-            subject.controller.handleStateTransition(from: .listening, to: .processing)
+            subject.controller.handleCaptureState(.processing)
 
             #expect(
                 await TestSupport.eventually {
@@ -228,12 +195,12 @@
 
             subject.controller.startDictationCapture(source: .hotkey) {}
             #expect(await TestSupport.eventually { subject.viewModel.state == .listening })
-            subject.controller.handleStateTransition(from: .starting, to: .listening)
+            subject.controller.handleCaptureState(.listening)
             #expect(stateAtMuteActivation == .idle)
             #expect(systemAudioMuting.activateCallCount == 1)
 
             subject.viewModel.send(.stopTapped)
-            subject.controller.handleStateTransition(from: .listening, to: .processing)
+            subject.controller.handleCaptureState(.processing)
 
             #expect(
                 await TestSupport.eventually {
@@ -243,17 +210,40 @@
             subject.viewModel.send(.resetTapped)
         }
 
+        @Test func failedMuteStillReleasesMediaPauseOnCurrentIdle() async throws {
+            let defaults = TestSupport.makeUserDefaults()
+            defaults.set(true, forKey: MacPreferences.pauseMediaDuringDictation)
+            let mute = TestSystemAudioMuting()
+            mute.canMute = false
+            let subject = makeController(defaults: defaults, systemAudioMuting: mute)
+            subject.controller.startDictationCapture(source: .interface) {}
+            subject.viewModel.send(.resetTapped)
+            subject.controller.handleCaptureState(.idle)
+            let task = try #require(subject.controller.mediaResumeTask)
+            await task.value
+            #expect(mute.activateCallCount == 1)
+            #expect(mute.restoreCallCount == 0)
+            #expect(subject.mediaPlaybackController.resumeCallCount == 1)
+            subject.controller.handleCaptureState(.idle)
+            #expect(subject.controller.mediaResumeTask == nil)
+        }
+
         @Test func applicationTerminationRestoresMuteBeforeNotificationReturns() {
             let notifications = NotificationCenter()
             let muting = TestSystemAudioMuting()
-            let subject = makeController(systemAudioMuting: muting, notificationCenter: notifications)
-            _ = muting.activateMuteIfNeeded()
+            let defaults = TestSupport.makeUserDefaults()
+            defaults.set(true, forKey: MacPreferences.pauseMediaDuringDictation)
+            let subject = makeController(
+                defaults: defaults, systemAudioMuting: muting, notificationCenter: notifications)
+            subject.controller.startDictationCapture(source: .interface) {}
 
             notifications.post(name: NSApplication.willTerminateNotification, object: nil)
 
             // Process exit cannot wait for a Task scheduled by deinit.
             #expect(muting.restoreCallCount == 1)
-            withExtendedLifetime(subject) {}
+            #expect(subject.mediaPlaybackController.resumeCallCount == 1)
+            subject.controller.cancelActiveCapture()
+            #expect(subject.controller.mediaResumeTask == nil)
         }
 
         @Test func completedDictationUsesCaptureCoordinatorPath() async {
@@ -386,7 +376,7 @@
             #expect(await TestSupport.eventually { subject.viewModel.state == .listening })
 
             subject.viewModel.send(.stopTapped)
-            subject.controller.handleStateTransition(from: .listening, to: .processing)
+            subject.controller.handleCaptureState(.processing)
 
             #expect(subject.mediaPlaybackController.pauseCallCount == 1)
             #expect(
@@ -410,14 +400,14 @@
             #expect(await TestSupport.eventually { subject.viewModel.state == .listening })
 
             subject.viewModel.send(.stopTapped)
-            subject.controller.handleStateTransition(from: .listening, to: .processing)
+            subject.controller.handleCaptureState(.processing)
             #expect(
                 await TestSupport.eventually {
                     subject.mediaPlaybackController.resumeCallCount == 1
                 })
 
             subject.viewModel.send(.transcriptionSucceeded("done"))
-            subject.controller.handleStateTransition(from: .processing, to: .result("done"))
+            subject.controller.handleCaptureState(.result("done"))
 
             #expect(subject.mediaPlaybackController.pauseCallCount == 1)
             #expect(subject.mediaPlaybackController.resumeCallCount == 1)
@@ -441,7 +431,7 @@
             #expect(await TestSupport.eventually { subject.viewModel.state == .listening })
 
             subject.viewModel.send(.stopTapped)
-            subject.controller.handleStateTransition(from: .listening, to: .processing)
+            subject.controller.handleCaptureState(.processing)
 
             #expect(subject.mediaPlaybackController.pauseCallCount == 1)
             #expect(subject.mediaPlaybackController.resumeCallCount == 0)
@@ -475,15 +465,15 @@
             #expect(await TestSupport.eventually { subject.viewModel.state == .listening })
 
             subject.viewModel.send(.stopTapped)
-            subject.controller.handleStateTransition(from: .listening, to: .processing)
+            subject.controller.handleCaptureState(.processing)
 
-            subject.viewModel.send(.transcriptionSucceeded("done"))
-            subject.controller.handleStateTransition(from: .processing, to: .result("done"))
-
-            #expect(subject.mediaPlaybackController.resumeCallCount == 0)
             let resumeTask = try #require(subject.controller.mediaResumeTask)
             #expect(await clock.nextSleep() == .milliseconds(120))
             await clock.advance(by: .milliseconds(119))
+            subject.viewModel.send(.transcriptionSucceeded("done"))
+            subject.controller.handleCaptureState(.result("done"))
+            #expect(subject.controller.mediaResumeTask == resumeTask)
+            #expect(subject.mediaPlaybackController.resumeCallCount == 0)
             #expect(subject.mediaPlaybackController.resumeCallCount == 0)
             await clock.advance(by: .milliseconds(1))
             await resumeTask.value
@@ -597,29 +587,54 @@
             #expect(await TestSupport.eventually(timeout: .seconds(3)) { subject.viewModel.state == .listening })
         }
 
-        @Test func promptPlaybackTimeoutStillActivatesCapture() async {
+        @Test(arguments: [false, true])
+        func frozenPromptFinishesAtDeadlineOrCancellation(cancel: Bool) async throws {
+            let promptClock = TestClock()
+            let fallbackClock = TestClock()
             let defaults = TestSupport.makeUserDefaults()
             defaults.set(true, forKey: MacPreferences.interactionSoundsEnabled)
-            let speechService = ControllableSpeechService()
-            await speechService.setActivationBehavior(.suspended)
-            let interactionSoundPlayer = TestInteractionSoundPlayer()
-            interactionSoundPlayer.waitForPromptCompletion = true
-            let subject = makeController(
-                defaults: defaults,
-                speechService: speechService,
-                interactionSoundPlayer: interactionSoundPlayer
-            )
+            let speech = ControllableSpeechService()
+            let session = DictationSession(
+                speechService: speech, fallbackSleep: { try await fallbackClock.sleep(for: $0) })
+            var finish: (@MainActor () -> Void)?
+            var stops = 0
+            let player = InteractionSoundPlayer { _, completion in
+                finish = completion
+                return { stops += 1 }
+            }
+            let clipboard = TestClipboardService()
+            let controller = MacDictationWorkflowController(
+                dictationViewModel: DictationViewModel(session: session),
+                captureCoordinator: MacDictationCaptureCoordinator(
+                    clipboardService: clipboard, textInjectionService: TestTextInjectionService(),
+                    pasteboard: clipboard.pasteboard),
+                mediaPlaybackController: TestMediaPlaybackController(),
+                settingsStore: DictationSettingsStore(defaults: defaults, secretStore: TestSecretStore()),
+                interactionSoundPlayer: player,
+                startPromptSleep: { try await promptClock.sleep(for: $0) })
 
-            subject.controller.startDictationCapture(source: .interface) {}
-
-            #expect(
-                await TestSupport.eventuallyAsync(timeout: .seconds(2)) {
-                    await speechService.counts().activate == 1
-                })
-            #expect(subject.viewModel.state == .starting)
-
-            await speechService.allowActivation()
-            #expect(await TestSupport.eventually(timeout: .seconds(10)) { subject.viewModel.state == .listening })
+            controller.startDictationCapture(source: .interface) {}
+            #expect(await promptClock.nextSleep() == .milliseconds(350))
+            #expect(await fallbackClock.nextSleep() == .seconds(1))
+            try #require(await TestSupport.eventually { finish != nil })
+            let lateFinish = try #require(finish)
+            await promptClock.advance(by: .milliseconds(349))
+            #expect(await speech.counts().activate == 0)
+            #expect(session.state == .starting)
+            if cancel {
+                controller.cancelActiveCapture()
+            } else {
+                await promptClock.advance(by: .milliseconds(1))
+            }
+            try #require(await TestSupport.eventually { stops == 1 })
+            try #require(await TestSupport.eventually { session.state == (cancel ? .idle : .listening) })
+            #expect(await speech.counts().activate == (cancel ? 0 : 1))
+            lateFinish()
+            lateFinish()
+            await fallbackClock.advance(by: .seconds(1))
+            #expect(await speech.counts().activate == (cancel ? 0 : 1))
+            #expect(stops == 1)
+            if !cancel { controller.cancelActiveCapture() }
         }
     }
 #endif

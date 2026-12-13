@@ -32,7 +32,7 @@
         var cancellables = Set<AnyCancellable>()
         var completionHandlingTask: Task<Void, Never>?
         var audioPrewarmTask: Task<Void, Never>?
-        var copiedPendingResult: String?
+        var pendingResultWithoutAutomaticCopy: String?
         var clipboardPendingDismissTask: Task<Void, Never>?
         var clipboardPendingAutoDismissDelay: Duration = .seconds(4)
         var clipboardPendingAutoDismissSleep: @Sendable (Duration) async throws -> Void = {
