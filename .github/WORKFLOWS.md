@@ -4,7 +4,7 @@
 
 | Workflow | Trigger | Purpose |
 |----------|---------|---------|
-| [monorepo-ci.yml](workflows/monorepo-ci.yml) | PR + push to `main`, `migration/**` | Linux repository checks, affected Swift lint/format and macOS build/tests, aggregate result |
+| [monorepo-ci.yml](workflows/monorepo-ci.yml) | PR, push to `main` or `migration/**`, nightly and manual | Linux repository checks, affected Swift lint/format and macOS build/tests, aggregate result |
 | [macos-release.yml](workflows/macos-release.yml) | Tags `v*` + manual | Signed macOS release (runs at repository root) |
 | [macos-release-candidate.yml](workflows/macos-release-candidate.yml) | Manual | Release candidate build (runs at repository root) |
 
@@ -19,27 +19,37 @@ diff with [scripts/ci-changes.py](../scripts/ci-changes.py), validates the compa
 runs the CI helper regression tests, and checks harness entrypoints. Workflow
 changes also run actionlint 1.7.12. No workflow-level path filters are used.
 
-| Changed files | Additional jobs |
-| --- | --- |
-| [StetMac/Resources/app-compatibility.json](../StetMac/Resources/app-compatibility.json), root/docs/reference Markdown, [prototype/](../prototype), agent docs | None |
-| macOS Swift files in `StetMac`, `StetMacTests`, `StetMacUITests`, `StetVisuals` | Swift Quality + macOS Tests |
-| macOS resources, Metal, entitlements, [Info.plist](../Info.plist), Xcode project, shared packages | macOS Tests |
-| iOS Swift files in the existing lint directories | Swift Quality |
-| Other iOS-only files | None; simulator builds remain local |
-| [.swiftlint.yml](../.swiftlint.yml), `.swift-format` | Swift Quality |
-| [Makefile](../Makefile), main CI workflow, routing helper or its tests | Swift Quality + macOS Tests + actionlint |
-| Other workflows | actionlint on Linux |
-| Unclassified paths | Swift Quality + macOS Tests (conservative fallback) |
+| Level | Inputs | Additional work |
+| --- | --- | --- |
+| L0 | Docs, prototypes, compatibility and rewrite catalogs, numeric version edits only | Linux validation |
+| L1 | Known helper tests, workflow syntax, formal specs, lint configuration, offline rewrite evaluations, iOS Swift | Relevant helper, actionlint, formal or Swift Quality checks |
+| L2 | Existing macOS test suites and selected app domains | Swift Quality, Debug build and affected suites |
+| L3 | Other macOS inputs, shared packages, CI routing, unclassified files | Full macOS tests, plus Swift Quality when selected. Engine and CI routing changes also run all StetEngine tests. |
+| L4 | Daily at 18:37 UTC (02:37 Shanghai), or manual dispatch | All checks, cold macOS build, package tests and unsigned Debug iOS simulator build |
 
-Mixed changes run the union of affected jobs. Markdown inside macOS app/resource
-directories is conservatively treated as a build input. Shared packages keep
-their existing build/test coverage; this change does not expand the directories
-covered by `make lint` or add an iOS hosted build.
+The planner removes the Xcode project from routing only when the two blobs match
+after normalizing numeric version fields. Other changed files still contribute.
+Swift Quality includes the offline rewrite harness for evaluation and CI changes.
+Evaluation-only changes skip SwiftLint and architecture checks. Tests, visuals and iOS alone skip the macOS architecture tool. No cloud model credentials are required. Release and RC jobs are separate.
 
-`macOS Tests` runs `make test`, which builds the Debug app and dependencies before
-executing the full existing StetTests suite with coverage. The redundant standalone
-Debug build job is removed. Test cache keys remain compatible with the previous
-matrix's `test` entry. Release/RC builds are unchanged.
+The [planner](../scripts/ci-changes.py) combines a directory test floor with a
+reverse index of Swift type names, following readers transitively. This is a
+lexical approximation. It cannot reconstruct dynamic dispatch or every implicit
+reference. Eligible domains are MacShell, onboarding, dictation presentation,
+clipboard, calendar, media playback and the app update manager. Test files are
+consumers. Shared test support changes, unknown suites, changed declarations,
+multiple source domains, new or removed inputs, more than 50 macOS inputs and
+MainActor isolation cases use the full run. A changed test file with a matching
+suite can be selected directly. The job summary records the scope and suites.
+
+To reproduce a selection, use `make test-scoped TEST_SUITES="ClipboardServiceTests"`.
+[Result validation](../scripts/ci-test-results.py) requires an executed test in
+each selected suite. Full runs use `make test` and reuse the build for the
+separate MainActor process. Scheduled and manual runs bypass Actions caches.
+Ordinary runs restore exact FunASR and architecture tool keys. The runtime key
+includes pinned revisions via the build script, local runtime inputs, package
+manifest, architecture and toolchain. CI checks the header and both library
+architectures. The architecture helper also checks its own identity and checksum.
 
 PR routing uses the merge-base-to-head diff across all commits; builds still use
 GitHub's merged checkout. Compatibility revision validation uses the current PR
@@ -66,4 +76,4 @@ runs `make docs-lint-test`, then checks all in-scope Markdown with `make docs-li
 The imported reference library is excluded from source scanning; legacy specs are included.
 Existing broken links fail the check without a baseline waiver. This validates local targets and
 Markdown headings, not document accuracy or external URLs. See [validation scope](../docs/VALIDATION.md#文档链接-lint).
-Swift Quality runs `make swiftlint format-lint`; local `make lint` also includes documentation checks.
+Swift Quality selects `make swiftlint format-lint` and `make arch-check` independently. Local `make lint` also includes documentation checks.

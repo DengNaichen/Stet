@@ -39,18 +39,18 @@ macOS-only 目标（`ci-build`、`release-github`、`doctor` 等）见根 [`Make
 
 ### monorepo-ci.yml
 
-仓库根 [`.github/workflows/monorepo-ci.yml`](../.github/workflows/monorepo-ci.yml) 在 PR 与 push 到 `main`、`migration/**` 时运行：
+仓库根 [`.github/workflows/monorepo-ci.yml`](../.github/workflows/monorepo-ci.yml) 在 PR、推送至 `main` 或 `migration/**`、每日定时和手动触发时运行。
 
 | CI job | 本地等价命令 |
 |--------|--------------|
 | Repository Checks（Linux，始终运行） | CI helper 单测、兼容名单校验、`scripts/validate-agent-entrypoints`、`make formal-check`；工作流改动时加 `actionlint` |
-| Swift Quality | `make swiftlint format-lint arch-check` |
-| macOS Tests（包含 app 构建） | `make test` |
+| Swift Quality | 按改动选择 `make swiftlint format-lint`、`make arch-check` 和 `node evals/rewrite/test_harness.mjs` |
+| macOS Tests（包含 app 构建） | `make test` 或 `make test-scoped TEST_SUITES="ClipboardServiceTests"`。共享包、CI 路由和扩展验证还会运行 `swift test --package-path Packages/StetEngine` |
+| iOS Simulator Debug（定时和手动） | `make ios-build` |
 | CI Result（Linux，始终运行） | 汇总：所有选中的任务必须成功，未选中的任务必须跳过 |
 
 [scripts/ci-changes.py](../scripts/ci-changes.py) 按完整 Git diff 选择任务：名单和文档改动只跑
-Linux 检查，iOS Swift 改动跑现有 lint，macOS／共享包改动跑完整构建和
-测试。独立 Debug Build 与 `make test` 重复，已移除；本地 `make ci-build`
+Linux 检查，iOS Swift 改动跑现有 lint，部分 macOS 改动按目录和类型引用选择套件，其他 macOS 和共享包改动跑完整测试。独立 Debug Build 与 `make test` 重复，已移除；本地 `make ci-build`
 仍可使用。具体路径、保守回退和 PR／push 差异语义见
 [CI 范围说明](../.github/WORKFLOWS.md#change-based-ci-scope)。
 
@@ -67,9 +67,9 @@ actionlint
 
 签名 release 与 RC 构建在根 [`.github/workflows/`](../.github/workflows/)（[macos-release.yml](../.github/workflows/macos-release.yml)、[macos-release-candidate.yml](../.github/workflows/macos-release-candidate.yml)），job 在仓库根执行。
 
-### 本地-only
+### iOS 模拟器
 
-`make ios-build` 目前不在 CI 中；本地验证 iOS 时使用，详见 [`StetMobile/AGENTS.md`](../StetMobile/AGENTS.md)。
+定时和手动 CI 与本地均使用 `make ios-build`，详见 [`StetMobile/AGENTS.md`](../StetMobile/AGENTS.md)。
 
 ## 执行与报告
 

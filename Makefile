@@ -14,12 +14,13 @@ IOS_XCODEBUILD := $(IOS_DEVELOPER_DIR)/usr/bin/xcodebuild
 MACOS_MAIN_ACTOR_ISOLATION_TESTS := \
 	StetTests/DefaultAudioPostProcessorTests/speechProcessingCanFinishWhileMainActorIsOccupied() \
 	StetTests/MacRecordingFileStabilizerTests/existingFileCanStabilizeWhileMainActorIsOccupied()
+MACOS_ISOLATION_ACTION ?= test
 MACOS_TEST_COMMAND = xcodebuild -project Stet.xcodeproj -scheme Stet -configuration Debug -destination 'platform=macOS,arch=arm64' CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' $(MACOS_CACHE_FLAGS) $(CI_XCODEBUILD_FLAGS)
 
 MACOS_SWIFT_DIRS := StetMac StetMacTests StetMacUITests StetVisuals
 IOS_SWIFT_DIRS := StetMobile/StetKeyboard StetMobile/StetMobile StetMobile/StetMobileTests StetMobile/StetMobileUITests
 
-.PHONY: docs-lint docs-lint-setup docs-lint-test help swiftlint format format-lint arch-check formal-check lint whisper-deps build ci-build test test-mainactor-isolation ios-bootstrap ios-build setup-worktree doctor clean-derived-data release-github notary-setup
+.PHONY: docs-lint docs-lint-setup docs-lint-test help swiftlint format format-lint arch-check formal-check lint whisper-deps build ci-build test test-scoped test-mainactor-isolation ios-bootstrap ios-build setup-worktree doctor clean-derived-data release-github notary-setup
 
 help:
 	@echo "Available targets:"
@@ -83,16 +84,22 @@ ci-build:
 
 test:
 	$(MACOS_TEST_COMMAND) -only-testing:StetTests $(foreach test,$(MACOS_MAIN_ACTOR_ISOLATION_TESTS),'-skip-testing:$(test)') test
-	$(MAKE) test-mainactor-isolation
+	$(MAKE) test-mainactor-isolation MACOS_ISOLATION_ACTION=test-without-building
+
+test-scoped:
+	@test -n "$(strip $(TEST_SUITES))"
+	@bundle=$$(mktemp -d)/Scoped.xcresult; \
+	$(MACOS_TEST_COMMAND) -resultBundlePath "$$bundle" $(foreach suite,$(TEST_SUITES),-only-testing:StetTests/$(suite)) test && \
+	python3 scripts/ci-test-results.py "$$bundle" $(TEST_SUITES)
 
 test-mainactor-isolation:
-	$(MACOS_TEST_COMMAND) $(foreach test,$(MACOS_MAIN_ACTOR_ISOLATION_TESTS),'-only-testing:$(test)') test
+	$(MACOS_TEST_COMMAND) $(foreach test,$(MACOS_MAIN_ACTOR_ISOLATION_TESTS),'-only-testing:$(test)') $(MACOS_ISOLATION_ACTION)
 
 ios-bootstrap:
 	StetMobile/scripts/bootstrap-sherpa-runtime.sh
 
 ios-build: ios-bootstrap
-	DEVELOPER_DIR=$(IOS_DEVELOPER_DIR) $(IOS_XCODEBUILD) -project StetMobile/StetMobile.xcodeproj -scheme StetMobile -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+	DEVELOPER_DIR=$(IOS_DEVELOPER_DIR) $(IOS_XCODEBUILD) -project StetMobile/StetMobile.xcodeproj -scheme StetMobile -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
 
 setup-worktree:
 	./scripts/setup-worktree --if-needed

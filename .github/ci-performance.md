@@ -1,6 +1,51 @@
 # macOS CI performance
 
-## Current routing — September 11, 2026
+## Routing and cache baseline — December 13, 2026
+
+Baseline for [change-based CI](WORKFLOWS.md#change-based-ci-scope) at
+`3057952`. Times are seconds from successful GitHub Actions macOS job and step
+timestamps. The job excludes queue time and other parallel jobs.
+
+| Run | macOS job | FunASR | Build and test |
+| --- | ---: | ---: | ---: |
+| [#300, retry](https://github.com/DengNaichen/Stet/actions/runs/49072557440) | 416 | 213 | 119 |
+| [#299](https://github.com/DengNaichen/Stet/actions/runs/49072183341) | 624 | 309 | 199 |
+| [0.8.8](https://github.com/DengNaichen/Stet/actions/runs/49067312021) | 500 | 264 | 126 |
+| [#298](https://github.com/DengNaichen/Stet/actions/runs/49066387817) | 516 | 270 | 150 |
+| [#297](https://github.com/DengNaichen/Stet/actions/runs/48976011143) | 592 | 324 | 162 |
+| Mean | 529.6 | 276 | 151.2 |
+
+FunASR accounted for 52% of these job seconds. Cache transfer and verification
+still cost time. Compare future warm hits and cold misses separately, including
+Swift Quality on the critical path. No hosted speedup has been measured yet.
+
+Replaying the eight first-parent changes through `3057952` skipped macOS for
+0.8.6, 0.8.7 and 0.8.8, selected 17 suites for #297, and kept full coverage for
+#296, #298, #299 and #300.
+
+### Local measurements
+
+Counts include both Swift Testing and XCTest. One run per case on Apple silicon with Xcode 27.2. The app used warm DerivedData
+and CI package resolution flags. Times include Xcode startup and test execution.
+The local app used the checkout's existing runtime. Hosted cache transfer and
+FunASR rebuilds are outside this comparison.
+
+| Command or selection | Tests | Elapsed seconds |
+| --- | ---: | ---: |
+| Full baseline | 665 | 39.98 |
+| Full, isolated second pass reuses build | 665 | 39.86 |
+| ClipboardService implementation | 174 | 13.59 |
+| MacGeneralSettingsViewModel implementation | 169 | 14.36 |
+| #297 selection on the current checkout | 80 | 18.27 |
+| ClipboardServiceTests alone | 2 | 14.75 |
+
+The two full runs were effectively tied. Lint, formatting and architecture
+checks took 162.49 s with a cold architecture tool and 1.60 s with a validated
+local hit. Other builds were active during the cold measurement. An earlier
+cold app run timed out in a dictation presentation test. Both warm full runs
+and the isolated presentation suite passed without changing test deadlines.
+
+## Historical routing — September 11, 2026
 
 The workflow now selects jobs by changed paths; see [CI scope](WORKFLOWS.md#change-based-ci-scope).
 Compatibility-list and documentation changes use Linux checks without starting
