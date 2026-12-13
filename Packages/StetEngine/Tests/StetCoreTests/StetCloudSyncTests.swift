@@ -6,6 +6,17 @@ import Testing
 @testable import StetCore
 
 struct StetCloudSyncTests {
+    @Test(arguments: ["NaichengDeng.Stet.Debug", "NaichengDeng.Stet"])
+    func macCredentialsStayInCurrentBundle(bundle: String) {
+        let store = SharedKeychainSecretStore.macOS(bundleIdentifier: bundle)
+        let account = "openai.api_key"
+        let query = store.query(forAccount: account, synchronizable: true)
+        #expect(query[kSecAttrService as String] as? String == "\(bundle).credentials")
+        let legacy = store.legacyLookups(account)
+        #expect(legacy.map(\.service) == [bundle, bundle])
+        #expect(legacy.map(\.useDataProtectionKeychain) == [true, false])
+    }
+
     @Test func sharedKeychainQueries() {
         let store = SharedKeychainSecretStore.iOS()
         let account = DictationCredentialAccount.apiKey(for: .openAI)

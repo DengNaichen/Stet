@@ -8,9 +8,7 @@ import StetAI
             compatibilityStore: AppCompatibilityStore? = nil,
             rewriteModelCatalog: RewriteModelCatalogSource = RewriteModelCatalogSource(.bundled)
         ) {
-            let settingsStore = DictationSettingsStore(
-                defaults: .standard, secretStore: SharedKeychainSecretStore.macOS(),
-                rewriteModelCatalog: rewriteModelCatalog)
+            let settingsStore = DictationSettingsStore(rewriteModelCatalog: rewriteModelCatalog)
             let captureService = MacAudioCaptureService()
             let liveMeetingPhaseStore = MCPLiveMeetingPhaseStore()
             let notificationService = MacDictationCompletionNotificationService.shared

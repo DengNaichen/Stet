@@ -60,7 +60,7 @@ public struct LegacyKeychainLookup: Sendable {
 public struct SharedKeychainSecretStore: DictationSecretStore {
     private let serviceName: String
     private let accessGroup: String?
-    private let legacyLookups: @Sendable (String) -> [LegacyKeychainLookup]
+    let legacyLookups: @Sendable (String) -> [LegacyKeychainLookup]
 
     public init(
         serviceName: String = StetCloudSyncConfiguration.sharedKeychainService,
@@ -72,18 +72,16 @@ public struct SharedKeychainSecretStore: DictationSecretStore {
         self.legacyLookups = legacyLookups
     }
 
-    public static func macOS(
-        legacyBundleIdentifiers: [String] = [
-            Bundle.main.bundleIdentifier, "NaichengDeng.Stet", "NaichengDeng.Stet.Debug",
-        ]
-        .compactMap { $0 }
-    ) -> Self {
-        Self { account in
-            var seen = Set<String>()
-            return legacyBundleIdentifiers.filter { seen.insert($0).inserted }.flatMap { service in
-                [true, false].map {
-                    LegacyKeychainLookup(service: service, account: account, useDataProtectionKeychain: $0)
-                }
+    public static func macOS() -> Self {
+        macOS(bundleIdentifier: Bundle.main.bundleIdentifier)
+    }
+
+    static func macOS(bundleIdentifier: String?) -> Self {
+        // Migration and deletion must stay within the current app's service.
+        let bundle = bundleIdentifier ?? "NaichengDeng.Stet.Debug"
+        return Self(serviceName: "\(bundle).credentials") { account in
+            [true, false].map {
+                LegacyKeychainLookup(service: bundle, account: account, useDataProtectionKeychain: $0)
             }
         }
     }
