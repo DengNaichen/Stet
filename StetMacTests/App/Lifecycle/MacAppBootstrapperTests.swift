@@ -9,6 +9,16 @@
     @MainActor
     @Suite("Mac App Bootstrapper", .serialized)
     struct MacAppBootstrapperTests {
+        @Test func testHostUsesIsolatedCredentials() throws {
+            let store = try #require(DictationSettingsStore.defaultSecretStore() as? InMemoryDictationSecretStore)
+            try store.saveString("test", forAccount: "provider")
+            #expect(try store.loadString(forAccount: "provider") == "test")
+            let other = try #require(DictationSettingsStore.defaultSecretStore() as? InMemoryDictationSecretStore)
+            #expect(try other.loadString(forAccount: "provider") == nil)
+            try store.deleteString(forAccount: "provider")
+            #expect(try store.loadString(forAccount: "provider") == nil)
+        }
+
         @Test func prepareForLaunchAppliesMissingDefaults() {
             let defaults = TestSupport.makeUserDefaults()
             let settingsStore = DictationSettingsStore(defaults: defaults, secretStore: TestSecretStore())

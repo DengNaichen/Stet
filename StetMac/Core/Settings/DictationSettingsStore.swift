@@ -58,10 +58,15 @@ struct DictationSettingsStore: Sendable {
     let dictionaryModel: DictionaryModel
     let rewriteSettings: RewriteSettingsStore
 
+    nonisolated static func defaultSecretStore() -> any DictationSecretStore {
+        if MacTestEnvironment.isRunningUnitTests { return InMemoryDictationSecretStore() }
+        return SharedKeychainSecretStore.macOS()
+    }
+
     nonisolated init(rewriteModelCatalog: RewriteModelCatalogSource = RewriteModelCatalogSource(.bundled)) {
         self.init(
             defaults: .standard,
-            secretStore: SharedKeychainSecretStore.macOS(),
+            secretStore: Self.defaultSecretStore(),
             dictionaryModel: nil,
             rewriteModelCatalog: rewriteModelCatalog
         )

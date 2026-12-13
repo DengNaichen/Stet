@@ -92,6 +92,7 @@
 - **FR-001**：两端均可选择当前目录启用的云端服务商，以及兼容 OpenAI API 的自定义端点。内置目录启用 OpenAI、Google、DeepSeek，Qwen 与 GLM 标为“不可用”。macOS 26 及以上另提供本机 Apple Intelligence（Beta，无需密钥）。
 - **FR-002**：各云端服务商的 API 地址、鉴权方式与请求协议固定在应用代码中，用户与模型目录都不能修改；只有自定义端点由用户填写地址。
 - **FR-003**：每个服务商的密钥单独保存在共享钥匙串访问组（`$(TeamIdentifierPrefix)NaichengDeng.Stet.shared`，service `NaichengDeng.Stet.credentials`，account `<provider>.api_key`），保存前去除首尾空白；保存空值等于删除。密钥不得写入偏好设置或日志。条目通过 Data Protection Keychain 启用 iCloud 钥匙串跨设备同步，并在首次读取旧位置密钥时自动迁移；iCloud 钥匙串关闭时回退到同一共享组的本机条目。
+  - macOS Debug 使用独立的服务名 `NaichengDeng.Stet.Debug.credentials`。macOS 各版本只迁移和清理当前 Bundle ID 对应的旧条目。macOS 单元测试默认将凭据保存在各自的内存存储中。
 - **FR-004**：设置只显示密钥的前几位加掩码；提供“设置 / 更改”“移除”操作，钥匙串写入或删除失败时提示重试。
 - **FR-005**：凭据校验为可选操作，用户可直接保存密钥。校验通过查询服务商的模型列表完成，单次超时 15 秒；Apple Intelligence 与自定义端点不走此校验。
 - **FR-006**：改写开启且所选服务商缺少密钥时，设置显示“添加 X 的 API Key 后才能使用转写改进”；自定义端点缺少地址或模型 ID 时显示对应提示。听写本身不被阻止（回退见[改写执行](rewrite-execution.md) spec）。
