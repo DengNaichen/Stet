@@ -223,7 +223,9 @@ final class TestTextInjectionService: TextInjectionService {
     }
 }
 
-actor ControllableSpeechService: SpeechService, TestAudioLevelSource {
+// Swift 6.3 (Xcode 26.6) can infer an invalid nonisolated modifier on cross-file actors
+// conforming to Stet's nonisolated protocols in batch builds. Both services keep that conformance on a class.
+final class ControllableSpeechService: SpeechService, TestAudioLevelSource, Sendable {
     enum StartBehavior: Sendable {
         case immediate
         case suspended
@@ -243,138 +245,171 @@ actor ControllableSpeechService: SpeechService, TestAudioLevelSource {
     }
 
     let audioLevelBridge = LatestValueBroadcast<Double>()
-    private var startContinuation: CheckedContinuation<Void, Error>?
-    private var activationContinuation: CheckedContinuation<Void, Error>?
-    private var stopContinuation: CheckedContinuation<SpeechTranscriptionResult, Error>?
+    private let storage = Storage()
 
-    private var startBehavior: StartBehavior = .immediate
-    private var activationBehavior: ActivationBehavior = .immediate
-    private var stopBehavior: StopBehavior = .immediate("transcript")
-    private var cancelFailsPendingStop = true
-    private(set) var startCallCount = 0
-    private(set) var activationCallCount = 0
-    private(set) var stopCallCount = 0
-    private(set) var cancelCallCount = 0
+    func setStartBehavior(_ behavior: StartBehavior) async { await storage.setStartBehavior(behavior) }
+    func setActivationBehavior(_ behavior: ActivationBehavior) async { await storage.setActivationBehavior(behavior) }
+    func setStopBehavior(_ behavior: StopBehavior) async { await storage.setStopBehavior(behavior) }
+    func setCancelFailsPendingStop(_ shouldFail: Bool) async { await storage.setCancelFailsPendingStop(shouldFail) }
 
-    func setStartBehavior(_ behavior: StartBehavior) {
-        startBehavior = behavior
+    func counts() async -> (start: Int, activate: Int, stop: Int, cancel: Int) {
+        await storage.counts()
     }
 
-    func setActivationBehavior(_ behavior: ActivationBehavior) {
-        activationBehavior = behavior
-    }
-
-    func setStopBehavior(_ behavior: StopBehavior) {
-        stopBehavior = behavior
-    }
-
-    func setCancelFailsPendingStop(_ shouldFail: Bool) {
-        cancelFailsPendingStop = shouldFail
-    }
-
-    func counts() -> (start: Int, activate: Int, stop: Int, cancel: Int) {
-        (startCallCount, activationCallCount, stopCallCount, cancelCallCount)
-    }
-
-    func startRecording() async throws {
-        startCallCount += 1
-
-        switch startBehavior {
-        case .immediate:
-            return
-        case .suspended:
-            try await withCheckedThrowingContinuation { continuation in
-                startContinuation = continuation
-            }
-        case .fail(let error):
-            throw error
-        }
-    }
+    func startRecording() async throws { try await storage.startRecording() }
 
     func startRecordingAndActivate() async throws {
         try await startRecording()
         try await activateRecordingWindow()
     }
 
-    func activateRecordingWindow() async throws {
-        activationCallCount += 1
-
-        switch activationBehavior {
-        case .immediate:
-            return
-        case .suspended:
-            try await withCheckedThrowingContinuation { continuation in
-                activationContinuation = continuation
-            }
-        case .fail(let error):
-            throw error
-        }
-    }
+    func activateRecordingWindow() async throws { try await storage.activateRecordingWindow() }
 
     func stopRecording(
         onCaptureStopped: (@Sendable () async -> Void)? = nil
     ) async throws -> SpeechTranscriptionResult {
-        stopCallCount += 1
-
-        switch stopBehavior {
-        case .immediate(let result):
-            if let onCaptureStopped {
-                await onCaptureStopped()
-            }
-            return result
-        case .suspended:
-            if let onCaptureStopped {
-                await onCaptureStopped()
-            }
-            return try await withCheckedThrowingContinuation { continuation in
-                stopContinuation = continuation
-            }
-        case .fail(let error):
-            throw error
-        }
+        try await storage.stopRecording(onCaptureStopped: onCaptureStopped)
     }
 
-    func cancelRecording() async {
-        cancelCallCount += 1
-        startContinuation?.resume(throwing: CancellationError())
-        startContinuation = nil
-        activationContinuation?.resume(throwing: CancellationError())
-        activationContinuation = nil
-        guard cancelFailsPendingStop else { return }
-        stopContinuation?.resume(throwing: CancellationError())
-        stopContinuation = nil
-    }
-
+    func cancelRecording() async { await storage.cancelRecording() }
     func prewarm() async {}
+    func allowStart() async { await storage.allowStart() }
+    func allowActivation() async { await storage.allowActivation() }
 
-    func allowStart() {
-        startContinuation?.resume(returning: ())
-        startContinuation = nil
+    func finishStop(with text: String) async {
+        await finishStop(with: SpeechTranscriptionResult(text))
     }
 
-    func allowActivation() {
-        activationContinuation?.resume(returning: ())
-        activationContinuation = nil
+    func finishStop(with result: SpeechTranscriptionResult) async {
+        await storage.finishStop(with: result)
     }
 
-    func finishStop(with text: String) {
-        finishStop(with: SpeechTranscriptionResult(text))
+    func failStop(with error: any Error & Sendable = TestError.expected) async {
+        await storage.failStop(with: error)
     }
 
-    func finishStop(with result: SpeechTranscriptionResult) {
-        stopContinuation?.resume(returning: result)
-        stopContinuation = nil
-    }
-
-    func failStop(with error: any Error & Sendable = TestError.expected) {
-        stopContinuation?.resume(throwing: error)
-        stopContinuation = nil
-    }
-
-    func emitLevel(_ level: Double) {
+    func emitLevel(_ level: Double) async {
         audioLevelBridge.emit(level)
     }
 
+    private actor Storage {
+        private var startContinuation: CheckedContinuation<Void, Error>?
+        private var activationContinuation: CheckedContinuation<Void, Error>?
+        private var stopContinuation: CheckedContinuation<SpeechTranscriptionResult, Error>?
+
+        private var startBehavior: StartBehavior = .immediate
+        private var activationBehavior: ActivationBehavior = .immediate
+        private var stopBehavior: StopBehavior = .immediate("transcript")
+        private var cancelFailsPendingStop = true
+        private var startCallCount = 0
+        private var activationCallCount = 0
+        private var stopCallCount = 0
+        private var cancelCallCount = 0
+
+        func setStartBehavior(_ behavior: StartBehavior) {
+            startBehavior = behavior
+        }
+
+        func setActivationBehavior(_ behavior: ActivationBehavior) {
+            activationBehavior = behavior
+        }
+
+        func setStopBehavior(_ behavior: StopBehavior) {
+            stopBehavior = behavior
+        }
+
+        func setCancelFailsPendingStop(_ shouldFail: Bool) {
+            cancelFailsPendingStop = shouldFail
+        }
+
+        func counts() -> (start: Int, activate: Int, stop: Int, cancel: Int) {
+            (startCallCount, activationCallCount, stopCallCount, cancelCallCount)
+        }
+
+        func startRecording() async throws {
+            startCallCount += 1
+
+            switch startBehavior {
+            case .immediate:
+                return
+            case .suspended:
+                try await withCheckedThrowingContinuation { continuation in
+                    startContinuation = continuation
+                }
+            case .fail(let error):
+                throw error
+            }
+        }
+
+        func activateRecordingWindow() async throws {
+            activationCallCount += 1
+
+            switch activationBehavior {
+            case .immediate:
+                return
+            case .suspended:
+                try await withCheckedThrowingContinuation { continuation in
+                    activationContinuation = continuation
+                }
+            case .fail(let error):
+                throw error
+            }
+        }
+
+        func stopRecording(
+            onCaptureStopped: (@Sendable () async -> Void)?
+        ) async throws -> SpeechTranscriptionResult {
+            stopCallCount += 1
+
+            switch stopBehavior {
+            case .immediate(let result):
+                if let onCaptureStopped {
+                    await onCaptureStopped()
+                }
+                return result
+            case .suspended:
+                if let onCaptureStopped {
+                    await onCaptureStopped()
+                }
+                return try await withCheckedThrowingContinuation { continuation in
+                    stopContinuation = continuation
+                }
+            case .fail(let error):
+                throw error
+            }
+        }
+
+        func cancelRecording() {
+            cancelCallCount += 1
+            startContinuation?.resume(throwing: CancellationError())
+            startContinuation = nil
+            activationContinuation?.resume(throwing: CancellationError())
+            activationContinuation = nil
+            guard cancelFailsPendingStop else { return }
+            stopContinuation?.resume(throwing: CancellationError())
+            stopContinuation = nil
+        }
+
+        func allowStart() {
+            startContinuation?.resume(returning: ())
+            startContinuation = nil
+        }
+
+        func allowActivation() {
+            activationContinuation?.resume(returning: ())
+            activationContinuation = nil
+        }
+
+        func finishStop(with result: SpeechTranscriptionResult) {
+            stopContinuation?.resume(returning: result)
+            stopContinuation = nil
+        }
+
+        func failStop(with error: any Error & Sendable) {
+            stopContinuation?.resume(throwing: error)
+            stopContinuation = nil
+        }
+    }
 }
 
 actor RecordingRewriteService: TextRewriteService {
@@ -652,35 +687,32 @@ extension TestSupport {
         return url
     }
 }
-actor TestTranscriptionService: AudioFileTranscriptionService {
+
+final class TestTranscriptionService: AudioFileTranscriptionService, Sendable {
     enum Outcome: Sendable {
         case success(String)
         case failure(any Error & Sendable)
     }
 
-    private(set) var outcome: Outcome
-    private var gate: TestSuspensionGate?
-    private var nilPromptGate: TestSuspensionGate?
-    private var nilPromptOutcome: Outcome?
+    typealias Invocation = (fileURL: URL, languageCode: String?, prompt: String?, duration: TimeInterval?)
 
-    func setGate(_ gate: TestSuspensionGate) { self.gate = gate }
-    func setNilPromptGate(_ gate: TestSuspensionGate) { nilPromptGate = gate }
-    func setNilPromptOutcome(_ outcome: Outcome) { nilPromptOutcome = outcome }
-    private var callCountValue = 0
-    private var lastInvocationValue: (fileURL: URL, languageCode: String?, prompt: String?, duration: TimeInterval?)?
-    private var promptsValue: [String?] = []
+    private let storage: Storage
 
-    init(result: String) {
-        self.outcome = .success(result)
+    convenience init(result: String) {
+        self.init(outcome: .success(result))
     }
 
     init(outcome: Outcome) {
-        self.outcome = outcome
+        storage = Storage(outcome: outcome)
     }
 
-    func setOutcome(_ outcome: Outcome) {
-        self.outcome = outcome
-    }
+    func setGate(_ gate: TestSuspensionGate) async { await storage.setGate(gate) }
+    func setNilPromptGate(_ gate: TestSuspensionGate) async { await storage.setNilPromptGate(gate) }
+    func setNilPromptOutcome(_ outcome: Outcome) async { await storage.setNilPromptOutcome(outcome) }
+    func setOutcome(_ outcome: Outcome) async { await storage.setOutcome(outcome) }
+    func callCount() async -> Int { await storage.callCount }
+    func prompts() async -> [String?] { await storage.prompts }
+    func lastInvocation() async -> Invocation? { await storage.lastInvocation }
 
     func transcribe(
         audioFileAt fileURL: URL,
@@ -688,40 +720,64 @@ actor TestTranscriptionService: AudioFileTranscriptionService {
         prompt: String?,
         audioDurationSeconds: TimeInterval?
     ) async throws -> TranscriptionResult {
-        callCountValue += 1
-        lastInvocationValue = (
-            fileURL: fileURL, languageCode: languageCode, prompt: prompt, duration: audioDurationSeconds
+        try await storage.transcribe(
+            audioFileAt: fileURL,
+            languageCode: languageCode,
+            prompt: prompt,
+            audioDurationSeconds: audioDurationSeconds
         )
-        promptsValue.append(prompt)
-        #expect(!fileURL.path.isEmpty)
-        if prompt == nil {
-            await nilPromptGate?.wait()
-            try Task.checkCancellation()
-            if let nilPromptOutcome { return try result(for: nilPromptOutcome, languageCode: languageCode) }
+    }
+
+    private actor Storage {
+        private var outcome: Outcome
+        private var gate: TestSuspensionGate?
+        private var nilPromptGate: TestSuspensionGate?
+        private var nilPromptOutcome: Outcome?
+
+        func setGate(_ gate: TestSuspensionGate) { self.gate = gate }
+        func setNilPromptGate(_ gate: TestSuspensionGate) { nilPromptGate = gate }
+        func setNilPromptOutcome(_ outcome: Outcome) { nilPromptOutcome = outcome }
+        private(set) var callCount = 0
+        private(set) var lastInvocation: Invocation?
+        private(set) var prompts: [String?] = []
+
+        init(outcome: Outcome) {
+            self.outcome = outcome
         }
-        await gate?.wait()
-        return try result(for: outcome, languageCode: languageCode)
-    }
 
-    private func result(for outcome: Outcome, languageCode: String?) throws -> TranscriptionResult {
-        switch outcome {
-        case .success(let value):
-            return TranscriptionResult(text: value, languageCode: languageCode)
-        case .failure(let error):
-            throw error
+        func setOutcome(_ outcome: Outcome) {
+            self.outcome = outcome
         }
-    }
 
-    func callCount() -> Int {
-        callCountValue
-    }
+        func transcribe(
+            audioFileAt fileURL: URL,
+            languageCode: String?,
+            prompt: String?,
+            audioDurationSeconds: TimeInterval?
+        ) async throws -> TranscriptionResult {
+            callCount += 1
+            lastInvocation = (
+                fileURL: fileURL, languageCode: languageCode, prompt: prompt, duration: audioDurationSeconds
+            )
+            prompts.append(prompt)
+            #expect(!fileURL.path.isEmpty)
+            if prompt == nil {
+                await nilPromptGate?.wait()
+                try Task.checkCancellation()
+                if let nilPromptOutcome { return try result(for: nilPromptOutcome, languageCode: languageCode) }
+            }
+            await gate?.wait()
+            return try result(for: outcome, languageCode: languageCode)
+        }
 
-    func prompts() -> [String?] {
-        promptsValue
-    }
-
-    func lastInvocation() -> (fileURL: URL, languageCode: String?, prompt: String?, duration: TimeInterval?)? {
-        lastInvocationValue
+        private func result(for outcome: Outcome, languageCode: String?) throws -> TranscriptionResult {
+            switch outcome {
+            case .success(let value):
+                return TranscriptionResult(text: value, languageCode: languageCode)
+            case .failure(let error):
+                throw error
+            }
+        }
     }
 }
 
