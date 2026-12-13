@@ -108,6 +108,70 @@ class GitDiffTests(unittest.TestCase):
                 self.assertIn(f"{name}={str(value[name]).lower()}\n", output.read_text())
             return value
 
+    def test_offline_evals_and_helper_tests_skip_app_build(self):
+        self.write("evals/rewrite/assertions.mjs")
+        self.write("scripts/tests/test_new_worktree.py")
+        result = self.run_plan("push", {"before": self.base, "after": self.commit()})
+        self.assertTrue(result["quality"] and result["evals"])
+        self.assertFalse(result["arch"] or result["lint"])
+        self.assertEqual(result["scope"], "none")
+
+    def test_isolated_main_actor_suites_keep_full_run(self):
+        path = "StetMacTests/Core/Audio/DefaultAudioPostProcessorTests.swift"
+        self.write(path, "struct DefaultAudioPostProcessorTests {}")
+        base = self.commit()
+        self.write(path, "struct DefaultAudioPostProcessorTests { /* update */ }")
+        self.assertEqual(self.run_plan("push", {"before": base, "after": self.commit()})["scope"], "full")
+
+    def test_extended_events_force_all_platforms(self):
+        for event in ("schedule", "workflow_dispatch"):
+            result = self.run_plan(event, {})
+            self.assertEqual(result["scope"], "full")
+            self.assertTrue(all(result[key] for key in ("quality", "macos", "engine", "ios", "workflows")))
+
+    def test_numeric_version_only_and_mixed_pushes(self):
+        self.write(changes.PROJECT, "  CURRENT_PROJECT_VERSION = 8007;\n  MARKETING_VERSION = 0.8.7;")
+        base = self.commit()
+        self.write(changes.PROJECT, "  CURRENT_PROJECT_VERSION = 8008;\n  MARKETING_VERSION = 0.8.8;")
+        head = self.commit()
+        self.assertFalse(self.run_plan("push", {"before": base, "after": head})["macos"])
+        self.write("Packages/StetEngine/Sources/StetCore/Thing.swift")
+        mixed = self.run_plan("push", {"before": base, "after": self.commit()})
+        self.assertTrue(mixed["engine"])
+        self.assertEqual(mixed["scope"], "full")
+        self.write(changes.PROJECT, "  CURRENT_PROJECT_VERSION = 8009;\n  OTHER = YES;")
+        self.assertEqual(self.run_plan("push", {"before": head, "after": self.commit()})["scope"], "full")
+
+    def test_scoped_suite_and_reverse_dependencies(self):
+        source = "StetMac/Core/Clipboard/Item.swift"
+        test = "StetMacTests/Core/Clipboard/ItemTests.swift"
+        self.write(source, "struct Item {}")
+        self.write(test, "struct ItemTests {}")
+        self.write("StetMac/App/Consumer.swift", "struct Consumer { let item: Item }")
+        self.write("StetMacTests/Other/ConsumerTests.swift", "struct ConsumerTests { let value: Consumer }")
+        self.write("StetMacTests/Other/OtherTests.swift", "struct OtherTests {}")
+        base = self.commit()
+        self.write(test, "struct ItemTests { /* changed */ }")
+        result = self.run_plan("push", {"before": base, "after": self.commit()})
+        self.assertEqual(result["suites"], ["ItemTests"])
+        self.assertTrue(result["lint"])
+        self.assertFalse(result["arch"])
+        self.write(source, "struct Item { let count: Int }")
+        result = self.run_plan("push", {"before": base, "after": self.commit()})
+        self.assertEqual(result["scope"], "changed")
+        self.assertTrue(result["arch"])
+        self.assertEqual(result["suites"], ["ConsumerTests", "ItemTests"])
+        self.write(source, "struct DifferentItem {}")
+        self.assertEqual(self.run_plan("push", {"before": base, "after": self.commit()})["scope"], "full")
+
+    def test_ambiguous_inputs_keep_full_coverage(self):
+        for path in ("StetMacTests/Support/TestSupport.swift", "StetMacTests/NewTests.swift",
+                     "StetMac/Core/Speech/Service.swift", "StetMacTests/Odd.swift"):
+            self.write(path, "struct NewTests {}")
+            head = self.commit()
+            self.assertEqual(self.run_plan("push", {"before": self.base, "after": head})["scope"], "full")
+            self.base = head
+
     def test_pr_considers_all_commits_but_not_unrelated_base_changes(self):
         self.git("checkout", "-qb", "feature")
         self.write(changes.COMPATIBILITY)
@@ -187,6 +251,16 @@ class GitDiffTests(unittest.TestCase):
 
 
 class ResultGateTests(unittest.TestCase):
+    def test_scoped_results_require_executed_cases(self):
+        import runpy
+        read = runpy.run_path(str(ROOT / "scripts/ci-test-results.py"))["executed_suites"]
+        self.assertEqual(read([]), set())
+        self.assertEqual(read([{"nodeType": "Test Plan", "children": [
+            {"nodeType": "Test Case", "nodeIdentifier": "OneTests/testA()", "result": "Passed"},
+            {"nodeType": "Test Case", "nodeIdentifier": "TwoTests/testB()", "result": "Skipped"},
+        ]}]), {"OneTests"})
+
+
     def test_actual_workflow_gate_rejects_failed_cancelled_or_missing_checks(self):
         # Execute the workflow's real gate rather than a duplicate implementation.
         workflow = (ROOT / ".github/workflows/monorepo-ci.yml").read_text()
@@ -203,8 +277,8 @@ class ResultGateTests(unittest.TestCase):
         ):
             with self.subTest(plan_result=plan_result, selected=selected, job_result=job_result):
                 needs = {
-                    "changes": {"result": plan_result, "outputs": {"quality": selected, "macos": selected}},
-                    "quality": {"result": job_result}, "macos": {"result": job_result},
+                    "changes": {"result": plan_result, "outputs": {"quality": selected, "macos": selected, "ios": selected}},
+                    "quality": {"result": job_result}, "macos": {"result": job_result}, "ios": {"result": job_result},
                 }
                 result = subprocess.run(
                     ["python3", "-c", code], capture_output=True,

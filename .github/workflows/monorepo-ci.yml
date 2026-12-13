@@ -1,6 +1,9 @@
 name: Monorepo CI
 
 on:
+  schedule:
+    - cron: "37 18 * * *"
+  workflow_dispatch:
   pull_request:
   push:
     branches:
@@ -12,7 +15,7 @@ permissions:
 
 # New commits supersede older PR runs; main and migration pushes still finish.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -23,6 +26,13 @@ jobs:
     outputs:
       quality: ${{ steps.scope.outputs.quality }}
       macos: ${{ steps.scope.outputs.macos }}
+      scope: ${{ steps.scope.outputs.scope }}
+      suites: ${{ steps.scope.outputs.suites }}
+      engine: ${{ steps.scope.outputs.engine }}
+      evals: ${{ steps.scope.outputs.evals }}
+      arch: ${{ steps.scope.outputs.arch }}
+      lint: ${{ steps.scope.outputs.lint }}
+      ios: ${{ steps.scope.outputs.ios }}
 
     steps:
       - uses: actions/checkout@v5
@@ -76,7 +86,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.quality == 'true'
     runs-on: macos-26
-    timeout-minutes: 10
+    timeout-minutes: 20
+    env:
+      STET_WORKTREE_CACHE_DIR: ${{ github.workspace }}/.build/ci-tools
 
     steps:
       - uses: actions/checkout@v5
@@ -85,11 +97,35 @@ jobs:
         with:
           xcode-version: latest-stable
 
+      - name: Identify architecture toolchain
+        if: needs.changes.outputs.arch == 'true'
+        id: arch
+        run: |
+          fingerprint=$( { xcodebuild -version; swift --version; xcrun --sdk macosx --show-sdk-build-version; } | shasum -a 256 | cut -d ' ' -f 1)
+          echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
+
+      - name: Cache validated architecture tool
+        if: needs.changes.outputs.arch == 'true' && github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
+        uses: actions/cache@v5
+        with:
+          path: .build/ci-tools/deps-graph/entries
+          key: deps-graph-v1-${{ runner.arch }}-${{ steps.arch.outputs.fingerprint }}-${{ hashFiles('tools/deps-graph/**', 'scripts/worktree-cache.py') }}
+
+      - name: Run offline rewrite harness
+        if: needs.changes.outputs.evals == 'true'
+        run: node evals/rewrite/test_harness.mjs
+
       - name: Install SwiftLint
+        if: needs.changes.outputs.lint == 'true'
         run: brew install swiftlint
 
-      - name: Run lint and architecture checks
-        run: make swiftlint format-lint arch-check
+      - name: Run Swift lint
+        if: needs.changes.outputs.lint == 'true'
+        run: make swiftlint format-lint
+
+      - name: Check macOS architecture
+        if: needs.changes.outputs.arch == 'true'
+        run: make arch-check
 
   macos:
     # `make test` builds the Stet app and its dependencies before running tests.
@@ -98,7 +134,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.macos == 'true'
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       CI_XCODEBUILD_FLAGS: >-
         -derivedDataPath .build/ci
@@ -118,10 +154,11 @@ jobs:
       - name: Identify toolchain
         id: toolchain
         run: |
-          fingerprint=$( { xcodebuild -version; xcrun --sdk macosx --show-sdk-build-version; sw_vers -buildVersion; } | shasum -a 256 | cut -d ' ' -f 1)
+          fingerprint=$( { xcodebuild -version; xcrun --sdk macosx --show-sdk-build-version; sw_vers -buildVersion; cmake --version; } | shasum -a 256 | cut -d ' ' -f 1)
           echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
 
       - name: Restore Swift packages
+        if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
         id: packages
         uses: actions/cache/restore@v5
         with:
@@ -131,6 +168,7 @@ jobs:
             spm-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.fingerprint }}-
 
       - name: Cache Swift package manifests
+        if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
         uses: actions/cache@v5
         with:
           path: ~/Library/Caches/org.swift.swiftpm/manifests
@@ -147,13 +185,38 @@ jobs:
           -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates
 
       - name: Save Swift packages
-        if: steps.packages.outputs.cache-hit != 'true'
+        if: steps.packages.outcome == 'success' && steps.packages.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
         with:
           path: .build/ci/SourcePackages
           key: ${{ steps.packages.outputs.cache-primary-key }}
 
+      # Exact hits only. The tracked legacy binary is not a substitute for this build.
+      - name: Cache FunASR runtime
+        id: runtime
+        if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
+        uses: actions/cache@v5
+        with:
+          path: Packages/StetEngine/Vendor/FunASRPackage/Artifacts/FunASRRuntime.xcframework
+          key: funasr-v1-${{ runner.arch }}-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles('Packages/StetEngine/Vendor/FunASRPackage/RuntimeSource/**', 'Packages/StetEngine/Vendor/FunASRPackage/build-xcframework.sh', 'Packages/StetEngine/Vendor/FunASRPackage/Package.swift') }}
+
+      - name: Build FunASR runtime
+        if: steps.runtime.outputs.cache-hit != 'true'
+        env:
+          STET_FUNASR_BUILD_JOBS: '2'
+        run: Packages/StetEngine/Vendor/FunASRPackage/build-xcframework.sh
+
+      - name: Verify runtime headers and architectures
+        working-directory: Packages/StetEngine/Vendor/FunASRPackage
+        run: |
+          slice=Artifacts/FunASRRuntime.xcframework/macos-arm64_x86_64
+          cmp RuntimeSource/include/stet_funasr.h "$slice/Headers/stet_funasr.h"
+          archs=$(lipo -archs "$slice/libFunASRRuntime.a")
+          [[ " $archs " == *" arm64 "* && " $archs " == *" x86_64 "* ]]
+          echo "FunASR cache hit: ${{ steps.runtime.outputs.cache-hit || 'false' }}" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Restore compilation cache
+        if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
         id: compilation
         uses: actions/cache/restore@v5
         with:
@@ -163,6 +226,7 @@ jobs:
             compilation-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.fingerprint }}-test-
 
       - name: Restore incremental build
+        if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
         id: incremental
         uses: actions/cache/restore@v5
         with:
@@ -175,20 +239,26 @@ jobs:
             incremental-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.fingerprint }}-test-
 
       - name: Validate incremental build inputs
+        if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
         run: python3 scripts/ci-source-mtimes.py restore .build/ci/source-mtimes.json
 
       - name: Install Metal Toolchain
         run: xcodebuild -downloadComponent MetalToolchain
 
-      # The checked-in legacy XCFramework does not expose new runtime APIs.
-      # Rebuild from the pinned sources before Swift imports the C header.
-      - name: Build FunASR runtime
-        env:
-          STET_FUNASR_BUILD_JOBS: '2'
-        run: Packages/StetEngine/Vendor/FunASRPackage/build-xcframework.sh
-
       - name: Build and test macOS app
-        run: make test
+        env:
+          TEST_SCOPE: ${{ needs.changes.outputs.scope }}
+          TEST_SUITES: ${{ needs.changes.outputs.suites }}
+        run: |
+          case "$TEST_SCOPE" in
+            changed) make test-scoped ;;
+            full) make test ;;
+            *) echo "Invalid macOS test scope" >&2; exit 1 ;;
+          esac
+
+      - name: Test shared Swift packages
+        if: needs.changes.outputs.engine == 'true'
+        run: swift test --package-path Packages/StetEngine
 
       # Compiler results are reusable even if a later test fails. Never cache
       # test results or skip test execution on a cache hit.
@@ -200,11 +270,11 @@ jobs:
           key: ${{ steps.compilation.outputs.cache-primary-key }}
 
       - name: Record incremental build inputs
-        if: success() && steps.incremental.outputs.cache-hit != 'true'
+        if: success() && steps.incremental.outcome == 'success' && steps.incremental.outputs.cache-hit != 'true'
         run: python3 scripts/ci-source-mtimes.py save .build/ci/source-mtimes.json
 
       - name: Save incremental build
-        if: success() && steps.incremental.outputs.cache-hit != 'true'
+        if: success() && steps.incremental.outcome == 'success' && steps.incremental.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
         with:
           path: |
@@ -213,9 +283,22 @@ jobs:
             .build/ci/source-mtimes.json
           key: ${{ steps.incremental.outputs.cache-primary-key }}
 
+  ios:
+    name: iOS Simulator Debug
+    needs: changes
+    if: needs.changes.outputs.ios == 'true'
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - run: make ios-build IOS_DEVELOPER_DIR="$(xcode-select -p)"
+
   result:
     name: CI Result
-    needs: [changes, quality, macos]
+    needs: [changes, quality, macos, ios]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2
@@ -229,7 +312,7 @@ jobs:
           import os
           needs = json.loads(os.environ["NEEDS_JSON"])
           assert needs["changes"]["result"] == "success", "Repository checks failed or were cancelled"
-          for name in ("quality", "macos"):
+          for name in ("quality", "macos", "ios"):
               selected = needs["changes"]["outputs"][name]
               assert selected in ("true", "false"), f"Missing CI selection: {name}"
               expected = "success" if selected == "true" else "skipped"
