@@ -18,7 +18,8 @@ Git/worktree 工具：`python3 -m unittest discover -s scripts/tests -p 'test_*.
 | macOS build | `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer make build` | [`AGENTS.md`](../AGENTS.md) |
 | macOS test | `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer make test` | [`AGENTS.md`](../AGENTS.md) |
 | iOS build | `make ios-build` | [`StetMobile/AGENTS.md`](../StetMobile/AGENTS.md) |
-| lint / format | `make lint` | 根 [`Makefile`](../Makefile) |
+| lint / format | `make lint` | 根 [`Makefile`](../Makefile)（含 SwiftLint、swift-format、架构检查与文档链接检查） |
+| 形式化协议检查 | `make formal-check` | [FORMAL_VERIFICATION.md](rules/FORMAL_VERIFICATION.md) |
 | Harness 入口检查 | `scripts/validate-agent-entrypoints` | 本文件 |
 
 macOS-only 目标（`ci-build`、`release-github`、`doctor` 等）见根 [`Makefile`](../Makefile)。
@@ -42,8 +43,8 @@ macOS-only 目标（`ci-build`、`release-github`、`doctor` 等）见根 [`Make
 
 | CI job | 本地等价命令 |
 |--------|--------------|
-| Repository Checks（Linux，始终运行） | CI helper 单测、兼容名单校验、`scripts/validate-agent-entrypoints`；工作流改动时加 `actionlint` |
-| Swift Quality | `make lint` |
+| Repository Checks（Linux，始终运行） | CI helper 单测、兼容名单校验、`scripts/validate-agent-entrypoints`、`make formal-check`；工作流改动时加 `actionlint` |
+| Swift Quality | `make swiftlint format-lint arch-check` |
 | macOS Tests（包含 app 构建） | `make test` |
 | CI Result（Linux，始终运行） | 汇总：所有选中的任务必须成功，未选中的任务必须跳过 |
 

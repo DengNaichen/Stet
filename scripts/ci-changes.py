@@ -53,6 +53,15 @@ def classify(paths):
             "scripts/validate-agent-entrypoints",
         ):
             continue  # These execute on every run in Repository Checks.
+        elif path.startswith("formal/") or path in (
+            "scripts/check-formal.py", "scripts/tests/test_check_formal.py",
+        ):
+            continue  # Formal protocol specs do not require a macOS Xcode build.
+        elif path in (
+            "scripts/arch-check.py", "scripts/arch-baseline.json",
+            "scripts/tests/test_arch_check_paths.py",
+        ) or path.startswith("tools/deps-graph/"):
+            selected["quality"] = True
         elif path in ("scripts/ci-source-mtimes.py", "scripts/tests/test_ci_source_mtimes.py"):
             selected["macos"] = True
         else:

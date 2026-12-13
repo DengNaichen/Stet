@@ -22,6 +22,7 @@ class RoutingTests(unittest.TestCase):
             "prototype/README.md", "prototype/ios-keyboard/index.html",
             ".github/WORKFLOWS.md", "AGENTS.md",
             "scripts/validate-app-compatibility.py", "scripts/validate-rewrite-models.py", "scripts/validate-agent-entrypoints",
+            "formal/capture_mutex.qnt", "scripts/check-formal.py",
         ):
             with self.subTest(path=path):
                 self.assertEqual(changes.classify([path]), dict(quality=False, macos=False, workflows=False))
@@ -56,6 +57,7 @@ class RoutingTests(unittest.TestCase):
 
     def test_lint_configs_and_mixed_changes(self):
         self.assertEqual(changes.classify([".swift-format"]), dict(quality=True, macos=False, workflows=False))
+        self.assertEqual(changes.classify(["scripts/arch-check.py"]), dict(quality=True, macos=False, workflows=False))
         self.assertTrue(changes.classify([changes.COMPATIBILITY, "StetMac/App.swift"])["macos"])
         self.assertTrue(changes.classify(["README.md", "StetMobile/StetMobile/App.swift"])["quality"])
 

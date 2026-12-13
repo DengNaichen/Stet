@@ -19,14 +19,16 @@ MACOS_TEST_COMMAND = xcodebuild -project Stet.xcodeproj -scheme Stet -configurat
 MACOS_SWIFT_DIRS := StetMac StetMacTests StetMacUITests StetVisuals
 IOS_SWIFT_DIRS := StetMobile/StetKeyboard StetMobile/StetMobile StetMobile/StetMobileTests StetMobile/StetMobileUITests
 
-.PHONY: docs-lint docs-lint-setup docs-lint-test help swiftlint format format-lint lint whisper-deps build ci-build test test-mainactor-isolation ios-bootstrap ios-build setup-worktree doctor clean-derived-data release-github notary-setup
+.PHONY: docs-lint docs-lint-setup docs-lint-test help swiftlint format format-lint arch-check formal-check lint whisper-deps build ci-build test test-mainactor-isolation ios-bootstrap ios-build setup-worktree doctor clean-derived-data release-github notary-setup
 
 help:
 	@echo "Available targets:"
 	@echo "  swiftlint       Run SwiftLint"
 	@echo "  format          Format Swift sources with swift-format"
 	@echo "  format-lint     Lint Swift formatting with swift-format"
-	@echo "  lint            Run Swift and documentation link checks"
+	@echo "  arch-check      Check macOS four-layer architecture rules"
+	@echo "  formal-check    Typecheck and simulate Quint protocol specs"
+	@echo "  lint            Run Swift, architecture, and documentation checks"
 	@echo "  docs-lint       Check local Markdown links and heading anchors (offline)"
 	@echo "  docs-lint-setup Install pinned link-checker dependencies (Python 3.11)"
 	@echo "  docs-lint-test  Test the link checker"
@@ -52,7 +54,13 @@ format:
 format-lint:
 	xcrun swift-format lint --strict --recursive --parallel --configuration .swift-format $(MACOS_SWIFT_DIRS) $(IOS_SWIFT_DIRS)
 
-lint: swiftlint format-lint docs-lint
+arch-check:
+	python3 scripts/arch-check.py --new-only
+
+formal-check:
+	python3 scripts/check-formal.py
+
+lint: swiftlint format-lint arch-check docs-lint
 
 docs-lint-setup:
 	$(DOCS_BOOTSTRAP_PYTHON) -m venv linter/.venv
