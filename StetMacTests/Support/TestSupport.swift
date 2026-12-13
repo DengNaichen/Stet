@@ -150,6 +150,9 @@ final class TestSecretStore: DictationSecretStore, @unchecked Sendable {
 
 @MainActor
 final class TestClipboardService: ClipboardService {
+    let pasteboard = NSPasteboard.withUniqueName()
+    isolated deinit { pasteboard.releaseGlobally() }
+
     private(set) var copyOperations: [(text: String, transient: Bool)] = []
     var shouldFailCopy = false
 
@@ -164,7 +167,11 @@ final class TestClipboardService: ClipboardService {
     @discardableResult
     func copy(_ text: String, transient: Bool) -> Bool {
         copyOperations.append((text, transient))
-        return !shouldFailCopy
+        guard !shouldFailCopy else {
+            pasteboard.clearContents()
+            return false
+        }
+        return SystemClipboardService(pasteboard: pasteboard).copy(text, transient: transient)
     }
 }
 
@@ -609,10 +616,35 @@ actor TestSuspensionGate {
     }
 
     @MainActor
-    private final class TestMediaPlaybackController: MediaPlaybackControlling {
-        func pausePlaybackIfNeeded() {}
+    final class TestMediaPlaybackController: MediaPlaybackControlling {
+        private(set) var pauseCallCount = 0
+        private(set) var resumeCallCount = 0
 
-        func resumePlaybackIfNeeded() {}
+        func pausePlaybackIfNeeded() {
+            pauseCallCount += 1
+        }
+
+        func resumePlaybackIfNeeded() {
+            resumeCallCount += 1
+        }
+    }
+
+    @MainActor
+    final class TestSystemAudioMuting: SystemAudioMuting {
+        private(set) var activateCallCount = 0
+        private(set) var restoreCallCount = 0
+        var canMute = true
+        var onActivate: (() -> Void)?
+
+        func activateMuteIfNeeded() -> Bool {
+            activateCallCount += 1
+            onActivate?()
+            return canMute
+        }
+
+        func restoreMuteIfNeeded() {
+            restoreCallCount += 1
+        }
     }
 
     private final class SessionWorkspace: AppBranchWorkspaceObserving {
@@ -631,6 +663,8 @@ actor TestSuspensionGate {
         let textInjectionService = TestTextInjectionService()
         let clipboardService = TestClipboardService()
         let shell = FakeShellPresenter()
+        let media = TestMediaPlaybackController()
+        let mute = TestSystemAudioMuting()
         let workflow: MacDictationWorkflowController
         let session: MacAppSessionController
 
@@ -643,16 +677,18 @@ actor TestSuspensionGate {
             let capture = MacDictationCaptureCoordinator(
                 clipboardService: clipboardService,
                 textInjectionService: textInjectionService,
-                pasteboard: NSPasteboard(name: .init("StetTests.\(UUID().uuidString)")),
+                pasteboard: clipboardService.pasteboard,
                 frontmostBundleIdentifierProvider: { bundleID }
             )
             workflow = MacDictationWorkflowController(
                 dictationViewModel: DictationViewModel(session: DictationSession(speechService: speechService)),
                 captureCoordinator: capture,
-                mediaPlaybackController: TestMediaPlaybackController(),
+                mediaPlaybackController: media,
+                systemAudioMuting: mute,
                 settingsStore: DictationSettingsStore(defaults: preferences, secretStore: TestSecretStore()),
                 interactionSoundPlayer: InteractionSoundPlayer(),
-                mediaResumeDelay: .zero
+                mediaResumeDelay: clock == nil ? .zero : .seconds(1),
+                mediaResumeSleep: { try await clock?.sleep(for: $0) }
             )
             session = MacAppSessionController(
                 workflowController: workflow,

@@ -13,6 +13,7 @@ final class DictationSession {
     private let speechService: any SpeechService
     private let historyService: any DictationHistoryRecording
     private let manualActivationFallbackDelay: Duration
+    private let fallbackSleep: @Sendable (Duration) async throws -> Void
     private let recordDictionaryHits: (@MainActor @Sendable (String) -> Void)?
     private var activeTask: Task<Void, Never>?
     private var cancellationTask: Task<Void, Never>?
@@ -24,6 +25,7 @@ final class DictationSession {
 
     private var isStartingRecording = false
     private var isActivatingRecordingWindow = false
+    @Published private(set) var isReleasingCapture = false
     @Published private(set) var hasPreparedCapture = false
     private var pendingStopAfterStart = false
     private var pendingActivationAfterStart = false
@@ -40,11 +42,13 @@ final class DictationSession {
     init(
         speechService: any SpeechService,
         manualActivationFallbackDelay: Duration = .seconds(1),
+        fallbackSleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         historyService: any DictationHistoryRecording = DictationHistoryService.shared,
         recordDictionaryHits: (@MainActor @Sendable (String) -> Void)? = nil
     ) {
         self.speechService = speechService
         self.manualActivationFallbackDelay = manualActivationFallbackDelay
+        self.fallbackSleep = fallbackSleep
         self.historyService = historyService
         self.recordDictionaryHits = recordDictionaryHits
     }
@@ -61,6 +65,7 @@ final class DictationSession {
         activateWhenReady: Bool,
         transform: ResultTransformer? = nil
     ) {
+        guard !state.isBusy else { return }
         DictationRuntimeProbe.shared.markCaptureStartRequested()
         DictationRuntimeProbe.shared.markAction("startCapture")
 
@@ -80,6 +85,7 @@ final class DictationSession {
         resultTransformer = transform
         recordingLevel = 0
         state = .starting
+        isReleasingCapture = false
 
         let shouldActivateAfterStart = activateWhenReady
         let speechService = self.speechService
@@ -281,11 +287,15 @@ final class DictationSession {
         DictationRuntimeProbe.shared.markAction("reset")
 
         invalidateCaptureSession()
+        let cancelledID = captureSessionID
+        // A new dictation awaits this chain. Other capture clients must stay out until it drains.
+        if state.isBusy { isReleasingCapture = true }
         activeTask?.cancel()
         let pendingCancellation = cancellationTask
         cancellationTask = Task {
             await pendingCancellation?.value
             await speechService.cancelRecording()
+            if captureSessionID == cancelledID { isReleasingCapture = false }
         }
         activeTask = nil
         resetCaptureState(to: .idle)
@@ -323,8 +333,8 @@ final class DictationSession {
 
     private func scheduleActivationFallbackIfNeeded() {
         activationFallbackTask?.cancel()
-        activationFallbackTask = Task { [weak self] in
-            try? await Task.sleep(for: self?.manualActivationFallbackDelay ?? .seconds(1))
+        activationFallbackTask = Task { [weak self, fallbackSleep, manualActivationFallbackDelay] in
+            try? await fallbackSleep(manualActivationFallbackDelay)
             guard let self,
                 !Task.isCancelled,
                 self.hasPreparedCapture,

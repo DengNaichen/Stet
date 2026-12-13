@@ -63,6 +63,10 @@
         @Test func meetingAndCalendarChangesInvalidateTheirDisplayedValues() async {
             let coordinator = MeetingCoordinator()
             let model = MacMeetingViewModel(coordinator: coordinator)
+            #expect(model.canToggleMeetingRecording)
+            coordinator.meetingSnapshot.isDictationBusy = true
+            #expect(!model.canToggleMeetingRecording)
+            #expect(!model.isMeetingBusy)
             let changed = observe { _ = model.meetingToggleTitle }
 
             coordinator.meetingSnapshot.meetingRecordingPhase = .recording(startedAt: Date(), folderName: "Test")

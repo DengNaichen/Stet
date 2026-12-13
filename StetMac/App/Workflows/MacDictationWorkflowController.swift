@@ -21,13 +21,15 @@
         private let interactionSoundPlayer: any InteractionSoundPlaying
         private let mediaResumeDelay: Duration
         private let mediaResumeSleep: @Sendable (Duration) async throws -> Void
-        private let startPromptActivationDeadline: Duration
+        private let startPromptSleep: @Sendable (Duration) async throws -> Void
 
         private var lastTargetApplication: NSRunningApplication?
         private var lastTargetBundleID: String?
         private var lastTargetAppName: String?
         private(set) var activeRecordingSource: PrimaryActionSource?
         private(set) var mediaResumeTask: Task<Void, Never>?
+        private var ownsSystemMute = false
+        private var requestedMediaPause = false
         private var startActivationTask: Task<Void, Never>?
         private var sessionStartDate: Date?
         private var pendingSessionDuration: TimeInterval?
@@ -45,7 +47,7 @@
             statsModel: DictationStatsModel? = nil,
             notificationCenter: NotificationCenter = .default,
             mediaResumeDelay: Duration = .seconds(1),
-            startPromptActivationDeadline: Duration = .milliseconds(350),
+            startPromptSleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
             mediaResumeSleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
         ) {
             self.dictationViewModel = dictationViewModel
@@ -57,25 +59,22 @@
             self.statsModel = statsModel
             self.mediaResumeDelay = mediaResumeDelay
             self.mediaResumeSleep = mediaResumeSleep
-            self.startPromptActivationDeadline = startPromptActivationDeadline
+            self.startPromptSleep = startPromptSleep
             self.notificationCenter = notificationCenter
             terminationObserver = notificationCenter.addObserver(
                 forName: NSApplication.willTerminateNotification, object: nil, queue: .main
             ) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    self?.systemAudioMuting?.restoreMuteIfNeeded()
+                    self?.restoreBackgroundAudio()
                 }
             }
         }
 
-        deinit {
+        isolated deinit {
             if let terminationObserver { notificationCenter.removeObserver(terminationObserver) }
             mediaResumeTask?.cancel()
             startActivationTask?.cancel()
-            let systemAudioMuting = self.systemAudioMuting
-            Task { @MainActor in
-                systemAudioMuting?.restoreMuteIfNeeded()
-            }
+            restoreBackgroundAudio()
         }
 
         var statusText: String {
@@ -123,9 +122,10 @@
 
             let settings = settingsSnapshot
             if settings.shouldPauseMediaDuringDictation {
+                requestedMediaPause = true
                 mediaPlaybackController.pausePlaybackIfNeeded()
                 // Capture can save startup buffers before the session enters .listening.
-                systemAudioMuting?.activateMuteIfNeeded()
+                ownsSystemMute = ownsSystemMute || systemAudioMuting?.activateMuteIfNeeded() == true
             }
 
             let shouldDelayActivationForPrompt = settings.interactionSoundsEnabled
@@ -176,18 +176,17 @@
             DictationRuntimeProbe.shared.markAction("cancelActiveCapture")
 
             dictationViewModel.send(.resetTapped)
+            // The queued starting event may already be stale after reset.
+            scheduleMediaResumeIfNeeded()
         }
 
-        func handleStateTransition(from previousState: DictationState, to newState: DictationState) {
+        func handleCaptureState(_ state: DictationState) {
             DictationRuntimeProbe.shared.markAction("workflowHandleStateTransition")
-
-            handleMediaTransition(from: previousState, to: newState)
-
-            if newState.isCaptureInFlight {
-                return
-            }
-
+            guard !state.isCaptureInFlight else { return }
             activeRecordingSource = nil
+            startActivationTask?.cancel()
+            startActivationTask = nil
+            scheduleMediaResumeIfNeeded()
         }
 
         func prewarm() async {
@@ -297,8 +296,8 @@
                 group.addTask { [interactionSoundPlayer] in
                     await interactionSoundPlayer.playStartPrompt(preset: preset)
                 }
-                group.addTask {
-                    try? await Task.sleep(for: self.startPromptActivationDeadline)
+                group.addTask { [startPromptSleep] in
+                    try? await startPromptSleep(.milliseconds(350))
                 }
 
                 await group.next()
@@ -306,43 +305,30 @@
             }
         }
 
-        private func handleMediaTransition(from previousState: DictationState, to newState: DictationState) {
-            if newState.isCaptureInFlight, !previousState.isCaptureInFlight {
-                mediaResumeTask?.cancel()
-                mediaResumeTask = nil
-            }
+        private func scheduleMediaResumeIfNeeded() {
+            guard mediaResumeTask == nil, ownsSystemMute || requestedMediaPause else { return }
 
-            if previousState.isCaptureInFlight,
-                !newState.isCaptureInFlight
-            {
-                startActivationTask?.cancel()
-                startActivationTask = nil
-                scheduleMediaResumeIfNeeded()
+            mediaResumeTask = Task { @MainActor [weak self, mediaResumeDelay, mediaResumeSleep] in
+                // Let macOS release capture-side routing before restoring external audio.
+                if mediaResumeDelay > .zero {
+                    try? await mediaResumeSleep(mediaResumeDelay)
+                }
+                guard let self, !Task.isCancelled else { return }
+                mediaResumeTask = nil
+                guard !dictationViewModel.state.isCaptureInFlight else { return }
+
+                restoreBackgroundAudio()
             }
         }
 
-        private func scheduleMediaResumeIfNeeded() {
-            let delay = mediaResumeDelay
-
-            mediaResumeTask?.cancel()
-
-            mediaResumeTask = Task { @MainActor [weak self] in
-                guard let self else { return }
-
-                // Let macOS release capture-side routing before restoring external audio.
-                if delay > .zero {
-                    try? await mediaResumeSleep(delay)
-                }
-
-                guard !Task.isCancelled,
-                    !dictationViewModel.state.isCaptureInFlight
-                else {
-                    return
-                }
-
+        private func restoreBackgroundAudio() {
+            if ownsSystemMute {
+                ownsSystemMute = false
                 systemAudioMuting?.restoreMuteIfNeeded()
+            }
+            if requestedMediaPause {
+                requestedMediaPause = false
                 mediaPlaybackController.resumePlaybackIfNeeded()
-                mediaResumeTask = nil
             }
         }
 

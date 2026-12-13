@@ -9,8 +9,8 @@
     @Suite("Pasteboard Restore Coordinator", .serialized)
     struct PasteboardRestoreCoordinatorTests {
         @MainActor
-        private struct Subject {
-            let pasteboard = NSPasteboard(name: NSPasteboard.Name("StetTests.\(UUID().uuidString)"))
+        private final class Subject {
+            let pasteboard = NSPasteboard.withUniqueName()
             let clock = TestClock()
             let clipboard: SystemClipboardService
             let coordinator: PasteboardRestoreCoordinator
@@ -24,9 +24,14 @@
                 if let initialText { pasteboard.setString(initialText, forType: .string) }
             }
 
+            isolated deinit { pasteboard.releaseGlobally() }
+
+            func write(_ text: String) {
+                #expect(coordinator.copy(text, transient: true, using: clipboard, on: pasteboard))
+            }
+
             func override(with text: String = "temporary") -> Task<Void, Never>? {
-                coordinator.prepareForTemporaryOverride(on: pasteboard)
-                clipboard.copy(text)
+                write(text)
                 return coordinator.scheduleRestoreIfNeeded(on: pasteboard)
             }
 
@@ -49,6 +54,19 @@
             #expect(subject.pasteboard.string(forType: .string) == "original")
         }
 
+        @Test func userCopyBetweenDictationsBecomesNextOriginal() async throws {
+            let subject = Subject()
+            let first = try #require(subject.override(with: "A"))
+            _ = await subject.clock.nextSleep()
+            subject.clipboard.copy("U")
+            let second = subject.override(with: "B")
+            #expect(first.isCancelled)
+            await first.value
+            #expect(subject.pasteboard.string(forType: .string) == "B")
+            try await subject.finish(second)
+            #expect(subject.pasteboard.string(forType: .string) == "U")
+        }
+
         @Test func userClipboardChangesAreNotOverwrittenByDelayedRestore() async throws {
             let subject = Subject()
             let task = subject.override()
@@ -59,8 +77,7 @@
 
         @Test func delayOverrideKeepsTemporaryClipboardUntilOverrideExpires() async throws {
             let subject = Subject()
-            subject.coordinator.prepareForTemporaryOverride(on: subject.pasteboard)
-            subject.clipboard.copy("temporary")
+            subject.write("temporary")
             let task = try #require(
                 subject.coordinator.scheduleRestoreIfNeeded(
                     on: subject.pasteboard, delayOverride: .milliseconds(120)))
@@ -74,8 +91,7 @@
 
         @Test func delayOverrideStillSkipsRestoreAfterExternalClipboardChange() async throws {
             let subject = Subject()
-            subject.coordinator.prepareForTemporaryOverride(on: subject.pasteboard)
-            subject.clipboard.copy("temporary")
+            subject.write("temporary")
             let task = try #require(
                 subject.coordinator.scheduleRestoreIfNeeded(
                     on: subject.pasteboard, delayOverride: .milliseconds(120)))
@@ -99,15 +115,14 @@
             #expect(subject.pasteboard.string(forType: .string) == "final")
         }
 
-        @Test func restoringSameTemporaryContentsDoesNotCancelDelayedRestore() async throws {
+        @Test func externalRewriteOfIdenticalContentLosesOwnership() async throws {
             let subject = Subject()
-            subject.coordinator.prepareForTemporaryOverride(on: subject.pasteboard)
-            subject.clipboard.copy("temporary", transient: true)
+            subject.write("temporary")
             let task = subject.coordinator.scheduleRestoreIfNeeded(on: subject.pasteboard)
             let snapshot = PasteboardSnapshot.capture(from: subject.pasteboard)
             snapshot.restore(to: subject.pasteboard)
             try await subject.finish(task)
-            #expect(subject.pasteboard.string(forType: .string) == "original")
+            #expect(subject.pasteboard.string(forType: .string) == "temporary")
         }
 
         @Test func restoreSkippedWhenClipboardChangesExternally() async throws {
@@ -158,12 +173,10 @@
             #expect((subject.pasteboard.pasteboardItems ?? []).isEmpty)
         }
 
-        @Test func multiplePrepareCallsPreserveFirstSnapshot() async throws {
+        @Test func continuousWritesBeforeSchedulingPreserveFirstSnapshot() async throws {
             let subject = Subject()
-            subject.coordinator.prepareForTemporaryOverride(on: subject.pasteboard)
-            subject.clipboard.copy("first-temporary")
-            subject.coordinator.prepareForTemporaryOverride(on: subject.pasteboard)
-            subject.clipboard.copy("second-temporary")
+            subject.write("first-temporary")
+            subject.write("second-temporary")
             let task = subject.coordinator.scheduleRestoreIfNeeded(on: subject.pasteboard)
             try await subject.finish(task)
             #expect(subject.pasteboard.string(forType: .string) == "original")

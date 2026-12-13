@@ -79,7 +79,7 @@
 
             cancelPendingStateTasks()
             updateOnboardingProgress(state: state)
-            workflowController.handleStateTransition(from: previousState, to: state)
+            workflowController.handleCaptureState(state)
         }
 
         func handlePanelAndIdleLifecycle(for state: DictationState) {
@@ -99,7 +99,7 @@
 
         func handleResultLifecycle(for state: DictationState) {
             guard case .result(let text) = state else { return }
-            copiedPendingResult = nil
+            pendingResultWithoutAutomaticCopy = nil
 
             completionHandlingTask = Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -120,7 +120,8 @@
                         false
                     }
                 DictationRuntimeProbe.shared.markResultHandled(
-                    clipboardPending: outcome == .clipboardPending || recoveredTextPreserved,
+                    clipboardPending: outcome == .clipboardPending || outcome == .clipboardSuperseded
+                        || recoveredTextPreserved,
                     textLength: text.count
                 )
 
@@ -145,7 +146,9 @@
                 case .completed:
                     hidePanel()
                     workflowController.dictationViewModel.send(.resetTapped)
-                case .clipboardPending:
+                case .clipboardPending, .clipboardSuperseded:
+                    // A later hotkey must not repeat an override the user already replaced.
+                    if outcome == .clipboardSuperseded { pendingResultWithoutAutomaticCopy = text }
                     if !isPanelVisible {
                         showTransientPanel()
                     }
@@ -157,7 +160,7 @@
                     }
                 case .failed(let failure):
                     if failure.preservesRecoveredTextInClipboard {
-                        copiedPendingResult = text
+                        pendingResultWithoutAutomaticCopy = text
                         if !isPanelVisible {
                             showTransientPanel()
                         }
@@ -177,8 +180,7 @@
             shellPresentationController.cancelScheduledPanelHide()
         }
 
-        // Only acknowledge a successful fallback automatically. A timeout must
-        // never replace something the user copied while this panel was visible.
+        // A timeout must never replace something the user copied during or after delivery.
         func scheduleClipboardPendingAutoDismiss() {
             clipboardPendingDismissTask?.cancel()
             clipboardPendingDismissTask = Task { @MainActor [weak self] in
@@ -270,7 +272,7 @@
 
         func startDictationCapture(from source: PrimaryActionSource) {
             cancelPendingStateTasks()
-            copiedPendingResult = nil
+            pendingResultWithoutAutomaticCopy = nil
             workflowController.startDictationCapture(
                 source: source,
                 allowCurrentAppTarget: requiresOnboarding && onboardingStepState == .firstSuccess,
@@ -289,17 +291,17 @@
         }
 
         private func resolvePendingResult(_ text: String, copyIfNeeded: Bool) -> Bool {
-            if copiedPendingResult == text {
+            if pendingResultWithoutAutomaticCopy == text {
                 workflowController.finalizePendingResultHistory(text)
             } else {
                 guard copyIfNeeded, workflowController.copyPendingResultToClipboard(text) else { return false }
             }
-            copiedPendingResult = nil
+            pendingResultWithoutAutomaticCopy = nil
             return true
         }
 
         func commitPendingCopy(_ text: String) {
-            copiedPendingResult = nil
+            pendingResultWithoutAutomaticCopy = nil
             let copied = workflowController.copyPendingResultToClipboard(text)
             guard copied else {
                 return

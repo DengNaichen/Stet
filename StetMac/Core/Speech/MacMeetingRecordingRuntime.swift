@@ -13,6 +13,13 @@
         case separatingSpeakers
         case transcribing
 
+        var isBusy: Bool {
+            switch self {
+            case .starting, .recording, .processing, .separatingSpeakers, .transcribing: true
+            case .idle, .failed: false
+            }
+        }
+
         var isProcessing: Bool {
             switch self {
             case .processing, .separatingSpeakers, .transcribing: true
@@ -65,11 +72,7 @@
         func currentPhase() -> MacMeetingRecordingPhase { phase }
 
         func isBusy() -> Bool {
-            if isStarting || isStopping { return true }
-            switch phase {
-            case .starting, .recording, .processing, .separatingSpeakers, .transcribing: return true
-            case .idle, .failed: return false
-            }
+            isStarting || isStopping || phase.isBusy
         }
 
         func toggle(separateSpeakers: Bool = false) async {

@@ -8,12 +8,9 @@
         var calendarSyncState: CalendarSyncState
         var selectedCalendarIDs: Set<String>
 
-        var isMeetingBusy: Bool {
-            switch meetingRecordingPhase {
-            case .starting, .recording, .processing, .separatingSpeakers, .transcribing: true
-            case .idle, .failed: false
-            }
-        }
+        var isDictationBusy = false
+
+        var isMeetingBusy: Bool { meetingRecordingPhase.isBusy }
 
         var meetingStatusText: String {
             switch meetingRecordingPhase {
@@ -64,7 +61,9 @@
             switch meetingRecordingPhase {
             case .starting, .processing, .separatingSpeakers, .transcribing:
                 return false
-            case .idle, .recording, .failed:
+            case .idle, .failed:
+                return !isDictationBusy
+            case .recording:
                 return true
             }
         }

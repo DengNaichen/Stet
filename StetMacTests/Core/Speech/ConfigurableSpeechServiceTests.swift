@@ -368,6 +368,35 @@ struct ConfigurableSpeechServiceTests {
         await service.cancelRecording()
     }
 
+    @MainActor
+    @Test func preparedSessionRejectsReentryAndKeepsRecorderCancellable() async throws {
+        let url = try TestSupport.makeAudioFile()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let capture = TestAudioCaptureService(audioFileURL: url)
+        let service = makeDictationService(
+            try makeSettingsStore(), TestTranscriptionService(result: "source"), capture: capture)
+        let clock = TestClock()
+        let session = DictationSession(speechService: service, fallbackSleep: { try await clock.sleep(for: $0) })
+        session.startCapture(activateWhenReady: false)
+        #expect(await clock.nextSleep() == .seconds(1))
+        let firstID = session.captureSessionID
+        session.startCapture()
+        #expect(session.captureSessionID == firstID)
+        #expect(session.hasPreparedCapture)
+        #expect(session.state == .starting)
+        #expect(await capture.counts().start == 1)
+        await clock.advance(by: .seconds(1))
+        try #require(await TestSupport.eventually { session.state == .listening })
+        #expect(await capture.counts().activate == 1)
+        session.cancel()
+        try #require(await TestSupport.eventually { !session.isReleasingCapture })
+        #expect(await capture.counts().cancel == 1)
+        #expect(session.state == .idle)
+        try await service.startRecording()
+        #expect(await capture.counts().start == 2)
+        await service.cancelRecording()
+    }
+
     @Test func startRecordingCanBeCalledOnlyOnceUntilStopOrCancel() async throws {
         let audioFileURL = try TestSupport.makeAudioFile()
         defer { try? FileManager.default.removeItem(at: audioFileURL) }

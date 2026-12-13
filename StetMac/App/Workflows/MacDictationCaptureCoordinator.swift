@@ -19,6 +19,7 @@
         enum CompletionOutcome: Equatable {
             case completed
             case clipboardPending
+            case clipboardSuperseded
             case cancelled
             case failed(DictationFailure)
 
@@ -28,6 +29,8 @@
                     return "completed"
                 case .clipboardPending:
                     return "clipboardPending"
+                case .clipboardSuperseded:
+                    return "clipboardSuperseded"
                 case .cancelled:
                     return "cancelled"
                 case .failed(let failure):
@@ -118,12 +121,6 @@
             let shouldRestoreClipboardAfterSuccessfulPaste =
                 settings.shouldAutoPaste && !settings.shouldCopyToClipboard
 
-            if shouldRestoreClipboardAfterSuccessfulPaste {
-                pasteboardRestoreCoordinator.prepareForTemporaryOverride(on: pasteboard)
-            } else if settings.shouldCopyToClipboard || settings.shouldAutoPaste {
-                pasteboardRestoreCoordinator.discardPendingRestore()
-            }
-
             emitOutputTrace(
                 traceID,
                 stage: "clipboard_strategy",
@@ -132,16 +129,14 @@
             )
 
             if settings.shouldCopyToClipboard || settings.shouldAutoPaste {
-                let isTransientCopy = settings.shouldAutoPaste && !settings.shouldCopyToClipboard
-                let clipboardSuccess = clipboardService.copy(
-                    text,
-                    transient: isTransientCopy
+                let clipboardSuccess = pasteboardRestoreCoordinator.copy(
+                    text, transient: shouldRestoreClipboardAfterSuccessfulPaste, using: clipboardService, on: pasteboard
                 )
                 emitOutputTrace(
                     traceID,
                     stage: "initial_clipboard_copy",
                     details:
-                        "success=\(clipboardSuccess) transient=\(isTransientCopy) pasteboardChangeCount=\(pasteboard.changeCount)"
+                        "success=\(clipboardSuccess) transient=\(shouldRestoreClipboardAfterSuccessfulPaste) pasteboardChangeCount=\(pasteboard.changeCount)"
                 )
                 if !clipboardSuccess {
                     emitOutputTrace(
@@ -176,10 +171,10 @@
                             "accessibility=\(accessState.hasAccessibilityAccess) postEvent=\(accessState.hasPostEventAccess)"
                     )
                     if shouldRestoreClipboardAfterSuccessfulPaste {
-                        pasteboardRestoreCoordinator.restoreImmediatelyIfNeeded(on: pasteboard)
-                    }
-
-                    if !settings.shouldCopyToClipboard {
+                        // A fallback copy must not overwrite a newer user copy either.
+                        guard pasteboardRestoreCoordinator.restoreImmediatelyIfNeeded(on: pasteboard) else {
+                            return .clipboardSuperseded
+                        }
                         let fallbackSuccess = clipboardService.copy(text, transient: false)
                         emitOutputTrace(
                             traceID,
@@ -220,17 +215,14 @@
                     return .failed(.autoPastePermissionMissing)
                 }
 
-                let temporaryChangeCount = pasteboard.changeCount
+                // Selection replacement shares this coordinator and may have started a newer write.
+                let overrideVersion = pasteboardRestoreCoordinator.temporaryChangeCount
                 let pasteOutcome = await textInjectionService.pasteClipboard(into: targetApplication)
-                guard outputID == completionID else { return .cancelled }
+                guard outputID == completionID, overrideVersion == pasteboardRestoreCoordinator.temporaryChangeCount
+                else { return .cancelled }
                 guard !Task.isCancelled else {
                     if shouldRestoreClipboardAfterSuccessfulPaste {
-                        if pasteboard.changeCount == temporaryChangeCount {
-                            pasteboardRestoreCoordinator.restoreImmediatelyIfNeeded(on: pasteboard)
-                        } else {
-                            // Preserve anything the user copied during the cancelled paste.
-                            pasteboardRestoreCoordinator.discardPendingRestore()
-                        }
+                        pasteboardRestoreCoordinator.restoreImmediatelyIfNeeded(on: pasteboard)
                     }
                     return .cancelled
                 }
@@ -299,10 +291,10 @@
                     .verificationFailed,
                     .eventPostFailed:
                     if shouldRestoreClipboardAfterSuccessfulPaste {
-                        pasteboardRestoreCoordinator.restoreImmediatelyIfNeeded(on: pasteboard)
-                    }
-
-                    if !settings.shouldCopyToClipboard {
+                        // A fallback copy must not overwrite a newer user copy either.
+                        guard pasteboardRestoreCoordinator.restoreImmediatelyIfNeeded(on: pasteboard) else {
+                            return .clipboardSuperseded
+                        }
                         let fallbackSuccess = clipboardService.copy(text, transient: false)
                         emitOutputTrace(
                             traceID,

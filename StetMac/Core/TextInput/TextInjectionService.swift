@@ -285,24 +285,16 @@
             stopCorrectionLearning()
             guard !text.isEmpty else { return .injectionFailed(.verificationFailed) }
 
-            if keepResultInClipboard {
-                pasteboardRestoreCoordinator.discardPendingRestore()
-            } else {
-                pasteboardRestoreCoordinator.prepareForTemporaryOverride(on: pasteboard)
-            }
+            guard
+                pasteboardRestoreCoordinator.copy(
+                    text, transient: !keepResultInClipboard, using: clipboardService, on: pasteboard)
+            else { return .clipboardWriteFailed }
 
-            let clipboardWriteSucceeded = clipboardService.copy(
-                text,
-                transient: !keepResultInClipboard
-            )
-            guard clipboardWriteSucceeded else {
-                if !keepResultInClipboard {
-                    pasteboardRestoreCoordinator.restoreImmediatelyIfNeeded(on: pasteboard)
-                }
-                return .clipboardWriteFailed
-            }
-
+            let overrideVersion = pasteboardRestoreCoordinator.temporaryChangeCount
             let outcome = await pasteClipboard(into: application, learnCorrections: false)
+            guard overrideVersion == pasteboardRestoreCoordinator.temporaryChangeCount else {
+                return outcome.didSucceed ? .replaced : .injectionFailed(outcome)
+            }
 
             guard outcome.didSucceed else {
                 if !keepResultInClipboard {
@@ -399,6 +391,7 @@
             verificationPollInterval: Duration = .milliseconds(30),
             verificationAttempts: Int = 1
         ) async -> TextInjectionOutcome {
+            let changeCount = pasteboard.changeCount
             let traceID = makeTextInjectionTraceID()
             emitTextInjectionTrace(
                 traceID,
@@ -454,8 +447,8 @@
                 traceID: traceID
             )
 
-            // Cancellation during focus activation or baseline polling must not post Cmd-V.
-            guard !Task.isCancelled else { return .eventPostFailed }
+            // The user may have copied something else during activation or baseline polling.
+            guard !Task.isCancelled, changeCount == pasteboard.changeCount else { return .eventPostFailed }
             let pasteCommandPosted = simulatePasteCommand()
             emitTextInjectionTrace(
                 traceID,

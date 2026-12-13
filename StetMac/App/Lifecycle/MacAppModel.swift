@@ -91,6 +91,7 @@
                 notifyPhase: { previous, phase in
                     await MacDictationCompletionNotificationService.shared.notifyMeetingPhase(from: previous, to: phase)
                 },
+                isDictationBusy: { sessionController.isDictationBlockingMeeting },
                 prepareSpeakers: { await MacMeetingSpeakerPreflight.prepare(speakerSettings) }
             )
             self.calendarSyncController = calendarSyncController
@@ -159,26 +160,33 @@
         var updates: AnyPublisher<Void, Never> { objectWillChange.eraseToAnyPublisher() }
 
         var meetingSnapshot: MacMeetingSnapshot {
-            makeMeetingSnapshot(phase: meetingRecordingPhase, calendarState: calendarSyncState)
+            makeMeetingSnapshot(
+                phase: meetingRecordingPhase, preparing: meetingWorkflow.isPreparing,
+                dictationBusy: sessionController.isDictationBlockingMeeting, calendarState: calendarSyncState)
         }
 
         var meetingSnapshots: AnyPublisher<MacMeetingSnapshot, Never> {
-            meetingWorkflow.$phase.combineLatest($calendarSyncState)
-                .map { [self] phase, calendarState in
-                    makeMeetingSnapshot(phase: phase, calendarState: calendarState)
-                }
-                .eraseToAnyPublisher()
+            meetingWorkflow.$phase.combineLatest(
+                meetingWorkflow.$isPreparing, sessionController.workflowController.dictationViewModel.busyUpdates,
+                $calendarSyncState
+            )
+            .map { [self] phase, preparing, dictationBusy, calendarState in
+                makeMeetingSnapshot(
+                    phase: phase, preparing: preparing, dictationBusy: dictationBusy, calendarState: calendarState)
+            }
+            .eraseToAnyPublisher()
         }
 
         private func makeMeetingSnapshot(
-            phase: MacMeetingRecordingPhase, calendarState: CalendarSyncState
+            phase: MacMeetingRecordingPhase, preparing: Bool, dictationBusy: Bool, calendarState: CalendarSyncState
         ) -> MacMeetingSnapshot {
             MacMeetingSnapshot(
-                meetingRecordingPhase: phase,
+                meetingRecordingPhase: preparing && !phase.isBusy ? .starting : phase,
                 isCalendarMeetingsEnabled: isCalendarMeetingsEnabled,
                 calendarAuthorizationStatus: calendarAuthorizationStatus,
                 calendarSyncState: calendarState,
-                selectedCalendarIDs: selectedCalendarIDs
+                selectedCalendarIDs: selectedCalendarIDs,
+                isDictationBusy: dictationBusy
             )
         }
 
