@@ -177,19 +177,20 @@
             do {
                 let directory = active.directory.url
                 let preprocessor = MeetingAudioPreprocessor()
-                let prepared = try await Task.detached(priority: .utility) {
+                let (prepared, source) = try await Task.detached(priority: .utility) {
+                    () -> (PreparedMeetingAudio, String) in
                     if let microphone = try? MacNormalizedAudioSamples.read(
-                        from: directory.appendingPathComponent("microphone.wav")
+                        from: directory.appendingPathComponent("microphone.wav"), allowConversion: true
                     ), !microphone.isEmpty,
                         let system = try? MacNormalizedAudioSamples.read(
-                            from: directory.appendingPathComponent("system.wav")
+                            from: directory.appendingPathComponent("system.wav"), allowConversion: true
                         ), !system.isEmpty
                     {
-                        return preprocessor.prepare(microphone: microphone, system: system)
+                        return (preprocessor.prepare(microphone: microphone, system: system), "tracks")
                     }
                     do {
                         let mixed = try MacNormalizedAudioSamples.read(from: audio.audioURL, allowConversion: true)
-                        return preprocessor.prepare(mixedSamples: mixed)
+                        return (preprocessor.prepare(mixedSamples: mixed), "mixed-fallback")
                     } catch is LinearPCMConversion.ConversionError {
                         throw MeetingRecordingError.failed("The saved recording could not be loaded for processing.")
                     }
@@ -199,7 +200,7 @@
                     echo.isDetected
                     ? 1_000 * Double(echo.lagSamples) / Double(preprocessor.configuration.sampleRate) : 0
                 logger.info(
-                    "Meeting audio echo=\(echo.isDetected) lag=\(lagMS, format: .fixed(precision: 1)) ms ASR gain=\(prepared.appliedTranscriptionGainDB, format: .fixed(precision: 1)) dB"
+                    "Meeting audio source=\(source, privacy: .public) echo=\(echo.isDetected) lag=\(lagMS, format: .fixed(precision: 1)) ms ASR gain=\(prepared.appliedTranscriptionGainDB, format: .fixed(precision: 1)) dB"
                 )
                 let turns = try await dependencies.processor.process(
                     diarizationSamples: prepared.diarizationSamples,

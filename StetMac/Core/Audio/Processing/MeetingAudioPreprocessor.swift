@@ -168,8 +168,13 @@ nonisolated struct MeetingAudioPreprocessor: Sendable {
             reference[index + filterLength] = system[index - baseShift]
         }
 
+        let frameLength = self.frameLength
+        let hopLength = self.hopLength
         var output = microphone
-        var estimatedEcho = [Float](repeating: 0, count: count)
+        var echoFrame = [Float](repeating: 0, count: frameLength)
+        var bufferedEchoCount = 0
+        var echoPowers: [Float] = []
+        echoPowers.reserveCapacity((count - 1) / hopLength + 1)
         var weights = [Float](repeating: 0, count: filterLength)
         let epsilon: Float = 1e-4
         var referencePower = epsilon
@@ -192,7 +197,16 @@ nonisolated struct MeetingAudioPreprocessor: Sendable {
                         vDSP_dotpr(weights, 1, taps, 1, &estimate, tapCount)
                         let residual = microphone[index] - estimate
                         output[index] = residual
-                        estimatedEcho[index] = estimate
+                        echoFrame[bufferedEchoCount] = estimate
+                        bufferedEchoCount += 1
+                        if bufferedEchoCount == frameLength {
+                            echoPowers.append(Self.meanSquare(echoFrame, start: 0, count: frameLength))
+                            // Keep the shared samples for the next overlapping gate frame.
+                            bufferedEchoCount -= hopLength
+                            for retained in 0..<bufferedEchoCount {
+                                echoFrame[retained] = echoFrame[retained + hopLength]
+                            }
+                        }
                         if referenceRMS > 0.005 {
                             var step = adaptation * residual / (referencePower + epsilon)
                             vDSP_vsma(taps, 1, &step, weights, 1, weights, 1, tapCount)
@@ -202,18 +216,23 @@ nonisolated struct MeetingAudioPreprocessor: Sendable {
             }
         }
 
-        gateResidualEcho(&output, estimate: estimatedEcho, reference: reference, referenceOffset: filterLength)
+        for start in stride(from: 0, to: bufferedEchoCount, by: hopLength) {
+            echoPowers.append(Self.meanSquare(echoFrame, start: start, count: bufferedEchoCount - start))
+        }
+        gateResidualEcho(
+            &output, echoPowers: echoPowers, reference: reference, referenceOffset: filterLength, sampleCount: count
+        )
         return output
     }
 
     private func gateResidualEcho(
-        _ output: inout [Float], estimate: [Float], reference: [Float], referenceOffset: Int
+        _ output: inout [Float], echoPowers: [Float], reference: [Float], referenceOffset: Int, sampleCount: Int
     ) {
         var gain: Float = 1
-        for start in stride(from: 0, to: estimate.count, by: hopLength) {
-            let count = min(frameLength, estimate.count - start)
+        for (frame, echoPower) in echoPowers.enumerated() {
+            let start = frame * hopLength
+            let count = min(frameLength, sampleCount - start)
             let residualPower = Self.meanSquare(output, start: start, count: count)
-            let echoPower = Self.meanSquare(estimate, start: start, count: count)
             let referencePower = Self.meanSquare(reference, start: start + referenceOffset, count: count)
             let echoRatio = echoPower / (residualPower + echoPower + 1e-9)
             let target: Float =
@@ -221,7 +240,7 @@ nonisolated struct MeetingAudioPreprocessor: Sendable {
                 ? 0.25 : 1
             let smoothing: Float = target < gain ? 0.5 : 0.2
             gain += (target - gain) * smoothing
-            for index in start..<min(start + hopLength, estimate.count) {
+            for index in start..<min(start + hopLength, sampleCount) {
                 output[index] *= gain
             }
         }

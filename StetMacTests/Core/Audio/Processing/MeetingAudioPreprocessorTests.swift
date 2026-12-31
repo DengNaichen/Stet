@@ -46,20 +46,23 @@ struct MeetingAudioPreprocessorTests {
         #expect(preprocessor.detectAcousticEcho(microphone: microphone, system: system) == .none)
     }
 
-    @Test func adaptiveFilterSuppressesDelayedEchoEnergy() {
+    @Test(arguments: [32_000, 32_173])
+    func adaptiveFilterSuppressesDelayedEchoEnergy(sampleCount: Int) {
         let lag = 640
-        let system = Self.noise(count: 32_000, amplitude: 0.4, seed: 1)
+        let system = Self.noise(count: sampleCount, amplitude: 0.4, seed: 1)
         let microphone = Self.delayedEcho(system, lag: lag)
         let cleaned = preprocessor.suppressAcousticEcho(microphone: microphone, system: system, lagSamples: lag)
 
         #expect(cleaned.count == microphone.count)
         let settled = 8_000..<microphone.count
         #expect(Self.power(cleaned[settled]) < Self.power(microphone[settled]) * 0.01)
+        #expect(Self.power(cleaned.suffix(320)) < Self.power(microphone.suffix(320)) * 0.01)
     }
 
-    @Test func doubleTalkPreservesIndependentNearEndSpeech() {
+    @Test(arguments: [48_000, 48_073])
+    func doubleTalkPreservesIndependentNearEndSpeech(sampleCount: Int) {
         let lag = 640
-        let system = Self.noise(count: 48_000, amplitude: 0.15, seed: 1)
+        let system = Self.noise(count: sampleCount, amplitude: 0.15, seed: 1)
         let talk = 16_000..<32_000
         let nearEnd = talk.map { Float(sin(Double($0) * 0.19)) * 0.4 }
         var microphone = Self.delayedEcho(system, lag: lag)

@@ -65,9 +65,10 @@
             absorbShortOverlaps(in: &valid)
             absorbShortBridges(in: &valid)
             var merged = mergeSameSpeakerRegions(valid)
-            if merged.count > 1 {
-                let minimum = sampleOffset(seconds: configuration.minimumIsolatedTurnSeconds)
-                merged.removeAll { $0.endSample - $0.startSample < minimum }
+            let minimum = sampleOffset(seconds: configuration.minimumIsolatedTurnSeconds)
+            if merged.count > 1, minimum > 0 {
+                let kept = merged.filter { $0.endSample - $0.startSample >= minimum }
+                if !kept.isEmpty { merged = kept }
             }
 
             var windows = splitIntoWindows(merged, sampleCount: sampleCount, samples: samples)

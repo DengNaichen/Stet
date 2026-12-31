@@ -325,6 +325,26 @@
             #expect(planner.plan(regions: [short], sampleCount: 400).map(\.speakerTrack) == [1])
         }
 
+        @Test func transcribesBothTurnsWhenEveryTurnIsShorterThanTheMinimum() async throws {
+            let transcriptions = CallCounter()
+            let processor = MeetingSessionProcessor(
+                sampleRate: 100,
+                diarize: { _ in [Self.region(0, 0, 30), Self.region(1, 30, 60)] },
+                transcribe: { samples in
+                    #expect(samples.count == 30)
+                    transcriptions.increment()
+                    return "text"
+                },
+                identify: { _ in SpeakerMatch(identity: .other, similarity: nil) }
+            )
+
+            let turns = try await processor.process(samples: Array(repeating: 0.1, count: 60))
+
+            #expect(transcriptions.value == 2)
+            #expect(turns.map(\.speakerLabel) == ["Speaker 1", "Speaker 2"])
+            #expect(turns.map(\.text) == ["text", "text"])
+        }
+
         @Test func mergesBeforeApplyingTheHardWindowCap() {
             let regions = [Self.region(0, 0, 1_950), Self.region(0, 2_000, 2_700)]
             let planned = MeetingTurnPostProcessor(sampleRate: 100).plan(regions: regions, sampleCount: 2_700)
