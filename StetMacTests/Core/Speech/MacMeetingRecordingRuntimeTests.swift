@@ -169,6 +169,30 @@
             #expect(await runtime.currentPhase() == .idle)
         }
 
+        @Test(arguments: ["audio.wav", "system.wav"])
+        func processesFromAvailableAudioWhenOneFileIsMissing(removedFile: String) async throws {
+            let root = TestSupport.temporaryDirectoryURL()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let diarizationCount = CallCounter()
+            let runtime = makeRuntime(
+                root: root, recording: RecordingFixture(removedAudioFilename: removedFile),
+                diarize: { samples in
+                    diarizationCount.increment()
+                    #expect(samples.count == 1_600)
+                    #expect(samples.allSatisfy { abs($0 - 0.25) < 0.001 })
+                    return []
+                })
+
+            await runtime.start(separateSpeakers: true)
+            await runtime.stop()
+
+            #expect(await runtime.currentPhase() == .idle)
+            #expect(diarizationCount.value == 1)
+            let directory = try #require(try MeetingRecordingStore(rootDirectory: root).sessionDirectories().first)
+            let transcript = try String(contentsOf: directory.appendingPathComponent("transcript.md"), encoding: .utf8)
+            #expect(transcript.contains("test meeting"))
+        }
+
         @Test func liveProcessorResolvesTranscriptionServiceLazilyAfterLaunch() async throws {
             let root = TestSupport.temporaryDirectoryURL()
             defer { try? FileManager.default.removeItem(at: root) }
@@ -321,14 +345,17 @@
         private var failure: String?
         private let startHold: AsyncHold?
         private let startError: String?
+        private let removedAudioFilename: String?
         private let onStart: @Sendable () -> Void
 
         init(
             startHold: AsyncHold? = nil, startError: String? = nil,
+            removedAudioFilename: String? = nil,
             onStart: @escaping @Sendable () -> Void = {}
         ) {
             self.startHold = startHold
             self.startError = startError
+            self.removedAudioFilename = removedAudioFilename
             self.onStart = onStart
         }
 
@@ -354,7 +381,12 @@
             stopCount += 1
             let session = try #require(session)
             self.session = nil
-            return try session.finish(at: 100.1, failure: failure)
+            let result = try session.finish(at: 100.1, failure: failure)
+            if let removedAudioFilename {
+                let directory = result.audioURL.deletingLastPathComponent()
+                try FileManager.default.removeItem(at: directory.appendingPathComponent(removedAudioFilename))
+            }
+            return result
         }
 
         func fail(_ message: String) {

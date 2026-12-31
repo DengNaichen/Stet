@@ -94,11 +94,16 @@
 
 **处理流程**
 
-- **FR-001**：处理阶段必须在全部音频文件收尾后开始，输入为混音。
+- **FR-001**：处理阶段必须在全部音频文件收尾后开始。优先读取麦克风和系统音频两条源轨。系统轨有活跃语音时，检测麦克风里与系统轨相关的延迟回声，检出后用带双讲保护的自适应滤波和轻度残余回声门控抑制，再将两轨相加乘以 0.5。源轨不可用时回退到已保存的混音。分离、声纹识别和静音谷值搜索使用自然动态范围的音频。Fun-ASR Nano 使用同一音频的语音感知增益版本，活跃语音的目标为 −22 dBFS，最多提升 12 dB，放大后做软限幅。活跃语音已达到目标电平，或整段音频只有静音和低于活动阈值的底噪时，跳过增益。
 - **FR-002**：转写必须在本机完成，使用 Fun-ASR Nano，与听写选择的引擎无关；不传语言提示，也不传个人词典热词。（固定引擎、不使用词典是否为产品意图，待产品确认）
 - **FR-003**：处理阶段对外显示三个子阶段：准备转写、分离说话人（仅分离开启时）、转写。
-- **FR-004**：说话人分离关闭时，混音按最长 20 秒切成窗口逐段转写，所有非空文字标为“Speaker 1”。
-- **FR-005**：说话人分离开启时，先对整场混音做分离，再按以下规则生成转写片段：裁掉超出音频范围的部分；每个片段最长 20 秒，超长则切分；同一轨道、都不重叠、间隔不超过 0.30 秒的相邻片段合并，合并后仍不超过 20 秒。
+- **FR-004**：说话人分离关闭或分离未返回片段时，将整场音频视作单个说话人区间。按最长 20 秒切窗，通常在当前窗口起点后 12 至 20 秒内选择最低能量的 160 毫秒静音谷值。剩余时长不超过 27 秒且仍需切分时，将搜索范围改为剩余时长的 35% 至 70%，上界仍为 20 秒，以避免产生过短的尾窗。逐窗转写，所有非空文字标为“Speaker 1”。
+- **FR-005**：说话人分离开启时，先对整场预处理音频做分离，并裁掉超出音频范围的部分。按以下顺序生成转写片段和取样范围。
+  1. 不超过 0.8 秒的重叠段，在 0.35 秒内仅邻接一侧说话人或两侧为同一说话人时，归入对应轨道。
+  2. 不超过 0.5 秒的不同轨道或重叠桥接段，若两侧是同一非重叠说话人且间隔均不超过 0.5 秒，则归入该说话人。
+  3. 合并同一轨道、均为非重叠且间隔不超过 1.0 秒的相邻片段。合并后若仍有多个片段，去掉不足 0.35 秒的片段。若过滤会清空全部片段，则保留过滤前的片段。
+  4. 对超过 20 秒的片段按 FR-004 搜索静音谷值切分。
+  5. ASR 取样可向每侧间隙扩展最多 0.15 秒，并止于该间隙中点或录音边界。片段时间戳与声纹识别使用扩展前的区间。
 - **FR-006**：单个窗口转写失败时视为空文本跳过；用户取消以外的转写错误不得使整场处理失败。（静默跳过是否需要在文档中注明，待产品确认）
 - **FR-007**：分离失败、转写模型不可用或音频无法读取时，整场处理失败：转写文档写入失败说明且注明录音已保存，会话状态记为失败，录制状态不变。
 - **FR-008**：处理成功后，会话记录的说话人数为处理结果中不同说话人标签的个数（含“Unresolved”，也含因文字为空而未写入文档的片段所带的标签）。
@@ -183,6 +188,6 @@
 - Fun-ASR Nano 服务在应用启动时创建一次；启动时模型未安装则本次运行期间所有会议处理都会失败，即使之后下载了模型。证据：[MacMeetingRecordingRuntime](../../StetMac/Core/Speech/MacMeetingRecordingRuntime.swift) 的 `live()`。
 - 声纹模型缺失时在处理阶段静默下载。证据：[SpeakerEmbeddingModelManager](../../StetMac/Core/Speech/SpeakerEmbeddingModelManager.swift) 的 `resolveModelURL`。
 - 识别出的 unresolved 与识别错误都会被转成“其他人”，再标为“Speaker N”。证据：[MeetingSessionProcessor](../../StetMac/Core/Speech/MeetingSessionProcessor.swift) 的 `identifyRecoveringNonCancellation`；测试 [MeetingSessionProcessorTests](../../StetMacTests/Core/Speech/MeetingSessionProcessorTests.swift) 的 `overlapIsUnresolvedAndIdentityIsCachedPerTrack`。
-- 窗口切分、合并阈值、单窗口失败跳过与 FR-004 至 FR-006 一致。证据：同上 `MeetingTurnPostProcessor`。
+- 核对时采用最长 20 秒的固定切窗，同轨非重叠片段的合并间隔为 0.30 秒。证据：[当时的 MeetingTurnPostProcessor](https://github.com/DengNaichen/Stet/blob/b327f54dc202c6c85af9096b3fbc0c55c70fd41e/StetMac/Core/Speech/MeetingSessionProcessor.swift)。
 - 分离开关、下载确认与开始前校验与 FR-019 至 FR-021 一致。证据：[MeetingSpeakerSettings](../../StetMac/Features/MacShell/MeetingSetting/MeetingSpeakerSettings.swift)、[MeetingSpeakerSettingsSection](../../StetMac/Features/MacShell/MeetingSetting/MeetingSpeakerSettingsSection.swift)、[MacMeetingSpeakerPreflight](../../StetMac/App/Workflows/MacMeetingSpeakerPreflight.swift)。
 - 文档格式与 FR-022 一致。证据：[MeetingTranscriptDocument](../../StetMac/Core/Speech/MeetingTranscriptDocument.swift)。
